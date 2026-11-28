@@ -223,19 +223,19 @@ Non-timed. Mask = `{Rs, Rp}`: `Rp` = uo pins 0–7, `Rs` = uio pins 8–15. `Rd[
 
 The config is valid only if all are true: `n` is 1, 2, 4 or 8; the strobe pin is not in the mask; the request pad is not in the mask; strobe pin ≠ request pad; `Rd[3]=0`; if the sampler is armed on a uio pad, that pad is not in the mask and is not the strobe pin. Validity is computed again at each `HCFG` and `SMP`. Invalid or mask 0: the path is off and every pin shows its core value.
 
-On each `HCFG` and each change to valid: chunk ← 0, data ← 0, strobe level ← the pad value of the strobe pin now (so no strobe edge), request reference ← request pad now, then 3 clocks with no request detection (the reference follows the pad).
+On each `HCFG` and each change to valid: chunk ← 0, data ← 0, strobe level ← the pad value of the strobe pin after this edge (so no strobe edge), request reference ← request pad now, then 4 clocks with no request detection (the reference follows the pad).
 
-While valid: mask uio pads and a uio strobe pad have `oe=1`, the request pad has `oe=0`. Chunk bit `i` drives the `i`-th mask pin in ascending pin number. Core writes to owned pins still update the core state and show again when the path is off. Outputs stay flopped: the overlay feeds the pad flops.
+While valid: mask uio pads and a uio strobe pad have `oe=1`, the request pad has `oe=0`. Chunk bit `i` drives the `i`-th mask pin in ascending pin number. Core writes to owned pins still update the core state and show again when the path is off. Outputs stay flopped: the overlay feeds the pad flops. The overlay uses only the registered host-read state, so the pads show a state change one clock later. An `HCFG` or `SMP` commit at edge `C` changes the pads (also disable and request `oe=0`) at `C+1`.
 
 ### Handshake
 
 1. The host toggles the request pad once.
 2. Pending = valid, no blank, synced request ≠ reference. A pending request is served at edge `E` if `rxp` is valid, no TX op holds the pins (`tx_busy=0`), and the previous serve is complete.
-3. At `E`: the strobe pin toggles. At `E+1`: the data pins show the next chunk, `rxp[chunk·n +: n]`. After the last chunk (`8/n` chunks), `rxp` is empty.
+3. At `E`: the strobe level toggles. At `E+1`: the data state loads the next chunk, `rxp[chunk·n +: n]`, and the strobe pin toggles. At `E+2`: the data pins show that chunk. After the last chunk (`8/n` chunks), `rxp` is empty.
 
-Idle core: a toggle at `E0`+1 ns gives the strobe after `E3` and the data after `E4`. A request while `rxp` is empty waits. When a byte lands at edge `Ec`, the strobe comes after `Ec+1` and the data after `Ec+2`. An `HCFG` commit on the data edge of a serve wins: that chunk is not used, and the byte starts again at chunk 0. A validity change (for example by `SMP`) acts the same way, and no serve occurs in the clock where the config turns invalid.
+Idle core: a toggle at `E0`+1 ns gives the strobe after `E4` and the data after `E5`. A request while `rxp` is empty waits. When a byte lands at edge `Ec`, the strobe comes after `Ec+2` and the data after `Ec+3`. An `HCFG` commit on the data edge of a serve wins: that chunk is not used, and the byte starts again at chunk 0. A validity change (for example by `SMP`) acts the same way, and no serve occurs in the clock where the config turns invalid.
 
-`tx_busy` = a `PSET`, `OUT`/`OUTM` or `ODO` hold is running (`hold ≠ 0`). `REL`, `IN`, `INW`, `LD`, `HALT` and `Rd=1` ops never block. Every timed op starts in a clock with `hold = 0`, so gapless TX leaves a serve window at each op start. Worst-case wait = longest TX op (`Rd=0`: 256) + 2 sync + 1.
+`tx_busy` = a `PSET`, `OUT`/`OUTM` or `ODO` hold is running (`hold ≠ 0`). `REL`, `IN`, `INW`, `LD`, `HALT` and `Rd=1` ops never block. Every timed op starts in a clock with `hold = 0`, so gapless TX leaves a serve window at each op start: the serve edge is the op start `S`, and the strobe pin moves at `S+1`. Worst-case wait to the strobe pin = longest TX op (`Rd=0`: 256) + 2 sync + 2.
 
 ### LDH — `1100`
 
@@ -274,10 +274,10 @@ Hardware checks only the rules in `HCFG`. The other rules in this table are prog
 - Toggle the request once for each chunk. Do not toggle again until the strobe answers (a second toggle cancels the first).
 - Latch the data 2 or more clocks after the strobe toggle.
 - Do not drive mask or strobe uio pads while the config is valid. If `uio[0]`/`uio[1]` are mask or strobe pads, tri-state them after the start strobe.
-- After reset or `HCFG`, count chunks from chunk 0. Toggles in the first 3 clocks after `HCFG` are lost. Start after the config is live.
+- After reset or `HCFG`, count chunks from chunk 0. Toggles in the 4-clock blank after `HCFG` can be lost. Start after the config is live.
 - Stage 1 has no host-visible empty or overflow flag. Use a timeout.
 - Turning the path off returns the strobe and mask pins to core values. This can make a strobe edge that the host must ignore.
-- Throughput: per chunk = `op · ceil((T_host + 4) / op)`, worst case plus one `op`. `T_host` starts at the strobe toggle and includes the 2-clock latch rule. No overflow if `(8/n) · per chunk ≤` RX byte time. Example: `n=1`, 16 clk/bit, `T_host=2`: 128 clocks per byte ≤ 160.
+- Throughput: per chunk = `op · ceil((T_host + 5) / op)`, worst case plus one `op`. `T_host` starts at the strobe toggle and includes the 2-clock latch rule. No overflow if `(8/n) · per chunk ≤` RX byte time. Example: `n=1`, 16 clk/bit, `T_host=2`: 128 clocks per byte ≤ 160.
 
 Listings: `uart_duplex.asm`, `spi_duplex.asm`, `i2c_read.asm`, `i2c_target_rt.asm` in `asm/examples`.
 

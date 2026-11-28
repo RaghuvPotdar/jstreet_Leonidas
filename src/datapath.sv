@@ -86,7 +86,7 @@ module datapath (
   logic        hr_rsvd_bad, hr_rsvd_bad_n;
   logic        hr_valid, hr_valid_n;
   logic        hr_req_last, hr_req_last_n;
-  logic [1:0]  hr_blank, hr_blank_n;
+  logic [2:0]  hr_blank, hr_blank_n;
   logic        hr_stb_q, hr_stb_q_n;
   logic [2:0]  hr_chunk, hr_chunk_n;
   logic [7:0]  hr_dout, hr_dout_n;
@@ -773,6 +773,8 @@ module datapath (
   logic [7:0] hr_chunk_bits;
   logic       hr_last;
   logic [3:0] hr_j;
+  logic [15:0] hr_sel, hr_val;
+  logic       v_fast_n;
 
   always_comb begin
     cap_cmt  = do_one && op_word[15:12] == OP_CAP;
@@ -905,6 +907,29 @@ module datapath (
     if (hcfg_cmt || smp_cmt)
       hr_valid_n = hr_ok(hm_n, hr_stb_n, hr_req_n, hr_rsvd_bad_n,
                          smp_on_n, smp_ui_n, smp_idx_n);
+    // Same as hr_valid_n on an SMP commit, but the popcount is from flops.
+    v_fast_n = hr_ok(hm, hr_stb, hr_req, hr_rsvd_bad, smp_on_n, smp_ui_n, smp_idx_n);
+
+    // Pad next state: one 2:1 mux after the core value. sel and val come from
+    // flops only, so the pads show the host-read state one clock later.
+    pad_uo_n  = uo_n;
+    pad_uio_n = uio_n;
+    pad_oe_n  = oe_n;
+    hr_j      = 4'd0;
+    for (int p = 0; p < 16; p++) begin
+      hr_sel[p] = hm[p] || hr_stb == p;
+      hr_val[p] = (hr_stb == p) ? hr_stb_q : hr_dout[hr_j[2:0]];
+      if (hm[p])
+        hr_j = hr_j + 4'd1;
+    end
+    for (int p = 0; p < 8; p++) begin
+      if (hr_valid && hr_sel[p])
+        pad_uo_n[p] = hr_val[p];
+      if (hr_valid && hr_sel[8 + p])
+        pad_uio_n[p] = hr_val[8 + p];
+      if (hr_valid && (hr_sel[8 + p] || hr_req == p))
+        pad_oe_n[p] = hr_req != p;
+    end
 
     // Chunk handshake.
     hr_n = popcount16(hm);
@@ -914,8 +939,8 @@ module datapath (
       5'd4:    begin hr_chunk_bits = {4'd0, rxp[{hr_chunk[0], 2'b00} +: 4]};  hr_last = hr_chunk == 3'd1; end
       default: begin hr_chunk_bits = rxp;                                     hr_last = 1'b1; end
     endcase
-    hr_pending = hr_valid && hr_blank == 2'd0 && uio_s1[hr_req] != hr_req_last;
-    hr_serve   = hr_pending && rxp_v && !tx_busy && !serve_d && hr_valid_n;
+    hr_pending = hr_valid && hr_blank == 3'd0 && uio_s1[hr_req] != hr_req_last;
+    hr_serve   = hr_pending && rxp_v && !tx_busy && !serve_d;
 
     hr_req_last_n = hr_req_last;
     hr_blank_n    = hr_blank;
@@ -923,18 +948,19 @@ module datapath (
     hr_chunk_n    = hr_chunk;
     hr_dout_n     = hr_dout;
     serve_d_n     = serve_d;
-    if (hcfg_cmt || hr_valid_n != hr_valid) begin
-      // HCFG commit or validity change. Wins over a pending E+1 serve:
-      // the chunk is not consumed and rxp_v does not change.
+    if (hcfg_cmt || (smp_cmt && v_fast_n != hr_valid)) begin
+      // HCFG commit or validity change. Wins over a serve in this clock and
+      // over a pending E+1 serve: the chunk is not consumed, rxp_v holds.
+      // Strobe baseline = the pad value after this edge (A22), so no edge.
       hr_chunk_n    = 3'd0;
       hr_dout_n     = 8'h00;
-      hr_stb_q_n    = hr_stb_n[3] ? pad_uio[hr_stb_n[2:0]] : pad_uo[hr_stb_n[2:0]];
+      hr_stb_q_n    = hr_stb_n[3] ? pad_uio_n[hr_stb_n[2:0]] : pad_uo_n[hr_stb_n[2:0]];
       hr_req_last_n = uio_s1[hr_req_n];
-      hr_blank_n    = 2'd3;
+      hr_blank_n    = 3'd4;               // pads move at C+1, then 2 sync flops
       serve_d_n     = 1'b0;
     end else begin
-      if (hr_blank != 2'd0) begin
-        hr_blank_n    = hr_blank - 2'd1;
+      if (hr_blank != 3'd0) begin
+        hr_blank_n    = hr_blank - 3'd1;
         hr_req_last_n = uio_s1[hr_req];
       end
       if (hr_serve) begin                // edge E: strobe
@@ -949,31 +975,6 @@ module datapath (
           rxp_v_n = 1'b0;
         serve_d_n  = 1'b0;
       end
-    end
-
-    // Pad next state: core values, overlaid while the config is valid.
-    pad_uo_n  = uo_n;
-    pad_uio_n = uio_n;
-    pad_oe_n  = oe_n;
-    hr_j      = 4'd0;
-    if (hr_valid_n) begin
-      for (int p = 0; p < 8; p++)
-        if (hm_n[p]) begin
-          pad_uo_n[p] = hr_dout_n[hr_j[2:0]];
-          hr_j = hr_j + 4'd1;
-        end
-      for (int p = 0; p < 8; p++)
-        if (hm_n[8 + p]) begin
-          pad_uio_n[p] = hr_dout_n[hr_j[2:0]];
-          pad_oe_n[p]  = 1'b1;
-          hr_j = hr_j + 4'd1;
-        end
-      if (hr_stb_n[3]) begin
-        pad_uio_n[hr_stb_n[2:0]] = hr_stb_q_n;
-        pad_oe_n[hr_stb_n[2:0]]  = 1'b1;
-      end else
-        pad_uo_n[hr_stb_n[2:0]] = hr_stb_q_n;
-      pad_oe_n[hr_req_n] = 1'b0;
     end
   end
 
@@ -998,7 +999,7 @@ module datapath (
       hr_rsvd_bad <= 1'b0;
       hr_valid    <= 1'b0;
       hr_req_last <= 1'b0;
-      hr_blank    <= 2'd0;
+      hr_blank    <= 3'd0;
       hr_stb_q    <= 1'b0;
       hr_chunk    <= 3'd0;
       hr_dout     <= 8'h00;

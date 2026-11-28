@@ -1,6 +1,5 @@
 ---
 description: Implement or review a Leonidas change using independent reviewers and cross-review.
-disable-model-invocation: true
 ---
 Coordinate this task in the main Claude Code session: $ARGUMENTS
 
