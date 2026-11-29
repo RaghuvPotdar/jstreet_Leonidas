@@ -549,10 +549,11 @@ async def test_pset_two_levels(dut):
         encode(OP_HALT, 0, 0),
     ]
     await load_program(dut, words)
-    for _ in range(24):
+    # Fixed count, not break-on-halt: GL has no engine handle, and the golden is 16 clocks.
+    for _ in range(16):
         await clock_edge(dut)
-        if engine(dut) is not None and int(engine(dut).halted.value) == 1:
-            break
+    if engine(dut) is not None:
+        assert int(engine(dut).halted.value) == 1
     uo = int(dut.uo_out.value)
     assert (uo & 1) == 0, f"pin0 want 0, uo={uo:#04x}"
     assert (uo >> 1) & 1 == 1, f"pin1 want 1, uo={uo:#04x}"

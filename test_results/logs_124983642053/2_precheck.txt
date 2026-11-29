@@ -1,0 +1,1483 @@
+﻿2026-11-28T23:47:12.6952083Z Current runner version: '2.338.2'
+2026-11-28T23:47:12.6989480Z ##[group]Runner Image Provisioner
+2026-11-28T23:47:12.6990841Z Hosted Compute Agent
+2026-11-28T23:47:12.6992045Z Version: 20261111.635
+2026-11-28T23:47:12.6993160Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+2026-11-28T23:47:12.6994595Z Build Date: 2026-11-11T01:49:01Z
+2026-11-28T23:47:12.6995920Z Worker ID: {e24c36e4-e14b-40fd-b95d-6599ee2c19e4}
+2026-11-28T23:47:12.6997894Z Region: northcentralus
+2026-11-28T23:47:12.6999061Z Cloud: Azure
+2026-11-28T23:47:12.7000029Z ##[endgroup]
+2026-11-28T23:47:12.7002696Z ##[group]Operating System
+2026-11-28T23:47:12.7003760Z Ubuntu
+2026-11-28T23:47:12.7004642Z 24.04.5
+2026-11-28T23:47:12.7005712Z LTS
+2026-11-28T23:47:12.7006635Z ##[endgroup]
+2026-11-28T23:47:12.7008011Z ##[group]Runner Image
+2026-11-28T23:47:12.7009115Z Image: ubuntu-24.04
+2026-11-28T23:47:12.7010191Z Version: 20261122.23.1
+2026-11-28T23:47:12.7012247Z Included Software: https://github.com/actions/runner-images/blob/ubuntu24/20261122.23/images/ubuntu/Ubuntu2404-Readme.md
+2026-11-28T23:47:12.7015100Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu24%2F20261122.23
+2026-11-28T23:47:12.7016874Z ##[endgroup]
+2026-11-28T23:47:12.7019147Z ##[group]GITHUB_TOKEN Permissions
+2026-11-28T23:47:12.7022151Z Contents: read
+2026-11-28T23:47:12.7023407Z Metadata: read
+2026-11-28T23:47:12.7024446Z Packages: read
+2026-11-28T23:47:12.7025611Z ##[endgroup]
+2026-11-28T23:47:12.7029244Z Secret source: Actions
+2026-11-28T23:47:12.7030983Z Cache mode: write
+2026-11-28T23:47:12.7032551Z Prepare workflow directory
+2026-11-28T23:47:12.7537813Z Prepare all required actions
+2026-11-28T23:47:12.7610204Z Getting action download info
+2026-11-28T23:47:12.9857283Z Download action repository 'TinyTapeout/tt-gds-action@ttihp27a' (SHA:df73a1e7b52e940423ff55f9354b2b8140d38cb7)
+2026-11-28T23:47:13.3810573Z Getting action download info
+2026-11-28T23:47:13.5166067Z Download action repository 'actions/checkout@v6' (SHA:d23441a48e516b6c34aea4fa41551a30e30af803)
+2026-11-28T23:47:13.5655118Z Download action repository 'actions/download-artifact@v7' (SHA:37930b1c2abaa49bbe596cd826c3c89aef350131)
+2026-11-28T23:47:13.8758584Z Download action repository 'actions/setup-python@v6' (SHA:ece7cb06caefa5fff74198d8649806c4678c61a1)
+2026-11-28T23:47:14.0079893Z Download action repository 'TinyTapeout/ciel-action@v1' (SHA:7ac3e42cf2e1a080f1fc6d7b56d732a2ad17d9f6)
+2026-11-28T23:47:14.1419473Z Download action repository 'rikhuijzer/cache-install@c46c673b14b0780c6749d7a45f26ebc07c8c7388' (SHA:c46c673b14b0780c6749d7a45f26ebc07c8c7388)
+2026-11-28T23:47:14.2999554Z Download action repository 'test-summary/action@v2.6' (SHA:37b508cfee6d4d080eedd00b5bb240a6a784a6a5)
+2026-11-28T23:47:14.5571039Z Download action repository 'actions/upload-artifact@v7' (SHA:cf430e030ddbb5b0abf93d22962f4752f3646cd9)
+2026-11-28T23:47:14.7650589Z Getting action download info
+2026-11-28T23:47:14.8287132Z Download action repository 'actions/cache@v5' (SHA:caa296126883cff596d87d8935842f9db880ef25)
+2026-11-28T23:47:14.9866911Z Getting action download info
+2026-11-28T23:47:15.1412593Z Complete job name: precheck
+2026-11-28T23:47:15.2535698Z ##[group]Run TinyTapeout/tt-gds-action/precheck@ttihp27a
+2026-11-28T23:47:15.2537211Z with:
+2026-11-28T23:47:15.2538405Z   tools-repo: TinyTapeout/tt-support-tools
+2026-11-28T23:47:15.2539751Z   tools-ref: main
+2026-11-28T23:47:15.2540956Z ##[endgroup]
+2026-11-28T23:47:15.2635255Z ##[start-action display=Checkout tt-support-tools repo;id=__TinyTapeout_tt-gds-action.__actions_checkout]
+2026-11-28T23:47:15.2840951Z ##[group]Run actions/checkout@v6
+2026-11-28T23:47:15.2841946Z with:
+2026-11-28T23:47:15.2842834Z   repository: TinyTapeout/tt-support-tools
+2026-11-28T23:47:15.2843891Z   path: tt
+2026-11-28T23:47:15.2844675Z   ref: main
+2026-11-28T23:47:15.2851934Z   token: ***
+2026-11-28T23:47:15.2852777Z   ssh-strict: true
+2026-11-28T23:47:15.2853611Z   ssh-user: git
+2026-11-28T23:47:15.2854473Z   persist-credentials: true
+2026-11-28T23:47:15.2855400Z   clean: true
+2026-11-28T23:47:15.2856550Z   sparse-checkout-cone-mode: true
+2026-11-28T23:47:15.2857682Z   fetch-depth: 1
+2026-11-28T23:47:15.2858550Z   fetch-tags: false
+2026-11-28T23:47:15.2859391Z   show-progress: true
+2026-11-28T23:47:15.2860228Z   lfs: false
+2026-11-28T23:47:15.2861027Z   submodules: false
+2026-11-28T23:47:15.2861896Z   set-safe-directory: true
+2026-11-28T23:47:15.2862887Z   allow-unsafe-pr-checkout: false
+2026-11-28T23:47:15.2863848Z ##[endgroup]
+2026-11-28T23:47:15.9290194Z Syncing repository: TinyTapeout/tt-support-tools
+2026-11-28T23:47:15.9291642Z ##[group]Getting Git version info
+2026-11-28T23:47:15.9292157Z Working directory is '/home/runner/work/jstreet_Leonidas/jstreet_Leonidas/tt'
+2026-11-28T23:47:15.9609722Z [command]/usr/bin/git version
+2026-11-28T23:47:15.9746027Z git version 2.56.1
+2026-11-28T23:47:15.9772463Z ##[endgroup]
+2026-11-28T23:47:15.9788981Z Temporarily overriding HOME='/home/runner/work/_temp/2838b66b-73bf-47d1-aa41-67cfd66fb322' before making global git config changes
+2026-11-28T23:47:15.9790791Z Adding repository directory to the temporary git global config as a safe directory
+2026-11-28T23:47:15.9794961Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/jstreet_Leonidas/jstreet_Leonidas/tt
+2026-11-28T23:47:16.0102043Z ##[group]Determining repository object format
+2026-11-28T23:47:16.3556210Z ##[endgroup]
+2026-11-28T23:47:16.3557003Z ##[group]Initializing the repository
+2026-11-28T23:47:16.3560780Z [command]/usr/bin/git init /home/runner/work/jstreet_Leonidas/jstreet_Leonidas/tt
+2026-11-28T23:47:16.3730895Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-11-28T23:47:16.3732430Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-11-28T23:47:16.3733353Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-11-28T23:47:16.3733804Z hint: call:
+2026-11-28T23:47:16.3733997Z hint:
+2026-11-28T23:47:16.3734285Z hint: 	git config --global init.defaultBranch <name>
+2026-11-28T23:47:16.3734632Z hint:
+2026-11-28T23:47:16.3734945Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-11-28T23:47:16.3735608Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-11-28T23:47:16.3736347Z hint:
+2026-11-28T23:47:16.3736715Z hint: 	git branch -m <name>
+2026-11-28T23:47:16.3737141Z hint:
+2026-11-28T23:47:16.3737815Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-11-28T23:47:16.3742978Z Initialized empty Git repository in /home/runner/work/jstreet_Leonidas/jstreet_Leonidas/tt/.git/
+2026-11-28T23:47:16.3761741Z [command]/usr/bin/git remote add origin https://github.com/TinyTapeout/tt-support-tools
+2026-11-28T23:47:16.4085459Z ##[endgroup]
+2026-11-28T23:47:16.4086134Z ##[group]Disabling automatic garbage collection
+2026-11-28T23:47:16.4086777Z [command]/usr/bin/git config --local gc.auto 0
+2026-11-28T23:47:16.4136769Z ##[endgroup]
+2026-11-28T23:47:16.4137724Z ##[group]Setting up auth
+2026-11-28T23:47:16.4138287Z Removing SSH command configuration
+2026-11-28T23:47:16.4139385Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-28T23:47:16.4237862Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-28T23:47:16.5107880Z Removing HTTP extra header
+2026-11-28T23:47:16.5108886Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-28T23:47:16.5171092Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-28T23:47:16.5440634Z Removing includeIf entries pointing to credentials config files
+2026-11-28T23:47:16.5450695Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-28T23:47:16.5507940Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-28T23:47:16.5789082Z [command]/usr/bin/git config --file /home/runner/work/_temp/git-credentials-f8d6e29e-4486-4369-913b-3b5be7f74aaa.config http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-11-28T23:47:16.5854381Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/jstreet_Leonidas/jstreet_Leonidas/tt/.git.path /home/runner/work/_temp/git-credentials-f8d6e29e-4486-4369-913b-3b5be7f74aaa.config
+2026-11-28T23:47:16.5901764Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/jstreet_Leonidas/jstreet_Leonidas/tt/.git/worktrees/*.path /home/runner/work/_temp/git-credentials-f8d6e29e-4486-4369-913b-3b5be7f74aaa.config
+2026-11-28T23:47:16.6071019Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/tt/.git.path /github/runner_temp/git-credentials-f8d6e29e-4486-4369-913b-3b5be7f74aaa.config
+2026-11-28T23:47:16.6125442Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/tt/.git/worktrees/*.path /github/runner_temp/git-credentials-f8d6e29e-4486-4369-913b-3b5be7f74aaa.config
+2026-11-28T23:47:16.6176799Z ##[endgroup]
+2026-11-28T23:47:16.6177684Z ##[group]Fetching the repository
+2026-11-28T23:47:16.6186235Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +refs/heads/main*:refs/remotes/origin/main* +refs/tags/main*:refs/tags/main*
+2026-11-28T23:47:17.1915304Z From https://github.com/TinyTapeout/tt-support-tools
+2026-11-28T23:47:17.1919244Z  * [new branch]      main       -> origin/main
+2026-11-28T23:47:17.1922236Z ##[endgroup]
+2026-11-28T23:47:17.1929046Z ##[group]Determining the checkout info
+2026-11-28T23:47:17.1929713Z [command]/usr/bin/git branch --list --remote origin/main
+2026-11-28T23:47:17.1979039Z   origin/main
+2026-11-28T23:47:17.1984222Z ##[endgroup]
+2026-11-28T23:47:17.1990273Z [command]/usr/bin/git sparse-checkout disable
+2026-11-28T23:47:17.2062529Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-11-28T23:47:17.2105588Z ##[group]Checking out the ref
+2026-11-28T23:47:17.2109488Z [command]/usr/bin/git checkout --progress --force -B main refs/remotes/origin/main
+2026-11-28T23:47:17.2525393Z Switched to a new branch 'main'
+2026-11-28T23:47:17.2531308Z branch 'main' set up to track 'origin/main'.
+2026-11-28T23:47:17.2539015Z ##[endgroup]
+2026-11-28T23:47:17.2598126Z [command]/usr/bin/git log -1 --format=%H
+2026-11-28T23:47:17.2639761Z 21568ef7dc774bfadfd3ff6793f36f8437d088b2
+2026-11-28T23:47:17.2841121Z ##[end-action id=__TinyTapeout_tt-gds-action.__actions_checkout;outcome=success;conclusion=success;duration_ms=2020]
+2026-11-28T23:47:17.2844690Z ##[start-action display=Download GDS artifact;id=__TinyTapeout_tt-gds-action.__actions_download-artifact]
+2026-11-28T23:47:17.2904506Z ##[group]Run actions/download-artifact@v7
+2026-11-28T23:47:17.2904779Z with:
+2026-11-28T23:47:17.2904972Z   name: tt_submission
+2026-11-28T23:47:17.2905204Z   merge-multiple: false
+2026-11-28T23:47:17.2905635Z   repository: RaghuvPotdar/jstreet_Leonidas
+2026-11-28T23:47:17.2905917Z   run-id: 46202102182
+2026-11-28T23:47:17.2906121Z ##[endgroup]
+2026-11-28T23:47:17.4362576Z Downloading single artifact
+2026-11-28T23:47:17.5771948Z Preparing to download the following artifacts:
+2026-11-28T23:47:17.5773216Z - tt_submission (ID: 15285834628, Size: 4137229, Expected Digest: sha256:9748e36c998bb9529c8b4491791acc89faccf79307be49ac9a3674cbab9c68c3)
+2026-11-28T23:47:17.8382408Z Redirecting to blob download url: https://productionresultssa7.blob.core.windows.net/actions-results/b8ab62e1-d71a-89be-af56-c1e91b74eba5/workflow-job-run-117d8f31-e885-58ca-b3a1-045faeed1d81/artifacts/a6af0e44e710fc652ee9cedf71e70f3e4b8573b2544ca1bf1bfd1d234fbf113f.zip
+2026-11-28T23:47:17.8384871Z Starting download of artifact to: /home/runner/work/jstreet_Leonidas/jstreet_Leonidas
+2026-11-28T23:47:17.9830714Z (node:2357) [DEP0005] DeprecationWarning: Buffer() is deprecated due to security and usability issues. Please use the Buffer.alloc(), Buffer.allocUnsafe(), or Buffer.from() methods instead.
+2026-11-28T23:47:17.9832969Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-28T23:47:18.2086283Z SHA256 digest of downloaded artifact is 9748e36c998bb9529c8b4491791acc89faccf79307be49ac9a3674cbab9c68c3
+2026-11-28T23:47:18.2086864Z Artifact download completed successfully.
+2026-11-28T23:47:18.2087177Z Total of 1 artifact(s) downloaded
+2026-11-28T23:47:18.2091228Z Download artifact has finished successfully
+2026-11-28T23:47:18.2199465Z ##[end-action id=__TinyTapeout_tt-gds-action.__actions_download-artifact;outcome=success;conclusion=success;duration_ms=935]
+2026-11-28T23:47:18.2203968Z ##[start-action display=Set up environment variables;id=__TinyTapeout_tt-gds-action.__run]
+2026-11-28T23:47:18.2237845Z ##[group]Run # Defaults
+2026-11-28T23:47:18.2238151Z [36;1m# Defaults[0m
+2026-11-28T23:47:18.2238402Z [36;1mPDK=$(jq -r '.PDK' pdk.json)[0m
+2026-11-28T23:47:18.2238705Z [36;1mPDK_ROOT=/home/runner/pdk[0m
+2026-11-28T23:47:18.2238962Z [36;1m[0m
+2026-11-28T23:47:18.2239183Z [36;1mif [ "$PDK" == "gf180mcuD" ]; then[0m
+2026-11-28T23:47:18.2239555Z [36;1m  PDK_VERSION="e8daeda73ca8f5814dbc0b11d1d05802251a3750"[0m
+2026-11-28T23:47:18.2239925Z [36;1melif [ "$PDK" == "ihp-sg13g2" ]; then[0m
+2026-11-28T23:47:18.2240278Z [36;1m  PDK_VERSION="22f43352dd8219f9007eb659e422e0d5fe28c5fb"[0m
+2026-11-28T23:47:18.2240659Z [36;1melif [ "$PDK" == "ihp-sg13cmos5l" ]; then[0m
+2026-11-28T23:47:18.2241017Z [36;1m  PDK_VERSION="89d42ee6d2fd9b50b86a1aada6fee6673c3e6008"[0m
+2026-11-28T23:47:18.2241360Z [36;1melif [ "$PDK" == "sky130A" ]; then[0m
+2026-11-28T23:47:18.2241700Z [36;1m  PDK_VERSION="0536d02d875c8f67dd7cca3902ac457e62f20005"[0m
+2026-11-28T23:47:18.2242007Z [36;1mfi[0m
+2026-11-28T23:47:18.2242212Z [36;1m[0m
+2026-11-28T23:47:18.2242405Z [36;1mcat << __EOF >> $GITHUB_ENV[0m
+2026-11-28T23:47:18.2242652Z [36;1mPDK=$PDK[0m
+2026-11-28T23:47:18.2242870Z [36;1mPDK_ROOT=$PDK_ROOT[0m
+2026-11-28T23:47:18.2243120Z [36;1mPDK_VERSION=$PDK_VERSION[0m
+2026-11-28T23:47:18.2243368Z [36;1m__EOF[0m
+2026-11-28T23:47:18.2344090Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-28T23:47:18.2344450Z ##[endgroup]
+2026-11-28T23:47:18.2479571Z ##[end-action id=__TinyTapeout_tt-gds-action.__run;outcome=success;conclusion=success;duration_ms=27]
+2026-11-28T23:47:18.2481989Z ##[start-action display=Set up Python;id=__TinyTapeout_tt-gds-action.__actions_setup-python]
+2026-11-28T23:47:18.2547788Z ##[group]Run actions/setup-python@v6
+2026-11-28T23:47:18.2548067Z with:
+2026-11-28T23:47:18.2548288Z   python-version: 3.11
+2026-11-28T23:47:18.2548609Z   cache: pip
+2026-11-28T23:47:18.2548848Z   check-latest: false
+2026-11-28T23:47:18.2551123Z   token: ***
+2026-11-28T23:47:18.2551338Z   update-environment: true
+2026-11-28T23:47:18.2551597Z   allow-prereleases: false
+2026-11-28T23:47:18.2551833Z   freethreaded: false
+2026-11-28T23:47:18.2552050Z env:
+2026-11-28T23:47:18.2552233Z   PDK: ihp-sg13cmos5l
+2026-11-28T23:47:18.2552650Z   PDK_ROOT: /home/runner/pdk
+2026-11-28T23:47:18.2552953Z   PDK_VERSION: 89d42ee6d2fd9b50b86a1aada6fee6673c3e6008
+2026-11-28T23:47:18.2553261Z ##[endgroup]
+2026-11-28T23:47:18.3876586Z ##[group]Installed versions
+2026-11-28T23:47:18.3969377Z Successfully set up CPython (3.11.18)
+2026-11-28T23:47:18.3970195Z ##[endgroup]
+2026-11-28T23:47:18.4990727Z [command]/opt/hostedtoolcache/Python/3.11.18/x64/bin/pip cache dir
+2026-11-28T23:47:20.3204996Z /home/runner/.cache/pip
+2026-11-28T23:47:20.4366234Z Cache hit for: setup-python-Linux-x64-24.04-Ubuntu-python-3.11.18-pip-f27a08dbed8624abaddc29298aa2299ab829189a7f1fe425c5aa953a07d9ab7c
+2026-11-28T23:47:21.5872683Z Received 100663296 of 155061089 (64.9%), 95.9 MBs/sec
+2026-11-28T23:47:22.3998298Z Received 155061089 of 155061089 (100.0%), 81.8 MBs/sec
+2026-11-28T23:47:22.3999018Z Cache Size: ~148 MB (155061089 B)
+2026-11-28T23:47:22.4052097Z [command]/usr/bin/tar -xf /home/runner/work/_temp/f6ad91f0-cb27-46d1-a6a9-eb0393557bf2/cache.tzst -P -C /home/runner/work/jstreet_Leonidas/jstreet_Leonidas --use-compress-program unzstd
+2026-11-28T23:47:22.6785786Z Cache restored successfully
+2026-11-28T23:47:22.6860054Z Cache restored from key: setup-python-Linux-x64-24.04-Ubuntu-python-3.11.18-pip-f27a08dbed8624abaddc29298aa2299ab829189a7f1fe425c5aa953a07d9ab7c
+2026-11-28T23:47:22.7030096Z ##[end-action id=__TinyTapeout_tt-gds-action.__actions_setup-python;outcome=success;conclusion=success;duration_ms=4454]
+2026-11-28T23:47:22.7032620Z ##[start-action display=Install dependencies;id=__TinyTapeout_tt-gds-action.__run_2]
+2026-11-28T23:47:22.7050900Z ##[group]Run pip install -r requirements.txt
+2026-11-28T23:47:22.7051255Z [36;1mpip install -r requirements.txt[0m
+2026-11-28T23:47:22.7096706Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-28T23:47:22.7097056Z env:
+2026-11-28T23:47:22.7097262Z   PDK: ihp-sg13cmos5l
+2026-11-28T23:47:22.7097919Z   PDK_ROOT: /home/runner/pdk
+2026-11-28T23:47:22.7098246Z   PDK_VERSION: 89d42ee6d2fd9b50b86a1aada6fee6673c3e6008
+2026-11-28T23:47:22.7098964Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:22.7099416Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-28T23:47:22.7099856Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:22.7100469Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:22.7100864Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:22.7101247Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-28T23:47:22.7101570Z ##[endgroup]
+2026-11-28T23:47:23.9997957Z Collecting click==8.3.1 (from -r requirements.txt (line 7))
+2026-11-28T23:47:24.0013862Z   Using cached click-8.3.1-py3-none-any.whl.metadata (2.6 kB)
+2026-11-28T23:47:24.0646362Z Collecting gdstk==0.9.52 (from -r requirements.txt (line 9))
+2026-11-28T23:47:24.0662549Z   Using cached gdstk-0.9.52-cp311-cp311-manylinux_2_28_x86_64.whl.metadata (8.7 kB)
+2026-11-28T23:47:24.0817245Z Collecting iniconfig==2.0.0 (from -r requirements.txt (line 11))
+2026-11-28T23:47:24.0831606Z   Using cached iniconfig-2.0.0-py3-none-any.whl.metadata (2.6 kB)
+2026-11-28T23:47:24.1413573Z Collecting klayout<0.31.0,>=0.30.8 (from -r requirements.txt (line 13))
+2026-11-28T23:47:24.1889687Z   Downloading klayout-0.30.14-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl.metadata (868 bytes)
+2026-11-28T23:47:24.3644937Z Collecting numpy==1.26.4 (from -r requirements.txt (line 15))
+2026-11-28T23:47:24.3661031Z   Using cached numpy-1.26.4-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl.metadata (61 kB)
+2026-11-28T23:47:24.3882641Z Collecting packaging==24.1 (from -r requirements.txt (line 19))
+2026-11-28T23:47:24.3897195Z   Using cached packaging-24.1-py3-none-any.whl.metadata (3.2 kB)
+2026-11-28T23:47:24.4056008Z Collecting platformdirs==4.9.4 (from -r requirements.txt (line 21))
+2026-11-28T23:47:24.4070853Z   Using cached platformdirs-4.9.4-py3-none-any.whl.metadata (4.7 kB)
+2026-11-28T23:47:24.4164377Z Collecting pluggy==1.5.0 (from -r requirements.txt (line 23))
+2026-11-28T23:47:24.4178859Z   Using cached pluggy-1.5.0-py3-none-any.whl.metadata (4.8 kB)
+2026-11-28T23:47:24.4378326Z Collecting pytest==8.2.2 (from -r requirements.txt (line 25))
+2026-11-28T23:47:24.4393727Z   Using cached pytest-8.2.2-py3-none-any.whl.metadata (7.6 kB)
+2026-11-28T23:47:24.4743611Z Collecting pyyaml==6.0.1 (from -r requirements.txt (line 27))
+2026-11-28T23:47:24.4758341Z   Using cached PyYAML-6.0.1-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl.metadata (2.1 kB)
+2026-11-28T23:47:24.5134607Z Collecting wasmtime==42.0.0 (from -r requirements.txt (line 29))
+2026-11-28T23:47:24.5149434Z   Using cached wasmtime-42.0.0-py3-none-manylinux1_x86_64.whl.metadata (5.1 kB)
+2026-11-28T23:47:24.5263968Z Collecting yowasp-runtime==1.88 (from -r requirements.txt (line 31))
+2026-11-28T23:47:24.5278123Z   Using cached yowasp_runtime-1.88-py3-none-any.whl.metadata (2.4 kB)
+2026-11-28T23:47:24.5423160Z Collecting yowasp-yosys==0.63.0.0.post1107 (from -r requirements.txt (line 33))
+2026-11-28T23:47:24.5437777Z   Using cached yowasp_yosys-0.63.0.0.post1107-py3-none-any.whl.metadata (2.5 kB)
+2026-11-28T23:47:24.5516804Z Using cached click-8.3.1-py3-none-any.whl (108 kB)
+2026-11-28T23:47:24.5531622Z Using cached gdstk-0.9.52-cp311-cp311-manylinux_2_28_x86_64.whl (530 kB)
+2026-11-28T23:47:24.5547252Z Using cached iniconfig-2.0.0-py3-none-any.whl (5.9 kB)
+2026-11-28T23:47:24.5561684Z Using cached numpy-1.26.4-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (18.3 MB)
+2026-11-28T23:47:24.5644355Z Using cached packaging-24.1-py3-none-any.whl (53 kB)
+2026-11-28T23:47:24.5658659Z Using cached platformdirs-4.9.4-py3-none-any.whl (21 kB)
+2026-11-28T23:47:24.5672641Z Using cached pluggy-1.5.0-py3-none-any.whl (20 kB)
+2026-11-28T23:47:24.5686629Z Using cached pytest-8.2.2-py3-none-any.whl (339 kB)
+2026-11-28T23:47:24.5701982Z Using cached PyYAML-6.0.1-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (757 kB)
+2026-11-28T23:47:24.5718814Z Using cached wasmtime-42.0.0-py3-none-manylinux1_x86_64.whl (7.7 MB)
+2026-11-28T23:47:24.5759491Z Using cached yowasp_runtime-1.88-py3-none-any.whl (5.2 kB)
+2026-11-28T23:47:24.5773417Z Using cached yowasp_yosys-0.63.0.0.post1107-py3-none-any.whl (12.2 MB)
+2026-11-28T23:47:24.5862277Z Downloading klayout-0.30.14-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl (27.6 MB)
+2026-11-28T23:47:24.7364882Z    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 27.6/27.6 MB 223.3 MB/s  0:00:00
+2026-11-28T23:47:25.0717995Z Installing collected packages: klayout, wasmtime, pyyaml, pluggy, platformdirs, packaging, numpy, iniconfig, click, yowasp-runtime, pytest, gdstk, yowasp-yosys
+2026-11-28T23:47:28.3170233Z 
+2026-11-28T23:47:28.3183286Z Successfully installed click-8.3.1 gdstk-0.9.52 iniconfig-2.0.0 klayout-0.30.14 numpy-1.26.4 packaging-24.1 platformdirs-4.9.4 pluggy-1.5.0 pytest-8.2.2 pyyaml-6.0.1 wasmtime-42.0.0 yowasp-runtime-1.88 yowasp-yosys-0.63.0.0.post1107
+2026-11-28T23:47:28.3795455Z ##[end-action id=__TinyTapeout_tt-gds-action.__run_2;outcome=success;conclusion=success;duration_ms=5676]
+2026-11-28T23:47:28.3825809Z ##[start-action display=Install ihp-sg13cmos5l PDK;id=__TinyTapeout_tt-gds-action.__TinyTapeout_ciel-action]
+2026-11-28T23:47:28.3878307Z ##[group]Run TinyTapeout/ciel-action@v1
+2026-11-28T23:47:28.3878604Z with:
+2026-11-28T23:47:28.3878827Z   pdk_name: ihp-sg13cmos5l
+2026-11-28T23:47:28.3879147Z   pdk_version: 89d42ee6d2fd9b50b86a1aada6fee6673c3e6008
+2026-11-28T23:47:28.3879497Z   pdk_root: /home/runner/pdk
+2026-11-28T23:47:28.3879750Z   ciel_version: 3.2.0
+2026-11-28T23:47:28.3879980Z env:
+2026-11-28T23:47:28.3880183Z   PDK: ihp-sg13cmos5l
+2026-11-28T23:47:28.3880413Z   PDK_ROOT: /home/runner/pdk
+2026-11-28T23:47:28.3880709Z   PDK_VERSION: 89d42ee6d2fd9b50b86a1aada6fee6673c3e6008
+2026-11-28T23:47:28.3881107Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:28.3881550Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-28T23:47:28.3882211Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:28.3882618Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:28.3883026Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:28.3883431Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-28T23:47:28.3883769Z ##[endgroup]
+2026-11-28T23:47:28.3887874Z ##[start-action display=Cache;id=__TinyTapeout_tt-gds-action.__TinyTapeout_ciel-action.cache-pdk]
+2026-11-28T23:47:28.3922718Z ##[group]Run actions/cache@v5
+2026-11-28T23:47:28.3922985Z with:
+2026-11-28T23:47:28.3923189Z   path: /home/runner/pdk
+2026-11-28T23:47:28.3923566Z   key: Linux-pdk-ihp-sg13cmos5l-89d42ee6d2fd9b50b86a1aada6fee6673c3e6008
+2026-11-28T23:47:28.3923987Z   enableCrossOsArchive: false
+2026-11-28T23:47:28.3924251Z   fail-on-cache-miss: false
+2026-11-28T23:47:28.3924492Z   lookup-only: false
+2026-11-28T23:47:28.3924709Z   save-always: false
+2026-11-28T23:47:28.3925089Z env:
+2026-11-28T23:47:28.3925278Z   PDK: ihp-sg13cmos5l
+2026-11-28T23:47:28.3925509Z   PDK_ROOT: /home/runner/pdk
+2026-11-28T23:47:28.3925807Z   PDK_VERSION: 89d42ee6d2fd9b50b86a1aada6fee6673c3e6008
+2026-11-28T23:47:28.3926186Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:28.3926617Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-28T23:47:28.3927041Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:28.3927567Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:28.3927972Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:28.3928368Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-28T23:47:28.3928697Z ##[endgroup]
+2026-11-28T23:47:28.6418376Z Cache hit for: Linux-pdk-ihp-sg13cmos5l-89d42ee6d2fd9b50b86a1aada6fee6673c3e6008
+2026-11-28T23:47:29.8047052Z Received 125829120 of 479478803 (26.2%), 119.8 MBs/sec
+2026-11-28T23:47:30.8006365Z Received 318767104 of 479478803 (66.5%), 151.8 MBs/sec
+2026-11-28T23:47:31.5075146Z Received 479478803 of 479478803 (100.0%), 168.7 MBs/sec
+2026-11-28T23:47:31.5079070Z Cache Size: ~457 MB (479478803 B)
+2026-11-28T23:47:31.5121565Z [command]/usr/bin/tar -xf /home/runner/work/_temp/39cd6048-dfde-4201-b87c-c37e1cd2aa5e/cache.tzst -P -C /home/runner/work/jstreet_Leonidas/jstreet_Leonidas --use-compress-program unzstd
+2026-11-28T23:47:33.3029419Z Cache restored successfully
+2026-11-28T23:47:33.3806766Z Cache restored from key: Linux-pdk-ihp-sg13cmos5l-89d42ee6d2fd9b50b86a1aada6fee6673c3e6008
+2026-11-28T23:47:33.4132826Z ##[end-action id=__TinyTapeout_tt-gds-action.__TinyTapeout_ciel-action.cache-pdk;outcome=success;conclusion=success;duration_ms=5024]
+2026-11-28T23:47:33.4141924Z ##[start-action display=Install ihp-sg13cmos5l PDK;id=__TinyTapeout_tt-gds-action.__TinyTapeout_ciel-action.__run]
+2026-11-28T23:47:33.4152462Z ##[end-action id=__TinyTapeout_tt-gds-action.__TinyTapeout_ciel-action.__run;outcome=skipped;conclusion=skipped;duration_ms=0]
+2026-11-28T23:47:33.4163457Z ##[end-action id=__TinyTapeout_tt-gds-action.__TinyTapeout_ciel-action;outcome=success;conclusion=success;duration_ms=5033]
+2026-11-28T23:47:33.4165646Z ##[start-action display=Install Nix;id=__TinyTapeout_tt-gds-action.__rikhuijzer_cache-install]
+2026-11-28T23:47:33.4793647Z ##[group]Run rikhuijzer/cache-install@c46c673b14b0780c6749d7a45f26ebc07c8c7388
+2026-11-28T23:47:33.4794057Z with:
+2026-11-28T23:47:33.4794249Z   key: nix-
+2026-11-28T23:47:33.4794467Z   nix_file: tt/precheck/default.nix
+2026-11-28T23:47:33.4794749Z   nix_version: nixos-unstable
+2026-11-28T23:47:33.4795107Z   nix_install_url: https://releases.nixos.org/nix/nix-2.19.1/install
+2026-11-28T23:47:33.4795464Z env:
+2026-11-28T23:47:33.4795661Z   PDK: ihp-sg13cmos5l
+2026-11-28T23:47:33.4795889Z   PDK_ROOT: /home/runner/pdk
+2026-11-28T23:47:33.4796187Z   PDK_VERSION: 89d42ee6d2fd9b50b86a1aada6fee6673c3e6008
+2026-11-28T23:47:33.4796570Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:33.4797224Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-28T23:47:33.4797898Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:33.4798288Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:33.4798683Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:33.4799080Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-28T23:47:33.4799424Z ##[endgroup]
+2026-11-28T23:47:33.4806168Z ##[start-action display=Prepare for restoring cache;id=__TinyTapeout_tt-gds-action.__rikhuijzer_cache-install.__run]
+2026-11-28T23:47:33.4823782Z ##[group]Run $GITHUB_ACTION_PATH/src/core.sh "prepare-restore"
+2026-11-28T23:47:33.4824244Z [36;1m$GITHUB_ACTION_PATH/src/core.sh "prepare-restore"[0m
+2026-11-28T23:47:33.4866625Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-28T23:47:33.4866984Z env:
+2026-11-28T23:47:33.4867185Z   PDK: ihp-sg13cmos5l
+2026-11-28T23:47:33.4867869Z   PDK_ROOT: /home/runner/pdk
+2026-11-28T23:47:33.4868193Z   PDK_VERSION: 89d42ee6d2fd9b50b86a1aada6fee6673c3e6008
+2026-11-28T23:47:33.4868587Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:33.4869048Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-28T23:47:33.4869483Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:33.4869879Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:33.4870264Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:33.4870657Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-28T23:47:33.4870989Z ##[endgroup]
+2026-11-28T23:47:33.4948590Z Running prepare from core.sh
+2026-11-28T23:47:33.5016583Z mkdir: created directory '/nix'
+2026-11-28T23:47:33.5093665Z changed ownership of '/nix' from root:root to runner:runner
+2026-11-28T23:47:33.5113015Z ##[end-action id=__TinyTapeout_tt-gds-action.__rikhuijzer_cache-install.__run;outcome=success;conclusion=success;duration_ms=30]
+2026-11-28T23:47:33.5115694Z ##[start-action display=Pass USER to GitHub Action;id=__TinyTapeout_tt-gds-action.__rikhuijzer_cache-install.user]
+2026-11-28T23:47:33.5133142Z ##[group]Run echo "USER=$USER" >> $GITHUB_ENV
+2026-11-28T23:47:33.5133493Z [36;1mecho "USER=$USER" >> $GITHUB_ENV[0m
+2026-11-28T23:47:33.5173961Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-28T23:47:33.5174314Z env:
+2026-11-28T23:47:33.5174519Z   PDK: ihp-sg13cmos5l
+2026-11-28T23:47:33.5174757Z   PDK_ROOT: /home/runner/pdk
+2026-11-28T23:47:33.5175080Z   PDK_VERSION: 89d42ee6d2fd9b50b86a1aada6fee6673c3e6008
+2026-11-28T23:47:33.5175480Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:33.5175929Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-28T23:47:33.5176361Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:33.5176751Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:33.5177161Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:33.5177805Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-28T23:47:33.5178139Z ##[endgroup]
+2026-11-28T23:47:33.5243443Z ##[end-action id=__TinyTapeout_tt-gds-action.__rikhuijzer_cache-install.user;outcome=success;conclusion=success;duration_ms=12]
+2026-11-28T23:47:33.5245817Z ##[start-action display=Restore cache;id=__TinyTapeout_tt-gds-action.__rikhuijzer_cache-install.cache]
+2026-11-28T23:47:33.5277856Z ##[group]Run actions/cache/restore@v5
+2026-11-28T23:47:33.5278148Z with:
+2026-11-28T23:47:33.5278992Z   path: /nix/store/
+/nix/var/nix/db/db.sqlite
+/nix/var/nix/db/schema
+/nix/var/nix/profiles/per-user/runner/profile/bin/
+/nix/var/nix/profiles/default/bin/
+/nix/var/nix/profiles/per-user/root/channels/
+/home/runner/.nix-profile/bin/
+
+2026-11-28T23:47:33.5279902Z   key: nix-
+2026-11-28T23:47:33.5280117Z   enableCrossOsArchive: false
+2026-11-28T23:47:33.5280402Z   fail-on-cache-miss: false
+2026-11-28T23:47:33.5280647Z   lookup-only: false
+2026-11-28T23:47:33.5281043Z env:
+2026-11-28T23:47:33.5281247Z   PDK: ihp-sg13cmos5l
+2026-11-28T23:47:33.5281491Z   PDK_ROOT: /home/runner/pdk
+2026-11-28T23:47:33.5281796Z   PDK_VERSION: 89d42ee6d2fd9b50b86a1aada6fee6673c3e6008
+2026-11-28T23:47:33.5282188Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:33.5282670Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-28T23:47:33.5283121Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:33.5283517Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:33.5283906Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:33.5284299Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-28T23:47:33.5284633Z   USER: runner
+2026-11-28T23:47:33.5284843Z ##[endgroup]
+2026-11-28T23:47:33.7718246Z Cache hit for: nix-
+2026-11-28T23:47:34.9191402Z Received 130023424 of 725554936 (17.9%), 124.0 MBs/sec
+2026-11-28T23:47:35.9153924Z Received 268435456 of 725554936 (37.0%), 127.9 MBs/sec
+2026-11-28T23:47:36.9154676Z Received 402653184 of 725554936 (55.5%), 128.0 MBs/sec
+2026-11-28T23:47:37.9200584Z Received 566231040 of 725554936 (78.0%), 135.0 MBs/sec
+2026-11-28T23:47:38.9038860Z Received 725554936 of 725554936 (100.0%), 138.7 MBs/sec
+2026-11-28T23:47:38.9041404Z Cache Size: ~692 MB (725554936 B)
+2026-11-28T23:47:38.9082578Z [command]/usr/bin/tar -xf /home/runner/work/_temp/906435ac-8c24-404e-9a20-478e323c9815/cache.tzst -P -C /home/runner/work/jstreet_Leonidas/jstreet_Leonidas --use-compress-program unzstd
+2026-11-28T23:47:45.3980710Z Cache restored successfully
+2026-11-28T23:47:45.4354063Z Cache restored from key: nix-
+2026-11-28T23:47:45.4618265Z ##[end-action id=__TinyTapeout_tt-gds-action.__rikhuijzer_cache-install.cache;outcome=success;conclusion=success;duration_ms=11937]
+2026-11-28T23:47:45.4621438Z ##[start-action display=Install with cache;id=__TinyTapeout_tt-gds-action.__rikhuijzer_cache-install.__run_2]
+2026-11-28T23:47:45.4643914Z ##[group]Run $GITHUB_ACTION_PATH/src/core.sh "install-from-cache"
+2026-11-28T23:47:45.4644392Z [36;1m$GITHUB_ACTION_PATH/src/core.sh "install-from-cache"[0m
+2026-11-28T23:47:45.4686681Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-28T23:47:45.4687043Z env:
+2026-11-28T23:47:45.4687254Z   PDK: ihp-sg13cmos5l
+2026-11-28T23:47:45.4687741Z   PDK_ROOT: /home/runner/pdk
+2026-11-28T23:47:45.4688059Z   PDK_VERSION: 89d42ee6d2fd9b50b86a1aada6fee6673c3e6008
+2026-11-28T23:47:45.4688455Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:45.4688892Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-28T23:47:45.4689329Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:45.4689719Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:45.4690107Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:45.4690537Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-28T23:47:45.4690889Z   USER: runner
+2026-11-28T23:47:45.4691096Z ##[endgroup]
+2026-11-28T23:47:45.4769314Z Running set_nix_path from core.sh
+2026-11-28T23:47:45.4769843Z Running set_paths from core.sh
+2026-11-28T23:47:45.4770663Z Running set_nix_profile_symlink from core.sh
+2026-11-28T23:47:45.4781726Z '/home/runner/.nix-profile' -> '/nix/var/nix/profiles/per-user/runner/profile'
+2026-11-28T23:47:45.4792682Z ##[end-action id=__TinyTapeout_tt-gds-action.__rikhuijzer_cache-install.__run_2;outcome=success;conclusion=success;duration_ms=17]
+2026-11-28T23:47:45.4796181Z ##[start-action display=Install without cache;id=__TinyTapeout_tt-gds-action.__rikhuijzer_cache-install.__run_3]
+2026-11-28T23:47:45.4801502Z ##[end-action id=__TinyTapeout_tt-gds-action.__rikhuijzer_cache-install.__run_3;outcome=skipped;conclusion=skipped;duration_ms=0]
+2026-11-28T23:47:45.4803980Z ##[start-action display=Save cache;id=__TinyTapeout_tt-gds-action.__rikhuijzer_cache-install.__actions_cache]
+2026-11-28T23:47:45.4809362Z ##[end-action id=__TinyTapeout_tt-gds-action.__rikhuijzer_cache-install.__actions_cache;outcome=skipped;conclusion=skipped;duration_ms=0]
+2026-11-28T23:47:45.4811717Z ##[start-action display=Set cache-hit output;id=__TinyTapeout_tt-gds-action.__rikhuijzer_cache-install.hit]
+2026-11-28T23:47:45.4828615Z ##[group]Run echo "cache-hit=true" >> $GITHUB_OUTPUT
+2026-11-28T23:47:45.4829007Z [36;1mecho "cache-hit=true" >> $GITHUB_OUTPUT[0m
+2026-11-28T23:47:45.4867788Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-28T23:47:45.4868155Z env:
+2026-11-28T23:47:45.4868376Z   PDK: ihp-sg13cmos5l
+2026-11-28T23:47:45.4868634Z   PDK_ROOT: /home/runner/pdk
+2026-11-28T23:47:45.4868947Z   PDK_VERSION: 89d42ee6d2fd9b50b86a1aada6fee6673c3e6008
+2026-11-28T23:47:45.4869361Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:45.4869822Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-28T23:47:45.4870451Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:45.4870878Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:45.4871299Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:45.4871716Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-28T23:47:45.4872071Z   USER: runner
+2026-11-28T23:47:45.4872305Z   NIX_PATH: nixpkgs=channel:
+2026-11-28T23:47:45.4872561Z ##[endgroup]
+2026-11-28T23:47:45.4938471Z ##[end-action id=__TinyTapeout_tt-gds-action.__rikhuijzer_cache-install.hit;outcome=success;conclusion=success;duration_ms=12]
+2026-11-28T23:47:45.4961334Z ##[end-action id=__TinyTapeout_tt-gds-action.__rikhuijzer_cache-install;outcome=success;conclusion=success;duration_ms=12079]
+2026-11-28T23:47:45.4963839Z ##[start-action display=Build Nix packages;id=__TinyTapeout_tt-gds-action.__run_3]
+2026-11-28T23:47:45.4992437Z ##[group]Run nix-build
+2026-11-28T23:47:45.4992692Z [36;1mnix-build[0m
+2026-11-28T23:47:45.5030780Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-28T23:47:45.5031140Z env:
+2026-11-28T23:47:45.5031349Z   PDK: ihp-sg13cmos5l
+2026-11-28T23:47:45.5031596Z   PDK_ROOT: /home/runner/pdk
+2026-11-28T23:47:45.5031914Z   PDK_VERSION: 89d42ee6d2fd9b50b86a1aada6fee6673c3e6008
+2026-11-28T23:47:45.5032320Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:45.5032774Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-28T23:47:45.5033213Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:45.5033613Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:45.5034026Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:47:45.5034430Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-28T23:47:45.5034774Z   USER: runner
+2026-11-28T23:47:45.5034999Z   NIX_PATH: nixpkgs=channel:
+2026-11-28T23:47:45.5035251Z ##[endgroup]
+2026-11-28T23:48:23.9227147Z /nix/store/xl5pdbkcsjjkl0l8v6iczhxrlfk9i6c7-nix-shell
+2026-11-28T23:48:23.9701784Z ##[end-action id=__TinyTapeout_tt-gds-action.__run_3;outcome=success;conclusion=success;duration_ms=38473]
+2026-11-28T23:48:23.9705663Z ##[start-action display=Run precheck;id=__TinyTapeout_tt-gds-action.__run_4]
+2026-11-28T23:48:23.9736969Z ##[group]Run nix-shell --run "python precheck.py --gds /home/runner/work/jstreet_Leonidas/jstreet_Leonidas/tt_submission/*.gds* --tech ihp-sg13cmos5l"
+2026-11-28T23:48:23.9739105Z [36;1mnix-shell --run "python precheck.py --gds /home/runner/work/jstreet_Leonidas/jstreet_Leonidas/tt_submission/*.gds* --tech ihp-sg13cmos5l"[0m
+2026-11-28T23:48:23.9786005Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-28T23:48:23.9786373Z env:
+2026-11-28T23:48:23.9786585Z   PDK: ihp-sg13cmos5l
+2026-11-28T23:48:23.9786828Z   PDK_ROOT: /home/runner/pdk
+2026-11-28T23:48:23.9787152Z   PDK_VERSION: 89d42ee6d2fd9b50b86a1aada6fee6673c3e6008
+2026-11-28T23:48:23.9787822Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:48:23.9788488Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-28T23:48:23.9788946Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:48:23.9789344Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:48:23.9789746Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:48:23.9790142Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-28T23:48:23.9790486Z   USER: runner
+2026-11-28T23:48:23.9790707Z   NIX_PATH: nixpkgs=channel:
+2026-11-28T23:48:23.9790956Z ##[endgroup]
+2026-11-28T23:48:26.5441200Z warning: Nix search path entry 'channel:' cannot be downloaded, ignoring
+2026-11-28T23:48:26.5443295Z error:
+2026-11-28T23:48:26.5444343Z        … while calling the 'import' builtin
+2026-11-28T23:48:26.5444757Z 
+2026-11-28T23:48:26.5445054Z          at «string»:1:2:
+2026-11-28T23:48:26.5445510Z 
+2026-11-28T23:48:26.5445744Z             1| (import <nixpkgs> {}).bashInteractive
+2026-11-28T23:48:26.5446818Z              |  ^
+2026-11-28T23:48:26.5447077Z 
+2026-11-28T23:48:26.5447646Z        … while realising the context of a path
+2026-11-28T23:48:26.5448050Z 
+2026-11-28T23:48:26.5448387Z        … while calling the 'findFile' builtin
+2026-11-28T23:48:26.5448762Z 
+2026-11-28T23:48:26.5449006Z          at «string»:1:9:
+2026-11-28T23:48:26.5449343Z 
+2026-11-28T23:48:26.5449556Z             1| (import <nixpkgs> {}).bashInteractive
+2026-11-28T23:48:26.5450089Z              |         ^
+2026-11-28T23:48:26.5450340Z 
+2026-11-28T23:48:26.5450810Z        error: file 'nixpkgs' was not found in the Nix search path (add it using $NIX_PATH or -I)
+2026-11-28T23:48:26.5451624Z will use bash from your environment
+2026-11-28T23:48:26.9710091Z INFO: PDK_ROOT: /home/runner/pdk
+2026-11-28T23:48:26.9710558Z INFO: Tech: ihp-sg13cmos5l
+2026-11-28T23:48:26.9741920Z INFO: using def template ../tech/ihp-sg13cmos5l/def/tt_block_8x4_pgvdd.def
+2026-11-28T23:48:26.9743208Z INFO: Running klayout pin_label_purposes_overlapping_drawing on /home/runner/work/jstreet_Leonidas/jstreet_Leonidas/tt_submission/tt_um_RaghuvPotdar_Leonidas.gds
+2026-11-28T23:48:28.3302633Z Running pin_label_purposes_overlapping_drawing.rb.drc on file=/home/runner/work/jstreet_Leonidas/jstreet_Leonidas/tt_submission/tt_um_RaghuvPotdar_Leonidas.gds, topcell=, output to /home/runner/work/jstreet_Leonidas/jstreet_Leonidas/tt/precheck/reports/drc_pin_label_purposes_overlapping_drawing.xml
+2026-11-28T23:48:28.3303932Z   deep:true tiled:false threads:4
+2026-11-28T23:48:28.5186236Z --- #err|description, table for cell: 
+2026-11-28T23:48:28.5186897Z NO-Check ----        pwell:64/44/EMP   122/16/EMP    64/59/EMP    44/16/EMP     44/5/EMP
+2026-11-28T23:48:28.5187809Z          ----        nwell:64/20/EMP    64/16/EMP     64/5/EMP
+2026-11-28T23:48:28.5188291Z          ----         diff:65/20/EMP    65/16/EMP     65/6/EMP
+2026-11-28T23:48:28.5188739Z          ----          tap:65/44/EMP    65/48/EMP     65/5/EMP
+2026-11-28T23:48:28.5189217Z          ----         poly:66/20/EMP    66/16/EMP     66/5/EMP
+2026-11-28T23:48:28.5189691Z          ----       licon1:66/44/EMP    66/58/EMP
+2026-11-28T23:48:28.5190126Z          ----          li1:67/20/EMP    67/16/EMP     67/5/EMP
+2026-11-28T23:48:28.5190553Z          ----         mcon:67/44/EMP    67/48/EMP
+2026-11-28T23:48:28.5190980Z          ----         met1:68/20/EMP    68/16/EMP     68/5/EMP
+2026-11-28T23:48:28.5191405Z          ----          via:68/44/EMP    68/58/EMP
+2026-11-28T23:48:28.5191829Z          ----         met2:69/20/EMP    69/16/EMP     69/5/EMP
+2026-11-28T23:48:28.5192197Z          ----         via2:69/44/EMP    69/58/EMP
+2026-11-28T23:48:28.5192548Z          ----         met3:70/20/EMP    70/16/EMP     70/5/EMP
+2026-11-28T23:48:28.5192893Z          ----         via3:70/44/EMP    70/48/EMP
+2026-11-28T23:48:28.5193237Z          ----         met4:71/20/EMP    71/16/EMP     71/5/EMP
+2026-11-28T23:48:28.5193585Z          ----         via4:71/44/EMP    71/48/EMP
+2026-11-28T23:48:28.5193925Z          ----         met5:72/20/EMP    72/16/EMP     72/5/EMP
+2026-11-28T23:48:28.5194953Z          ----          pad:76/20/EMP     76/5/EMP    76/16/EMP
+2026-11-28T23:48:28.5195352Z          ----          pnp:82/44/EMP    82/59/EMP
+2026-11-28T23:48:28.5195686Z          ----          npn:82/20/EMP     82/5/EMP
+2026-11-28T23:48:28.5196042Z          ----          rdl:74/20/EMP    74/16/EMP     74/5/EMP
+2026-11-28T23:48:28.5196400Z          ----     inductor:82/24/EMP    82/25/EMP
+2026-11-28T23:48:28.5196788Z        0 total error(s) among 0 error type(s), 33 checks, cell: 
+2026-11-28T23:48:28.5197156Z Writing report...
+2026-11-28T23:48:28.5197505Z VmPeak:	 1032084 kB
+2026-11-28T23:48:28.5197734Z VmHWM:	  422020 kB
+2026-11-28T23:48:28.6400326Z INFO: Running klayout sg13cmos5l on /home/runner/work/jstreet_Leonidas/jstreet_Leonidas/tt_submission/tt_um_RaghuvPotdar_Leonidas.gds
+2026-11-28T23:48:29.9971730Z 2026-11-28 23:48:29 +0000: Memory Usage (410256K) : Starting running IHP-SG13CMOS5L KLayout DRC runset on /home/runner/work/jstreet_Leonidas/jstreet_Leonidas/tt_submission/tt_um_RaghuvPotdar_Leonidas.gds
+2026-11-28T23:48:29.9973319Z 2026-11-28 23:48:29 +0000: Memory Usage (410256K) : Ruby Version for klayout: 3.4.9
+2026-11-28T23:48:30.0663361Z 2026-11-28 23:48:30 +0000: Memory Usage (420880K) : Loading database to memory is complete.
+2026-11-28T23:48:30.0665094Z 2026-11-28 23:48:30 +0000: Memory Usage (420880K) : IHP-SG13CMOS5L KLayout DRC runset output at: /home/runner/work/jstreet_Leonidas/jstreet_Leonidas/tt/precheck/reports/drc_sg13cmos5l.xml
+2026-11-28T23:48:30.0666655Z 2026-11-28 23:48:30 +0000: Memory Usage (420880K) : Evaluate switches.
+2026-11-28T23:48:30.0667719Z 2026-11-28 23:48:30 +0000: Memory Usage (420880K) : tables selected: main
+2026-11-28T23:48:30.0668692Z 2026-11-28 23:48:30 +0000: Memory Usage (420880K) : KLayout will use 4 thread(s) in tiled mode.
+2026-11-28T23:48:30.0669644Z 2026-11-28 23:48:30 +0000: Memory Usage (420880K) :  mode is enabled.
+2026-11-28T23:48:30.0670477Z 2026-11-28 23:48:30 +0000: Memory Usage (420880K) : FEOL enabled: true
+2026-11-28T23:48:30.0671205Z 2026-11-28 23:48:30 +0000: Memory Usage (420880K) : BEOL enabled: true
+2026-11-28T23:48:30.0671961Z 2026-11-28 23:48:30 +0000: Memory Usage (420880K) : OFFGRID enabled: true
+2026-11-28T23:48:30.0672728Z 2026-11-28 23:48:30 +0000: Memory Usage (420880K) : ANGLE enabled: true
+2026-11-28T23:48:30.0673458Z 2026-11-28 23:48:30 +0000: Memory Usage (420880K) : PIN enabled: true
+2026-11-28T23:48:30.0674194Z 2026-11-28 23:48:30 +0000: Memory Usage (420880K) : FORBIDDEN enabled: true
+2026-11-28T23:48:30.0674946Z 2026-11-28 23:48:30 +0000: Memory Usage (420880K) : RECOMMENDED enabled: true
+2026-11-28T23:48:30.0675707Z 2026-11-28 23:48:30 +0000: Memory Usage (420880K) : Minimum DRC enabled: false
+2026-11-28T23:48:30.0676409Z 2026-11-28 23:48:30 +0000: Memory Usage (420880K) : CONNECTIVITY_RULES enabled: true.
+2026-11-28T23:48:30.0677128Z 2026-11-28 23:48:30 +0000: Memory Usage (420880K) : Read in polygons from layers.
+2026-11-28T23:48:31.6005647Z 2026-11-28 23:48:31 +0000: Memory Usage (514764K) : activ_drw has 197313 polygons
+2026-11-28T23:48:31.6738011Z 2026-11-28 23:48:31 +0000: Memory Usage (514764K) : activ_pin has 0 polygons
+2026-11-28T23:48:31.7005744Z 2026-11-28 23:48:31 +0000: Memory Usage (514764K) : activ_mask has 0 polygons
+2026-11-28T23:48:31.7272883Z 2026-11-28 23:48:31 +0000: Memory Usage (514764K) : activ_filler has 0 polygons
+2026-11-28T23:48:31.7545221Z 2026-11-28 23:48:31 +0000: Memory Usage (514764K) : activ_nofill has 0 polygons
+2026-11-28T23:48:31.7810059Z 2026-11-28 23:48:31 +0000: Memory Usage (514764K) : activ_opc has 0 polygons
+2026-11-28T23:48:31.8076343Z 2026-11-28 23:48:31 +0000: Memory Usage (514764K) : activ_iopc has 0 polygons
+2026-11-28T23:48:31.8342287Z 2026-11-28 23:48:31 +0000: Memory Usage (514764K) : activ_noqrc has 0 polygons
+2026-11-28T23:48:31.8607713Z 2026-11-28 23:48:31 +0000: Memory Usage (514764K) : biwind_drw has 0 polygons
+2026-11-28T23:48:31.8872475Z 2026-11-28 23:48:31 +0000: Memory Usage (514764K) : biwind_opc has 0 polygons
+2026-11-28T23:48:31.9138274Z 2026-11-28 23:48:31 +0000: Memory Usage (514764K) : pemwind_drw has 0 polygons
+2026-11-28T23:48:32.0759124Z 2026-11-28 23:48:32 +0000: Memory Usage (514764K) : gatpoly_drw has 301787 polygons
+2026-11-28T23:48:32.1028890Z 2026-11-28 23:48:32 +0000: Memory Usage (514764K) : gatpoly_pin has 0 polygons
+2026-11-28T23:48:32.1295720Z 2026-11-28 23:48:32 +0000: Memory Usage (514764K) : gatpoly_filler has 0 polygons
+2026-11-28T23:48:32.1963979Z 2026-11-28 23:48:32 +0000: Memory Usage (514764K) : gatpoly_nofill has 0 polygons
+2026-11-28T23:48:32.2230443Z 2026-11-28 23:48:32 +0000: Memory Usage (514764K) : gatpoly_opc has 0 polygons
+2026-11-28T23:48:32.2497264Z 2026-11-28 23:48:32 +0000: Memory Usage (514764K) : gatpoly_iopc has 0 polygons
+2026-11-28T23:48:32.2760811Z 2026-11-28 23:48:32 +0000: Memory Usage (514764K) : gatpoly_noqrc has 0 polygons
+2026-11-28T23:48:39.9601198Z 2026-11-28 23:48:39 +0000: Memory Usage (935936K) : cont_drw has 2220590 polygons
+2026-11-28T23:48:40.0285097Z 2026-11-28 23:48:40 +0000: Memory Usage (935936K) : cont_opc has 0 polygons
+2026-11-28T23:48:40.0553696Z 2026-11-28 23:48:40 +0000: Memory Usage (935936K) : nsd_drw has 0 polygons
+2026-11-28T23:48:40.0821880Z 2026-11-28 23:48:40 +0000: Memory Usage (935936K) : nsd_block has 0 polygons
+2026-11-28T23:48:44.6998037Z 2026-11-28 23:48:44 +0000: Memory Usage (935936K) : metal1_drw has 76152 polygons
+2026-11-28T23:48:46.1271728Z 2026-11-28 23:48:46 +0000: Memory Usage (935936K) : metal1_pin has 23813 polygons
+2026-11-28T23:48:46.1962569Z 2026-11-28 23:48:46 +0000: Memory Usage (935936K) : metal1_mask has 0 polygons
+2026-11-28T23:48:46.2235056Z 2026-11-28 23:48:46 +0000: Memory Usage (935936K) : metal1_filler has 0 polygons
+2026-11-28T23:48:46.2508104Z 2026-11-28 23:48:46 +0000: Memory Usage (935936K) : metal1_nofill has 0 polygons
+2026-11-28T23:48:46.2779017Z 2026-11-28 23:48:46 +0000: Memory Usage (935936K) : metal1_slit has 0 polygons
+2026-11-28T23:48:46.3362348Z 2026-11-28 23:48:46 +0000: Memory Usage (936064K) : metal1_text has 207225 polygons
+2026-11-28T23:48:46.3637114Z 2026-11-28 23:48:46 +0000: Memory Usage (936064K) : metal1_opc has 0 polygons
+2026-11-28T23:48:46.3909298Z 2026-11-28 23:48:46 +0000: Memory Usage (936064K) : metal1_noqrc has 0 polygons
+2026-11-28T23:48:46.5193038Z 2026-11-28 23:48:46 +0000: Memory Usage (936064K) : metal1_res has 30 polygons
+2026-11-28T23:48:46.5464526Z 2026-11-28 23:48:46 +0000: Memory Usage (936064K) : metal1_iprobe has 0 polygons
+2026-11-28T23:48:46.5734614Z 2026-11-28 23:48:46 +0000: Memory Usage (936064K) : metal1_diffprb has 0 polygons
+2026-11-28T23:48:46.6007083Z 2026-11-28 23:48:46 +0000: Memory Usage (936064K) : passiv_drw has 0 polygons
+2026-11-28T23:48:46.6278333Z 2026-11-28 23:48:46 +0000: Memory Usage (936064K) : passiv_pin has 0 polygons
+2026-11-28T23:48:46.6550643Z 2026-11-28 23:48:46 +0000: Memory Usage (936064K) : passiv_sbump has 0 polygons
+2026-11-28T23:48:46.7238266Z 2026-11-28 23:48:46 +0000: Memory Usage (936064K) : passiv_pillar has 0 polygons
+2026-11-28T23:48:46.7511313Z 2026-11-28 23:48:46 +0000: Memory Usage (936064K) : passiv_pdl has 0 polygons
+2026-11-28T23:48:47.4730098Z 2026-11-28 23:48:47 +0000: Memory Usage (936064K) : metal2_drw has 31123 polygons
+2026-11-28T23:48:47.6264099Z 2026-11-28 23:48:47 +0000: Memory Usage (936064K) : metal2_pin has 15944 polygons
+2026-11-28T23:48:47.6536980Z 2026-11-28 23:48:47 +0000: Memory Usage (936064K) : metal2_mask has 0 polygons
+2026-11-28T23:48:47.6806674Z 2026-11-28 23:48:47 +0000: Memory Usage (936064K) : metal2_filler has 0 polygons
+2026-11-28T23:48:47.7076241Z 2026-11-28 23:48:47 +0000: Memory Usage (936064K) : metal2_nofill has 0 polygons
+2026-11-28T23:48:47.7347494Z 2026-11-28 23:48:47 +0000: Memory Usage (936064K) : metal2_slit has 0 polygons
+2026-11-28T23:48:47.7979778Z 2026-11-28 23:48:47 +0000: Memory Usage (936064K) : metal2_text has 45310 polygons
+2026-11-28T23:48:47.8263439Z 2026-11-28 23:48:47 +0000: Memory Usage (936064K) : metal2_opc has 0 polygons
+2026-11-28T23:48:47.8538712Z 2026-11-28 23:48:47 +0000: Memory Usage (936064K) : metal2_noqrc has 0 polygons
+2026-11-28T23:48:47.9849504Z 2026-11-28 23:48:47 +0000: Memory Usage (936064K) : metal2_res has 12300 polygons
+2026-11-28T23:48:48.0121457Z 2026-11-28 23:48:48 +0000: Memory Usage (936064K) : metal2_iprobe has 0 polygons
+2026-11-28T23:48:48.0811335Z 2026-11-28 23:48:48 +0000: Memory Usage (936064K) : metal2_diffprb has 0 polygons
+2026-11-28T23:48:48.1083734Z 2026-11-28 23:48:48 +0000: Memory Usage (936064K) : baspoly_drw has 0 polygons
+2026-11-28T23:48:48.1354869Z 2026-11-28 23:48:48 +0000: Memory Usage (936064K) : baspoly_pin has 0 polygons
+2026-11-28T23:48:49.5089149Z 2026-11-28 23:48:49 +0000: Memory Usage (936064K) : psd_drw has 1267 polygons
+2026-11-28T23:48:49.5790680Z 2026-11-28 23:48:49 +0000: Memory Usage (936064K) : nldb_drw has 0 polygons
+2026-11-28T23:48:49.7363864Z 2026-11-28 23:48:49 +0000: Memory Usage (936064K) : digibnd_drw has 6 polygons
+2026-11-28T23:48:49.8928426Z 2026-11-28 23:48:49 +0000: Memory Usage (936064K) : via1_drw has 75370 polygons
+2026-11-28T23:48:49.9205268Z 2026-11-28 23:48:49 +0000: Memory Usage (936064K) : backmetal1_drw has 0 polygons
+2026-11-28T23:48:49.9478398Z 2026-11-28 23:48:49 +0000: Memory Usage (936064K) : backmetal1_pin has 0 polygons
+2026-11-28T23:48:49.9753688Z 2026-11-28 23:48:49 +0000: Memory Usage (936064K) : backmetal1_mask has 0 polygons
+2026-11-28T23:48:50.0029446Z 2026-11-28 23:48:50 +0000: Memory Usage (936064K) : backmetal1_filler has 0 polygons
+2026-11-28T23:48:50.0304545Z 2026-11-28 23:48:50 +0000: Memory Usage (936064K) : backmetal1_nofill has 0 polygons
+2026-11-28T23:48:50.1012325Z 2026-11-28 23:48:50 +0000: Memory Usage (936064K) : backmetal1_slit has 0 polygons
+2026-11-28T23:48:50.1081461Z 2026-11-28 23:48:50 +0000: Memory Usage (936064K) : backmetal1_text has 0 polygons
+2026-11-28T23:48:50.1353047Z 2026-11-28 23:48:50 +0000: Memory Usage (936064K) : backmetal1_opc has 0 polygons
+2026-11-28T23:48:50.1624418Z 2026-11-28 23:48:50 +0000: Memory Usage (936064K) : backmetal1_noqrc has 0 polygons
+2026-11-28T23:48:50.1899287Z 2026-11-28 23:48:50 +0000: Memory Usage (936064K) : backmetal1_res has 0 polygons
+2026-11-28T23:48:50.2173472Z 2026-11-28 23:48:50 +0000: Memory Usage (936064K) : backmetal1_iprobe has 0 polygons
+2026-11-28T23:48:50.2447741Z 2026-11-28 23:48:50 +0000: Memory Usage (936064K) : backmetal1_diffprb has 0 polygons
+2026-11-28T23:48:50.2724834Z 2026-11-28 23:48:50 +0000: Memory Usage (936064K) : backpassiv_drw has 0 polygons
+2026-11-28T23:48:50.2999938Z 2026-11-28 23:48:50 +0000: Memory Usage (936064K) : res_drw has 0 polygons
+2026-11-28T23:48:50.4431400Z 2026-11-28 23:48:50 +0000: Memory Usage (936064K) : sram_drw has 4 polygons
+2026-11-28T23:48:50.4708611Z 2026-11-28 23:48:50 +0000: Memory Usage (936064K) : trans_drw has 0 polygons
+2026-11-28T23:48:50.4984093Z 2026-11-28 23:48:50 +0000: Memory Usage (936064K) : ind_drw has 0 polygons
+2026-11-28T23:48:50.5258194Z 2026-11-28 23:48:50 +0000: Memory Usage (936064K) : ind_pin has 0 polygons
+2026-11-28T23:48:50.5324085Z 2026-11-28 23:48:50 +0000: Memory Usage (936064K) : ind_text has 0 polygons
+2026-11-28T23:48:50.5598149Z 2026-11-28 23:48:50 +0000: Memory Usage (936064K) : salblock_drw has 0 polygons
+2026-11-28T23:48:50.7211184Z 2026-11-28 23:48:50 +0000: Memory Usage (936064K) : via2_drw has 58686 polygons
+2026-11-28T23:48:51.1569439Z 2026-11-28 23:48:51 +0000: Memory Usage (936064K) : metal3_drw has 13011 polygons
+2026-11-28T23:48:51.3254621Z 2026-11-28 23:48:51 +0000: Memory Usage (936064K) : metal3_pin has 26554 polygons
+2026-11-28T23:48:51.3529755Z 2026-11-28 23:48:51 +0000: Memory Usage (936064K) : metal3_mask has 0 polygons
+2026-11-28T23:48:51.3806572Z 2026-11-28 23:48:51 +0000: Memory Usage (936064K) : metal3_filler has 0 polygons
+2026-11-28T23:48:51.4081171Z 2026-11-28 23:48:51 +0000: Memory Usage (936064K) : metal3_nofill has 0 polygons
+2026-11-28T23:48:51.4355760Z 2026-11-28 23:48:51 +0000: Memory Usage (936064K) : metal3_slit has 0 polygons
+2026-11-28T23:48:51.5003936Z 2026-11-28 23:48:51 +0000: Memory Usage (936064K) : metal3_text has 19962 polygons
+2026-11-28T23:48:51.5280552Z 2026-11-28 23:48:51 +0000: Memory Usage (936064K) : metal3_opc has 0 polygons
+2026-11-28T23:48:51.5555843Z 2026-11-28 23:48:51 +0000: Memory Usage (936064K) : metal3_noqrc has 0 polygons
+2026-11-28T23:48:51.6934583Z 2026-11-28 23:48:51 +0000: Memory Usage (936064K) : metal3_res has 6288 polygons
+2026-11-28T23:48:51.7652701Z 2026-11-28 23:48:51 +0000: Memory Usage (936064K) : metal3_iprobe has 0 polygons
+2026-11-28T23:48:51.7929839Z 2026-11-28 23:48:51 +0000: Memory Usage (936064K) : metal3_diffprb has 0 polygons
+2026-11-28T23:48:52.7059994Z 2026-11-28 23:48:52 +0000: Memory Usage (936064K) : nwell_drw has 245 polygons
+2026-11-28T23:48:52.7793054Z 2026-11-28 23:48:52 +0000: Memory Usage (936064K) : nwell_pin has 0 polygons
+2026-11-28T23:48:52.8068617Z 2026-11-28 23:48:52 +0000: Memory Usage (936064K) : nbulay_drw has 0 polygons
+2026-11-28T23:48:52.8341858Z 2026-11-28 23:48:52 +0000: Memory Usage (936064K) : nbulay_pin has 0 polygons
+2026-11-28T23:48:52.8613509Z 2026-11-28 23:48:52 +0000: Memory Usage (936064K) : nbulay_block has 0 polygons
+2026-11-28T23:48:52.8884843Z 2026-11-28 23:48:52 +0000: Memory Usage (936064K) : emwind_drw has 0 polygons
+2026-11-28T23:48:52.9220244Z 2026-11-28 23:48:52 +0000: Memory Usage (936064K) : emwind_opc has 0 polygons
+2026-11-28T23:48:52.9515664Z 2026-11-28 23:48:52 +0000: Memory Usage (936064K) : deepco_drw has 0 polygons
+2026-11-28T23:48:52.9787025Z 2026-11-28 23:48:52 +0000: Memory Usage (936064K) : deepco_drw has 0 polygons
+2026-11-28T23:48:53.0059422Z 2026-11-28 23:48:53 +0000: Memory Usage (936064K) : mim_drw has 0 polygons
+2026-11-28T23:48:53.0332177Z 2026-11-28 23:48:53 +0000: Memory Usage (936064K) : edgeseal_drw has 0 polygons
+2026-11-28T23:48:53.0604065Z 2026-11-28 23:48:53 +0000: Memory Usage (936064K) : edgeseal_bound has 0 polygons
+2026-11-28T23:48:53.0876427Z 2026-11-28 23:48:53 +0000: Memory Usage (936064K) : substrate_drw has 0 polygons
+2026-11-28T23:48:53.0946183Z 2026-11-28 23:48:53 +0000: Memory Usage (936064K) : substrate_text has 0 polygons
+2026-11-28T23:48:53.1218044Z 2026-11-28 23:48:53 +0000: Memory Usage (936064K) : dfpad_drw has 0 polygons
+2026-11-28T23:48:53.1491237Z 2026-11-28 23:48:53 +0000: Memory Usage (936064K) : dfpad_pillar has 0 polygons
+2026-11-28T23:48:53.1762415Z 2026-11-28 23:48:53 +0000: Memory Usage (936064K) : dfpad_sbump has 0 polygons
+2026-11-28T23:48:53.2035703Z 2026-11-28 23:48:53 +0000: Memory Usage (936064K) : thickgateox_drw has 0 polygons
+2026-11-28T23:48:53.2310995Z 2026-11-28 23:48:53 +0000: Memory Usage (936064K) : pldb_drw has 0 polygons
+2026-11-28T23:48:53.2750423Z 2026-11-28 23:48:53 +0000: Memory Usage (936064K) : pwell_drw has 0 polygons
+2026-11-28T23:48:53.3021912Z 2026-11-28 23:48:53 +0000: Memory Usage (936064K) : pwell_pin has 0 polygons
+2026-11-28T23:48:53.3292851Z 2026-11-28 23:48:53 +0000: Memory Usage (936064K) : pwell_block has 0 polygons
+2026-11-28T23:48:53.3563295Z 2026-11-28 23:48:53 +0000: Memory Usage (936064K) : ic_drw has 0 polygons
+2026-11-28T23:48:53.4824702Z 2026-11-28 23:48:53 +0000: Memory Usage (936064K) : via3_drw has 36446 polygons
+2026-11-28T23:48:53.6567134Z 2026-11-28 23:48:53 +0000: Memory Usage (936064K) : metal4_drw has 1223 polygons
+2026-11-28T23:48:53.7805873Z 2026-11-28 23:48:53 +0000: Memory Usage (936064K) : metal4_pin has 173 polygons
+2026-11-28T23:48:53.8538162Z 2026-11-28 23:48:53 +0000: Memory Usage (936064K) : metal4_mask has 0 polygons
+2026-11-28T23:48:53.8812341Z 2026-11-28 23:48:53 +0000: Memory Usage (936064K) : metal4_filler has 0 polygons
+2026-11-28T23:48:53.9085333Z 2026-11-28 23:48:53 +0000: Memory Usage (936064K) : metal4_nofill has 0 polygons
+2026-11-28T23:48:53.9364043Z 2026-11-28 23:48:53 +0000: Memory Usage (936064K) : metal4_slit has 0 polygons
+2026-11-28T23:48:54.0014425Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : metal4_text has 157 polygons
+2026-11-28T23:48:54.0291675Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : metal4_opc has 0 polygons
+2026-11-28T23:48:54.0568279Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : metal4_noqrc has 0 polygons
+2026-11-28T23:48:54.0844771Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : metal4_res has 0 polygons
+2026-11-28T23:48:54.1121963Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : metal4_iprobe has 0 polygons
+2026-11-28T23:48:54.1398936Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : metal4_diffprb has 0 polygons
+2026-11-28T23:48:54.1673833Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : heattrans_drw has 0 polygons
+2026-11-28T23:48:54.1951998Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : heatres_drw has 0 polygons
+2026-11-28T23:48:54.2228416Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : pempoly_drw has 0 polygons
+2026-11-28T23:48:54.2503374Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : fbe_drw has 0 polygons
+2026-11-28T23:48:54.2775780Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : empoly_drw has 0 polygons
+2026-11-28T23:48:54.3047023Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : ldmos_drw has 0 polygons
+2026-11-28T23:48:54.3480638Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : pbiwind_drw has 0 polygons
+2026-11-28T23:48:54.3751346Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : digisub_drw has 0 polygons
+2026-11-28T23:48:54.4023745Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : nodrc_drw has 0 polygons
+2026-11-28T23:48:54.4718235Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : text_drw has 75824 polygons
+2026-11-28T23:48:54.4993684Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : via4_drw has 0 polygons
+2026-11-28T23:48:54.5270344Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : metal5_drw has 0 polygons
+2026-11-28T23:48:54.5545685Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : metal5_pin has 0 polygons
+2026-11-28T23:48:54.5819104Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : metal5_mask has 0 polygons
+2026-11-28T23:48:54.6094723Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : metal5_filler has 0 polygons
+2026-11-28T23:48:54.6373153Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : metal5_nofill has 0 polygons
+2026-11-28T23:48:54.6651202Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : metal5_slit has 0 polygons
+2026-11-28T23:48:54.6732193Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : metal5_text has 0 polygons
+2026-11-28T23:48:54.7007244Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : metal5_opc has 0 polygons
+2026-11-28T23:48:54.7282661Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : metal5_noqrc has 0 polygons
+2026-11-28T23:48:54.7560326Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : metal5_res has 0 polygons
+2026-11-28T23:48:54.7837158Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : metal5_iprobe has 0 polygons
+2026-11-28T23:48:54.8115585Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : metal5_diffprb has 0 polygons
+2026-11-28T23:48:54.8391571Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : radhard_drw has 0 polygons
+2026-11-28T23:48:54.8837618Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : memcap_drw has 0 polygons
+2026-11-28T23:48:54.9163613Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : varicap_drw has 0 polygons
+2026-11-28T23:48:54.9438045Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : flash_drw has 0 polygons
+2026-11-28T23:48:54.9723847Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : intbondvia_drw has 0 polygons
+2026-11-28T23:48:54.9999535Z 2026-11-28 23:48:54 +0000: Memory Usage (936064K) : intbondmet_drw has 0 polygons
+2026-11-28T23:48:55.0275060Z 2026-11-28 23:48:55 +0000: Memory Usage (936064K) : devbondvia_drw has 0 polygons
+2026-11-28T23:48:55.0551078Z 2026-11-28 23:48:55 +0000: Memory Usage (936064K) : devbondmet_drw has 0 polygons
+2026-11-28T23:48:55.0825704Z 2026-11-28 23:48:55 +0000: Memory Usage (936064K) : devtrench_drw has 0 polygons
+2026-11-28T23:48:55.1104122Z 2026-11-28 23:48:55 +0000: Memory Usage (936064K) : redist_drw has 0 polygons
+2026-11-28T23:48:55.1381452Z 2026-11-28 23:48:55 +0000: Memory Usage (936064K) : graphbot_drw has 0 polygons
+2026-11-28T23:48:55.1658101Z 2026-11-28 23:48:55 +0000: Memory Usage (936064K) : graphtop_drw has 0 polygons
+2026-11-28T23:48:55.1934545Z 2026-11-28 23:48:55 +0000: Memory Usage (936064K) : antvia1_drw has 0 polygons
+2026-11-28T23:48:55.2210413Z 2026-11-28 23:48:55 +0000: Memory Usage (936064K) : antmetal2_drw has 0 polygons
+2026-11-28T23:48:55.2484425Z 2026-11-28 23:48:55 +0000: Memory Usage (936064K) : graphcont_drw has 0 polygons
+2026-11-28T23:48:55.2759187Z 2026-11-28 23:48:55 +0000: Memory Usage (936064K) : siwg_drw has 0 polygons
+2026-11-28T23:48:55.3034208Z 2026-11-28 23:48:55 +0000: Memory Usage (936064K) : siwg_filler has 0 polygons
+2026-11-28T23:48:55.3308430Z 2026-11-28 23:48:55 +0000: Memory Usage (936064K) : siwg_nofill has 0 polygons
+2026-11-28T23:48:55.3582371Z 2026-11-28 23:48:55 +0000: Memory Usage (936064K) : sigrating_drw has 0 polygons
+2026-11-28T23:48:55.4017738Z 2026-11-28 23:48:55 +0000: Memory Usage (936064K) : singrating_drw has 0 polygons
+2026-11-28T23:48:55.4290487Z 2026-11-28 23:48:55 +0000: Memory Usage (936064K) : graphpas_drw has 0 polygons
+2026-11-28T23:48:55.4565836Z 2026-11-28 23:48:55 +0000: Memory Usage (936064K) : emwind3_drw has 0 polygons
+2026-11-28T23:48:55.4840067Z 2026-11-28 23:48:55 +0000: Memory Usage (936064K) : emwihv3_drw has 0 polygons
+2026-11-28T23:48:55.5112946Z 2026-11-28 23:48:55 +0000: Memory Usage (936064K) : redbulay_drw has 0 polygons
+2026-11-28T23:48:55.5388378Z 2026-11-28 23:48:55 +0000: Memory Usage (936064K) : smos_drw has 0 polygons
+2026-11-28T23:48:55.5660127Z 2026-11-28 23:48:55 +0000: Memory Usage (936064K) : graphpad_drw has 0 polygons
+2026-11-28T23:48:55.5932348Z 2026-11-28 23:48:55 +0000: Memory Usage (936064K) : polimide_drw has 0 polygons
+2026-11-28T23:48:55.6205082Z 2026-11-28 23:48:55 +0000: Memory Usage (936064K) : polimide_pin has 0 polygons
+2026-11-28T23:48:55.6478259Z 2026-11-28 23:48:55 +0000: Memory Usage (936064K) : recog_drw has 0 polygons
+2026-11-28T23:48:55.6751503Z 2026-11-28 23:48:55 +0000: Memory Usage (936064K) : recog_pin has 0 polygons
+2026-11-28T23:48:55.7025651Z 2026-11-28 23:48:55 +0000: Memory Usage (936064K) : recog_esd has 0 polygons
+2026-11-28T23:48:55.8428859Z 2026-11-28 23:48:55 +0000: Memory Usage (936064K) : recog_diode has 28 polygons
+2026-11-28T23:48:55.8705078Z 2026-11-28 23:48:55 +0000: Memory Usage (936064K) : recog_tsv has 0 polygons
+2026-11-28T23:48:55.8979244Z 2026-11-28 23:48:55 +0000: Memory Usage (936064K) : recog_iprobe has 0 polygons
+2026-11-28T23:48:55.9747776Z 2026-11-28 23:48:55 +0000: Memory Usage (936064K) : recog_diffprb has 0 polygons
+2026-11-28T23:48:56.0023473Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : recog_pillar has 0 polygons
+2026-11-28T23:48:56.0298110Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : recog_sbump has 0 polygons
+2026-11-28T23:48:56.0571739Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : recog_otp has 0 polygons
+2026-11-28T23:48:56.0846682Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : recog_pdiode has 0 polygons
+2026-11-28T23:48:56.1119780Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : recog_mom has 0 polygons
+2026-11-28T23:48:56.1394077Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : recog_momf has 0 polygons
+2026-11-28T23:48:56.1668577Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : recog_pcm has 0 polygons
+2026-11-28T23:48:56.1944627Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : colopen_drw has 0 polygons
+2026-11-28T23:48:56.2219744Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : graphmetal1_drw has 0 polygons
+2026-11-28T23:48:56.2495732Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : graphmetal1_filler has 0 polygons
+2026-11-28T23:48:56.2774251Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : graphmetal1_nofill has 0 polygons
+2026-11-28T23:48:56.3049566Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : graphmetal1_slit has 0 polygons
+2026-11-28T23:48:56.3324292Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : graphmetal1_opc has 0 polygons
+2026-11-28T23:48:56.3600845Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : graphmet1l_drw has 0 polygons
+2026-11-28T23:48:56.3876669Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : graphmet1l_filler has 0 polygons
+2026-11-28T23:48:56.4151625Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : graphmet1l_nofill has 0 polygons
+2026-11-28T23:48:56.4593398Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : graphmet1l_slit has 0 polygons
+2026-11-28T23:48:56.4867284Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : graphmet1l_opc has 0 polygons
+2026-11-28T23:48:56.5140094Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : extblock_drw has 0 polygons
+2026-11-28T23:48:56.5413074Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : nldd_drw has 0 polygons
+2026-11-28T23:48:56.5687530Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : pldd_drw has 0 polygons
+2026-11-28T23:48:56.5961740Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : next_drw has 0 polygons
+2026-11-28T23:48:56.6236935Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : pext_drw has 0 polygons
+2026-11-28T23:48:56.6510883Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : nexthv_drw has 0 polygons
+2026-11-28T23:48:56.6786637Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : pexthv_drw has 0 polygons
+2026-11-28T23:48:56.7059945Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : graphgate_drw has 0 polygons
+2026-11-28T23:48:56.7333342Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : sinwg_drw has 0 polygons
+2026-11-28T23:48:56.7606747Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : sinwg_filler has 0 polygons
+2026-11-28T23:48:56.7880030Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : sinwg_nofill has 0 polygons
+2026-11-28T23:48:56.8155672Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : mempad_drw has 0 polygons
+2026-11-28T23:48:56.8429997Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : topvia1_drw has 0 polygons
+2026-11-28T23:48:56.8703814Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : topmetal1_drw has 0 polygons
+2026-11-28T23:48:56.8980367Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : topmetal1_pin has 0 polygons
+2026-11-28T23:48:56.9254085Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : topmetal1_mask has 0 polygons
+2026-11-28T23:48:56.9528983Z 2026-11-28 23:48:56 +0000: Memory Usage (936064K) : topmetal1_filler has 0 polygons
+2026-11-28T23:48:57.0022936Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : topmetal1_nofill has 0 polygons
+2026-11-28T23:48:57.0296072Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : topmetal1_slit has 0 polygons
+2026-11-28T23:48:57.0369381Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : topmetal1_text has 0 polygons
+2026-11-28T23:48:57.0638883Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : topmetal1_noqrc has 0 polygons
+2026-11-28T23:48:57.0912093Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : topmetal1_res has 0 polygons
+2026-11-28T23:48:57.1187572Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : topmetal1_iprobe has 0 polygons
+2026-11-28T23:48:57.1461981Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : topmetal1_diffprb has 0 polygons
+2026-11-28T23:48:57.1736839Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : inldpwl_drw has 0 polygons
+2026-11-28T23:48:57.2009640Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : polyres_drw has 0 polygons
+2026-11-28T23:48:57.2279762Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : polyres_pin has 0 polygons
+2026-11-28T23:48:57.2552540Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : vmim_drw has 0 polygons
+2026-11-28T23:48:57.2826260Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : nbulaycut_drw has 0 polygons
+2026-11-28T23:48:57.3097886Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : antmetal1_drw has 0 polygons
+2026-11-28T23:48:57.3368584Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : topvia2_drw has 0 polygons
+2026-11-28T23:48:57.3640370Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : topmetal2_drw has 0 polygons
+2026-11-28T23:48:57.3913162Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : topmetal2_pin has 0 polygons
+2026-11-28T23:48:57.4184927Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : topmetal2_mask has 0 polygons
+2026-11-28T23:48:57.4457803Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : topmetal2_filler has 0 polygons
+2026-11-28T23:48:57.4727602Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : topmetal2_nofill has 0 polygons
+2026-11-28T23:48:57.5164637Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : topmetal2_slit has 0 polygons
+2026-11-28T23:48:57.5243292Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : topmetal2_text has 0 polygons
+2026-11-28T23:48:57.5514327Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : topmetal2_noqrc has 0 polygons
+2026-11-28T23:48:57.5787582Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : topmetal2_res has 0 polygons
+2026-11-28T23:48:57.6060734Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : topmetal2_iprobe has 0 polygons
+2026-11-28T23:48:57.6332424Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : topmetal2_diffprb has 0 polygons
+2026-11-28T23:48:57.6604955Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : snsring_drw has 0 polygons
+2026-11-28T23:48:57.6877527Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : sensor_drw has 0 polygons
+2026-11-28T23:48:57.7149725Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : snsarms_drw has 0 polygons
+2026-11-28T23:48:57.7421597Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : snscmosvia_drw has 0 polygons
+2026-11-28T23:48:57.7693747Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : colwind_drw has 0 polygons
+2026-11-28T23:48:57.7980799Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : flm_drw has 0 polygons
+2026-11-28T23:48:57.8252882Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : hafniumox_drw has 0 polygons
+2026-11-28T23:48:57.8524011Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : memvia_drw has 0 polygons
+2026-11-28T23:48:57.8797833Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : thinfilmres_drw has 0 polygons
+2026-11-28T23:48:57.9072561Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : rfmem_drw has 0 polygons
+2026-11-28T23:48:57.9347234Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : norcx_drw has 0 polygons
+2026-11-28T23:48:57.9620409Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : norcx_m2m3 has 0 polygons
+2026-11-28T23:48:57.9892513Z 2026-11-28 23:48:57 +0000: Memory Usage (936064K) : norcx_m2m4 has 0 polygons
+2026-11-28T23:48:58.0412359Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : norcx_m2m5 has 0 polygons
+2026-11-28T23:48:58.0686680Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : norcx_m2tm1 has 0 polygons
+2026-11-28T23:48:58.0960754Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : norcx_m2tm2 has 0 polygons
+2026-11-28T23:48:58.1232779Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : norcx_m3m4 has 0 polygons
+2026-11-28T23:48:58.1504880Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : norcx_m3m5 has 0 polygons
+2026-11-28T23:48:58.1777206Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : norcx_m3tm1 has 0 polygons
+2026-11-28T23:48:58.2048274Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : norcx_m3tm2 has 0 polygons
+2026-11-28T23:48:58.2319085Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : norcx_m4m5 has 0 polygons
+2026-11-28T23:48:58.2592125Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : norcx_m4tm1 has 0 polygons
+2026-11-28T23:48:58.2864647Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : norcx_m4tm2 has 0 polygons
+2026-11-28T23:48:58.3137163Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : norcx_m5tm1 has 0 polygons
+2026-11-28T23:48:58.3411139Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : norcx_m5tm2 has 0 polygons
+2026-11-28T23:48:58.3683375Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : norcx_tm1tm2 has 0 polygons
+2026-11-28T23:48:58.3955272Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : norcx_m1sub has 0 polygons
+2026-11-28T23:48:58.4228210Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : norcx_m2sub has 0 polygons
+2026-11-28T23:48:58.4501902Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : norcx_m3sub has 0 polygons
+2026-11-28T23:48:58.4775153Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : norcx_m4sub has 0 polygons
+2026-11-28T23:48:58.5048081Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : norcx_m5sub has 0 polygons
+2026-11-28T23:48:58.5474556Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : norcx_tm1sub has 0 polygons
+2026-11-28T23:48:58.5748946Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : norcx_tm2sub has 0 polygons
+2026-11-28T23:48:58.6019433Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : snsbotvia_drw has 0 polygons
+2026-11-28T23:48:58.6289943Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : snstopvia_drw has 0 polygons
+2026-11-28T23:48:58.6562694Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : deepvia_drw has 0 polygons
+2026-11-28T23:48:58.6837599Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : fgetch_drw has 0 polygons
+2026-11-28T23:48:58.7112513Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : ctrgat_drw has 0 polygons
+2026-11-28T23:48:58.7387152Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : fgimp_drw has 0 polygons
+2026-11-28T23:48:58.7664918Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : emwihv_drw has 0 polygons
+2026-11-28T23:48:58.7947282Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : lbe_drw has 0 polygons
+2026-11-28T23:48:58.8216866Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : alcustop_drw has 0 polygons
+2026-11-28T23:48:58.8491311Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : nometfiller_drw has 0 polygons
+2026-11-28T23:48:58.8764380Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : prboundary_drw has 0 polygons
+2026-11-28T23:48:58.9038231Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : exchange0_drw has 0 polygons
+2026-11-28T23:48:58.9312288Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : exchange0_pin has 0 polygons
+2026-11-28T23:48:58.9389826Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : exchange0_text has 0 polygons
+2026-11-28T23:48:58.9662251Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : exchange1_drw has 0 polygons
+2026-11-28T23:48:58.9934168Z 2026-11-28 23:48:58 +0000: Memory Usage (936064K) : exchange1_pin has 0 polygons
+2026-11-28T23:48:59.0003124Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) : exchange1_text has 0 polygons
+2026-11-28T23:48:59.0275195Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) : exchange2_drw has 0 polygons
+2026-11-28T23:48:59.0717944Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) : exchange2_pin has 0 polygons
+2026-11-28T23:48:59.0800383Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) : exchange2_text has 0 polygons
+2026-11-28T23:48:59.1081603Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) : exchange3_drw has 0 polygons
+2026-11-28T23:48:59.1345356Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) : exchange3_pin has 0 polygons
+2026-11-28T23:48:59.1416124Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) : exchange3_text has 0 polygons
+2026-11-28T23:48:59.1688796Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) : exchange4_drw has 0 polygons
+2026-11-28T23:48:59.1963954Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) : exchange4_pin has 0 polygons
+2026-11-28T23:48:59.2047095Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) : exchange4_text has 0 polygons
+2026-11-28T23:48:59.2321912Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) : isonwell_drw has 0 polygons
+2026-11-28T23:48:59.2322873Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) : Total no. of polygons in the design is 3446831
+2026-11-28T23:48:59.2329955Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) : Loaded TECH DRC rules values from /home/runner/pdk/ihp-sg13cmos5l/libs.tech/klayout/tech/drc/../../python/sg13cmos5l_pycell_lib/sg13cmos5l_tech_mod.json
+2026-11-28T23:48:59.2332670Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) : Loaded default DRC rules values from /home/runner/pdk/ihp-sg13cmos5l/libs.tech/klayout/tech/drc/../../../../../ihp-sg13g2/libs.tech/klayout/tech/drc/rule_decks/sg13g2_tech_default.json
+2026-11-28T23:48:59.2334877Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) : The following rules values were missing in tech json and default values were used:
+2026-11-28T23:48:59.2336471Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - npn_ring
+2026-11-28T23:48:59.2337274Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - npn13G2_bR
+2026-11-28T23:48:59.2338210Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - npn13G2L_cR
+2026-11-28T23:48:59.2339008Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - npn13G2V_cR
+2026-11-28T23:48:59.2339753Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - Sdiod_b
+2026-11-28T23:48:59.2340453Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - Sdiod_c
+2026-11-28T23:48:59.2341151Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - Sdiod_d
+2026-11-28T23:48:59.2341843Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - Sdiod_e
+2026-11-28T23:48:59.2342535Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - TV2_a
+2026-11-28T23:48:59.2343210Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - TV2_b
+2026-11-28T23:48:59.2344203Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - TV2_c
+2026-11-28T23:48:59.2344905Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - TV2_d
+2026-11-28T23:48:59.2345599Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - TM2_a
+2026-11-28T23:48:59.2346288Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - TM2_b
+2026-11-28T23:48:59.2346982Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - TM2_bR
+2026-11-28T23:48:59.2347866Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - TM2_bR_w
+2026-11-28T23:48:59.2348595Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - TM2_bR_cr
+2026-11-28T23:48:59.2349309Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - TM2_c
+2026-11-28T23:48:59.2349982Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - TM2_d
+2026-11-28T23:48:59.2350657Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - BM1_a
+2026-11-28T23:48:59.2351346Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - BM1_b
+2026-11-28T23:48:59.2352038Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - BM1_c
+2026-11-28T23:48:59.2352720Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - BM1_d
+2026-11-28T23:48:59.2353415Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - BPas_a
+2026-11-28T23:48:59.2354118Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - BPas_b
+2026-11-28T23:48:59.2354800Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - BPas_c
+2026-11-28T23:48:59.2355501Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - TM2Fil_a
+2026-11-28T23:48:59.2356221Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - TM2Fil_a1
+2026-11-28T23:48:59.2356928Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - TM2Fil_b
+2026-11-28T23:48:59.2357797Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - TM2Fil_c
+2026-11-28T23:48:59.2358508Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - TM2Fil_d
+2026-11-28T23:48:59.2359209Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - TM2Fil_e
+2026-11-28T23:48:59.2359919Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - TM2Fil_f
+2026-11-28T23:48:59.2360641Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - TM2Fil_g
+2026-11-28T23:48:59.2361373Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - TM2Fil_size_x
+2026-11-28T23:48:59.2362136Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - TM2Fil_size_y
+2026-11-28T23:48:59.2362887Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - TM2Fil_space
+2026-11-28T23:48:59.2363625Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - TM2Fil_offset
+2026-11-28T23:48:59.2364355Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - BM1Fil_a
+2026-11-28T23:48:59.2365051Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - BM1Fil_a1
+2026-11-28T23:48:59.2365665Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - BM1Fil_b
+2026-11-28T23:48:59.2366292Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - BM1Fil_c
+2026-11-28T23:48:59.2366867Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - BM1Fil_d
+2026-11-28T23:48:59.2367984Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - BM1Fil_e
+2026-11-28T23:48:59.2368641Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - BM1Fil_f
+2026-11-28T23:48:59.2369277Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - BM1Fil_g
+2026-11-28T23:48:59.2369933Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - BM1Fil_size_x
+2026-11-28T23:48:59.2370589Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - BM1Fil_size_y
+2026-11-28T23:48:59.2371243Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - BM1Fil_space
+2026-11-28T23:48:59.2371926Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - BM1Fil_offset
+2026-11-28T23:48:59.2372478Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - Mim_a
+2026-11-28T23:48:59.2373008Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - Mim_b
+2026-11-28T23:48:59.2373527Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - Mim_c
+2026-11-28T23:48:59.2374032Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - Mim_d
+2026-11-28T23:48:59.2374755Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - Mim_e
+2026-11-28T23:48:59.2375287Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - Mim_f
+2026-11-28T23:48:59.2375906Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - Mim_g
+2026-11-28T23:48:59.2376542Z 2026-11-28 23:48:59 +0000: Memory Usage (936064K) :   - Mim_gR
+2026-11-28T23:48:59.4235055Z 2026-11-28 23:48:59 +0000: Memory Usage (936192K) : Total area of the design is 1225257.0624 um^2.
+2026-11-28T23:48:59.4236133Z 2026-11-28 23:48:59 +0000: Memory Usage (936192K) : The design dimensions are 1724.16 um * 710.64 um.
+2026-11-28T23:48:59.4237120Z 2026-11-28 23:48:59 +0000: Memory Usage (936192K) : Starting general IHP-SG13CMOS5L derivations.
+2026-11-28T23:48:59.4238263Z 2026-11-28 23:48:59 +0000: Memory Usage (936192K) : Starting Pwell derivations
+2026-11-28T23:48:59.6585473Z 2026-11-28 23:48:59 +0000: Memory Usage (938912K) : Starting n-Activ derivations
+2026-11-28T23:49:00.7909348Z 2026-11-28 23:49:00 +0000: Memory Usage (1007536K) : Starting p-Activ derivations
+2026-11-28T23:49:01.8506447Z 2026-11-28 23:49:01 +0000: Memory Usage (1038176K) : Starting ptap derivations
+2026-11-28T23:49:02.2561476Z 2026-11-28 23:49:02 +0000: Memory Usage (1047136K) : Starting ntap derivations
+2026-11-28T23:49:02.5911715Z 2026-11-28 23:49:02 +0000: Memory Usage (1075552K) : Starting pact FET derivations
+2026-11-28T23:49:03.5448374Z 2026-11-28 23:49:03 +0000: Memory Usage (1109988K) : Starting nact FET derivations
+2026-11-28T23:49:04.2700878Z 2026-11-28 23:49:04 +0000: Memory Usage (1126500K) : Starting Gate derivations
+2026-11-28T23:49:05.9600640Z 2026-11-28 23:49:05 +0000: Memory Usage (1127140K) : Starting SVaricap general derivations
+2026-11-28T23:49:07.1437076Z 2026-11-28 23:49:07 +0000: Memory Usage (1127268K) : Starting cont/contbar general derivations
+2026-11-28T23:49:08.7115407Z 2026-11-28 23:49:08 +0000: Memory Usage (1125356K) : Starting pad general derivations (TM1 top)
+2026-11-28T23:49:08.8570635Z 2026-11-28 23:49:08 +0000: Memory Usage (1125356K) : Starting IHP-SG13CMOS5L DRC connectivity related derivations.
+2026-11-28T23:49:12.7966935Z 2026-11-28 23:49:12 +0000: Memory Usage (1126520K) : Starting IHP-SG13CMOS5L DRC connectivity setup
+2026-11-28T23:49:41.4724877Z 2026-11-28 23:49:41 +0000: Memory Usage (1131256K) : Starting IHP-SG13CMOS5L DRC rules.
+2026-11-28T23:49:41.4725868Z 2026-11-28 23:49:41 +0000: Memory Usage (1131256K) : Running all FEOL rules
+2026-11-28T23:49:41.4726638Z 2026-11-28 23:49:41 +0000: Memory Usage (1131256K) : Running all BEOL rules
+2026-11-28T23:49:41.4727613Z 2026-11-28 23:49:41 +0000: Memory Usage (1131256K) : Running all PIN rules
+2026-11-28T23:49:41.4728432Z 2026-11-28 23:49:41 +0000: Memory Usage (1131256K) : Running all FORBIDDEN rules
+2026-11-28T23:49:41.4729246Z 2026-11-28 23:49:41 +0000: Memory Usage (1131256K) : Starting 5.1 NWell table
+2026-11-28T23:49:41.4730291Z 2026-11-28 23:49:41 +0000: Memory Usage (1131256K) : Executing rule NW.b
+2026-11-28T23:49:41.5785224Z 2026-11-28 23:49:41 +0000: Memory Usage (1131768K) : Executing rule NW.b1
+2026-11-28T23:49:41.7840146Z 2026-11-28 23:49:41 +0000: Memory Usage (1131956K) : Executing rule NW.f1
+2026-11-28T23:49:41.8747071Z 2026-11-28 23:49:41 +0000: Memory Usage (1131956K) : Executing rule NW.f1.digibnd
+2026-11-28T23:49:41.9198662Z 2026-11-28 23:49:41 +0000: Memory Usage (1131956K) : Starting 5.2 PWell:block
+2026-11-28T23:49:41.9199758Z 2026-11-28 23:49:41 +0000: Memory Usage (1131956K) : Executing rule PWB.e
+2026-11-28T23:49:42.0678788Z 2026-11-28 23:49:42 +0000: Memory Usage (1131956K) : Executing rule PWB.e1
+2026-11-28T23:49:42.1751983Z 2026-11-28 23:49:42 +0000: Memory Usage (1131956K) : Executing rule PWB.f
+2026-11-28T23:49:42.2699077Z 2026-11-28 23:49:42 +0000: Memory Usage (1131956K) : Executing rule PWB.f1
+2026-11-28T23:49:42.3608396Z 2026-11-28 23:49:42 +0000: Memory Usage (1131956K) : Starting 5.3 nBuLay table
+2026-11-28T23:49:42.3609772Z 2026-11-28 23:49:42 +0000: Memory Usage (1131956K) : nBuLay (32/0) is a FORBIDDEN layer in CMOS5L - skipping NBL rules
+2026-11-28T23:49:42.3611603Z 2026-11-28 23:49:42 +0000: Memory Usage (1131956K) : Starting 5.5. Activ table
+2026-11-28T23:49:42.3612585Z 2026-11-28 23:49:42 +0000: Memory Usage (1131956K) : Executing rule Act.a
+2026-11-28T23:49:42.4133516Z 2026-11-28 23:49:42 +0000: Memory Usage (1131956K) : Executing rule Act.b
+2026-11-28T23:49:43.7391116Z 2026-11-28 23:49:43 +0000: Memory Usage (1132084K) : Starting 5.6 Activ:filler table
+2026-11-28T23:49:43.8009816Z 2026-11-28 23:49:43 +0000: Memory Usage (1132084K) : Tiling mode is enabled for Activ:filler table.
+2026-11-28T23:49:43.8010725Z 2026-11-28 23:49:43 +0000: Memory Usage (1132084K) : Executing rule AFil.c1
+2026-11-28T23:49:44.4393568Z 2026-11-28 23:49:44 +0000: Memory Usage (1132340K) : Executing rule AFil.c
+2026-11-28T23:49:49.9008955Z 2026-11-28 23:49:49 +0000: Memory Usage (1165240K) : Executing rule AFil.d
+2026-11-28T23:49:50.0740939Z 2026-11-28 23:49:50 +0000: Memory Usage (1165240K) : Skipping rule AFil.e (TRANS is forbidden in CMOS5L)
+2026-11-28T23:49:50.0741827Z 2026-11-28 23:49:50 +0000: Memory Usage (1165240K) : Executing rule AFil.j
+2026-11-28T23:49:50.2034042Z 2026-11-28 23:49:50 +0000: Memory Usage (1165240K) :  mode is enabled after Activ:filler table.
+2026-11-28T23:49:50.2035125Z 2026-11-28 23:49:50 +0000: Memory Usage (1165240K) : Starting 5.7. ThickGateOx table
+2026-11-28T23:49:50.2035969Z 2026-11-28 23:49:50 +0000: Memory Usage (1165240K) : Executing rule TGO.f
+2026-11-28T23:49:50.2348878Z 2026-11-28 23:49:50 +0000: Memory Usage (1165240K) : Starting 5.8. GatPoly table
+2026-11-28T23:49:50.2349769Z 2026-11-28 23:49:50 +0000: Memory Usage (1165240K) : Executing rule Gat.a
+2026-11-28T23:49:50.2659379Z 2026-11-28 23:49:50 +0000: Memory Usage (1165240K) : Executing rule Gat.b
+2026-11-28T23:49:51.0432025Z 2026-11-28 23:49:51 +0000: Memory Usage (1165240K) : Executing rule Gat.d
+2026-11-28T23:49:51.9112517Z 2026-11-28 23:49:51 +0000: Memory Usage (1165104K) : Executing rule Gat.a1
+2026-11-28T23:49:54.7868688Z 2026-11-28 23:49:54 +0000: Memory Usage (1177268K) : Executing rule Gat.a2
+2026-11-28T23:49:57.6282004Z 2026-11-28 23:49:57 +0000: Memory Usage (1178932K) : Executing rule Gat.g
+2026-11-28T23:49:57.8641099Z 2026-11-28 23:49:57 +0000: Memory Usage (1178932K) : Starting 5.9 GatPoly:filler
+2026-11-28T23:49:58.8322699Z 2026-11-28 23:49:58 +0000: Memory Usage (1178932K) : Tiling mode is enabled for GatPoly:filler table.
+2026-11-28T23:49:58.8323511Z 2026-11-28 23:49:58 +0000: Memory Usage (1178932K) : Executing rule GFil.d
+2026-11-28T23:50:04.2166347Z 2026-11-28 23:50:04 +0000: Memory Usage (1185504K) : Executing rule GFil.e
+2026-11-28T23:50:04.3265005Z 2026-11-28 23:50:04 +0000: Memory Usage (1185504K) : Executing rule GFil.i
+2026-11-28T23:50:04.3394478Z 2026-11-28 23:50:04 +0000: Memory Usage (1185504K) :  mode is enabled after GatPoly:filler table.
+2026-11-28T23:50:04.3395530Z 2026-11-28 23:50:04 +0000: Memory Usage (1185504K) : Starting 5.10 pSD table
+2026-11-28T23:50:04.3396339Z 2026-11-28 23:50:04 +0000: Memory Usage (1185504K) : Executing rule pSD.c1
+2026-11-28T23:50:05.9985576Z 2026-11-28 23:50:05 +0000: Memory Usage (1185628K) : Starting 5.14. Cont table
+2026-11-28T23:50:06.6880114Z 2026-11-28 23:50:06 +0000: Memory Usage (1185628K) : Executing rule Cnt.a
+2026-11-28T23:50:10.1412049Z 2026-11-28 23:50:10 +0000: Memory Usage (1310824K) : Executing rule Cnt.b
+2026-11-28T23:50:13.1016771Z 2026-11-28 23:50:13 +0000: Memory Usage (1415452K) : Executing rule Cnt.c
+2026-11-28T23:50:19.5551729Z 2026-11-28 23:50:19 +0000: Memory Usage (1547072K) : Executing rule Cnt.c.digibnd
+2026-11-28T23:50:20.2094060Z 2026-11-28 23:50:20 +0000: Memory Usage (1464120K) : Executing rule Cnt.c.SRAM
+2026-11-28T23:50:20.4532428Z 2026-11-28 23:50:20 +0000: Memory Usage (1487032K) : Executing rule Cnt.d
+2026-11-28T23:50:21.4788678Z 2026-11-28 23:50:21 +0000: Memory Usage (1487032K) : Executing rule Cnt.e
+2026-11-28T23:50:23.5992245Z 2026-11-28 23:50:23 +0000: Memory Usage (1509432K) : Executing rule Cnt.g1
+2026-11-28T23:50:28.5529757Z 2026-11-28 23:50:28 +0000: Memory Usage (1509564K) : Executing rule Cnt.g2
+2026-11-28T23:50:35.2462333Z 2026-11-28 23:50:35 +0000: Memory Usage (1516968K) : Starting 5.15. ContBar table
+2026-11-28T23:50:35.2463358Z 2026-11-28 23:50:35 +0000: Memory Usage (1516968K) : Executing rule CntB.b1
+2026-11-28T23:50:35.3694327Z 2026-11-28 23:50:35 +0000: Memory Usage (1516968K) : Executing rule CntB.h1
+2026-11-28T23:50:35.5849554Z 2026-11-28 23:50:35 +0000: Memory Usage (1517096K) : Starting 7.2 Latch-up table
+2026-11-28T23:50:35.5850246Z 2026-11-28 23:50:35 +0000: Memory Usage (1517096K) : Executing rule LU.b
+2026-11-28T23:50:41.7102961Z 2026-11-28 23:50:41 +0000: Memory Usage (1548856K) : Starting 5.16. Metal1 table
+2026-11-28T23:50:41.7103857Z 2026-11-28 23:50:41 +0000: Memory Usage (1548856K) : Executing rule M1.a
+2026-11-28T23:50:43.9455061Z 2026-11-28 23:50:43 +0000: Memory Usage (1548856K) : Executing rule M1.b
+2026-11-28T23:51:06.5623096Z 2026-11-28 23:51:06 +0000: Memory Usage (1561392K) : Executing rule M1.e
+2026-11-28T23:51:19.0355726Z 2026-11-28 23:51:19 +0000: Memory Usage (1583280K) : Executing rule M1.f
+2026-11-28T23:51:29.7842641Z 2026-11-28 23:51:29 +0000: Memory Usage (1583280K) : Executing rule M1.g
+2026-11-28T23:51:30.4918267Z 2026-11-28 23:51:30 +0000: Memory Usage (1583448K) : Executing rule M1.i
+2026-11-28T23:51:31.8730218Z 2026-11-28 23:51:31 +0000: Memory Usage (1610476K) : Starting 5.17 Metaln table
+2026-11-28T23:51:31.8730912Z 2026-11-28 23:51:31 +0000: Memory Usage (1610476K) : Executing rule M2.a
+2026-11-28T23:51:31.9317171Z 2026-11-28 23:51:31 +0000: Memory Usage (1610476K) : Executing rule M2.b
+2026-11-28T23:51:32.6515862Z 2026-11-28 23:51:32 +0000: Memory Usage (1610476K) : Executing rule M2.e
+2026-11-28T23:51:33.0785454Z 2026-11-28 23:51:33 +0000: Memory Usage (1610476K) : Executing rule M2.f
+2026-11-28T23:51:33.5210504Z 2026-11-28 23:51:33 +0000: Memory Usage (1610476K) : Executing rule M2.g
+2026-11-28T23:51:33.6936423Z 2026-11-28 23:51:33 +0000: Memory Usage (1610476K) : Executing rule M2.i
+2026-11-28T23:51:34.0416497Z 2026-11-28 23:51:34 +0000: Memory Usage (1610476K) : Executing rule M3.a
+2026-11-28T23:51:34.0849263Z 2026-11-28 23:51:34 +0000: Memory Usage (1610476K) : Executing rule M3.b
+2026-11-28T23:51:34.3159027Z 2026-11-28 23:51:34 +0000: Memory Usage (1610476K) : Executing rule M3.e
+2026-11-28T23:51:34.6363427Z 2026-11-28 23:51:34 +0000: Memory Usage (1610476K) : Executing rule M3.f
+2026-11-28T23:51:34.8228666Z 2026-11-28 23:51:34 +0000: Memory Usage (1610476K) : Executing rule M3.g
+2026-11-28T23:51:34.9668989Z 2026-11-28 23:51:34 +0000: Memory Usage (1610476K) : Executing rule M3.i
+2026-11-28T23:51:35.2532588Z 2026-11-28 23:51:35 +0000: Memory Usage (1610476K) : Executing rule M4.a
+2026-11-28T23:51:35.2828958Z 2026-11-28 23:51:35 +0000: Memory Usage (1610476K) : Executing rule M4.b
+2026-11-28T23:51:35.3441797Z 2026-11-28 23:51:35 +0000: Memory Usage (1610604K) : Executing rule M4.e
+2026-11-28T23:51:35.5347248Z 2026-11-28 23:51:35 +0000: Memory Usage (1610604K) : Executing rule M4.f
+2026-11-28T23:51:35.7233483Z 2026-11-28 23:51:35 +0000: Memory Usage (1610604K) : Executing rule M4.g
+2026-11-28T23:51:35.8503824Z 2026-11-28 23:51:35 +0000: Memory Usage (1610604K) : Executing rule M4.i
+2026-11-28T23:51:36.0225728Z 2026-11-28 23:51:36 +0000: Memory Usage (1610604K) : Starting 5.18 Metaln:filler table
+2026-11-28T23:51:36.0226762Z 2026-11-28 23:51:36 +0000: Memory Usage (1610604K) : Tiling mode is enabled for Metaln:filler table.
+2026-11-28T23:51:36.0227771Z 2026-11-28 23:51:36 +0000: Memory Usage (1610604K) : Executing rule M1Fil.c
+2026-11-28T23:51:37.4051181Z 2026-11-28 23:51:37 +0000: Memory Usage (1617260K) : Executing rule M1Fil.a2
+2026-11-28T23:51:37.4756201Z 2026-11-28 23:51:37 +0000: Memory Usage (1617260K) : Executing rule M2Fil.c
+2026-11-28T23:51:37.7131628Z 2026-11-28 23:51:37 +0000: Memory Usage (1617388K) : Executing rule M2Fil.a2
+2026-11-28T23:51:37.7261214Z 2026-11-28 23:51:37 +0000: Memory Usage (1617388K) : Executing rule M3Fil.c
+2026-11-28T23:51:37.8203781Z 2026-11-28 23:51:37 +0000: Memory Usage (1617388K) : Executing rule M3Fil.a2
+2026-11-28T23:51:37.8336633Z 2026-11-28 23:51:37 +0000: Memory Usage (1617388K) : Executing rule M4Fil.c
+2026-11-28T23:51:37.8865966Z 2026-11-28 23:51:37 +0000: Memory Usage (1617388K) : Executing rule M4Fil.a2
+2026-11-28T23:51:37.8995717Z 2026-11-28 23:51:37 +0000: Memory Usage (1617388K) :  mode is enabled after Metaln:filler table.
+2026-11-28T23:51:37.8996718Z 2026-11-28 23:51:37 +0000: Memory Usage (1617388K) : Starting 5.19. Via1 table
+2026-11-28T23:51:37.8997788Z 2026-11-28 23:51:37 +0000: Memory Usage (1617388K) : Starting 5.19. Via1 table derivations
+2026-11-28T23:51:37.9189093Z 2026-11-28 23:51:37 +0000: Memory Usage (1617388K) : Executing rule V1.a
+2026-11-28T23:51:38.0473965Z 2026-11-28 23:51:38 +0000: Memory Usage (1617388K) : Executing rule V1.b
+2026-11-28T23:51:38.1802733Z 2026-11-28 23:51:38 +0000: Memory Usage (1617388K) : Executing rule V1.c
+2026-11-28T23:51:38.6682063Z 2026-11-28 23:51:38 +0000: Memory Usage (1617388K) : Starting 5.20. Vian table
+2026-11-28T23:51:38.6853549Z 2026-11-28 23:51:38 +0000: Memory Usage (1617388K) : Executing rule V2.a
+2026-11-28T23:51:38.7997599Z 2026-11-28 23:51:38 +0000: Memory Usage (1617388K) : Executing rule V2.b
+2026-11-28T23:51:38.9253265Z 2026-11-28 23:51:38 +0000: Memory Usage (1617388K) : Executing rule V2.c
+2026-11-28T23:51:39.2444868Z 2026-11-28 23:51:39 +0000: Memory Usage (1617260K) : Executing rule V3.a
+2026-11-28T23:51:39.3574138Z 2026-11-28 23:51:39 +0000: Memory Usage (1617260K) : Executing rule V3.b
+2026-11-28T23:51:39.4167861Z 2026-11-28 23:51:39 +0000: Memory Usage (1617260K) : Executing rule V3.c
+2026-11-28T23:51:39.5356804Z 2026-11-28 23:51:39 +0000: Memory Usage (1617388K) : Starting 5.21. TopVia1 table
+2026-11-28T23:51:39.5486022Z 2026-11-28 23:51:39 +0000: Memory Usage (1617388K) : Executing rule TV1.a
+2026-11-28T23:51:39.6022153Z 2026-11-28 23:51:39 +0000: Memory Usage (1617388K) : Executing rule TV1.b
+2026-11-28T23:51:39.6305727Z 2026-11-28 23:51:39 +0000: Memory Usage (1617388K) : Executing rule TV1.c
+2026-11-28T23:51:39.6591319Z 2026-11-28 23:51:39 +0000: Memory Usage (1617388K) : Executing rule TV1.d
+2026-11-28T23:51:39.6873895Z 2026-11-28 23:51:39 +0000: Memory Usage (1617388K) : Starting 5.22. TopMetal1 table
+2026-11-28T23:51:39.6874916Z 2026-11-28 23:51:39 +0000: Memory Usage (1617388K) : Executing rule TM1.a
+2026-11-28T23:51:39.7918237Z 2026-11-28 23:51:39 +0000: Memory Usage (1617388K) : Executing rule TM1.b
+2026-11-28T23:51:39.8332624Z 2026-11-28 23:51:39 +0000: Memory Usage (1617388K) : Starting 5.23 TopMetal1:filler table
+2026-11-28T23:51:39.8333774Z 2026-11-28 23:51:39 +0000: Memory Usage (1617388K) : Tiling mode is enabled for TopMetal1:filler table.
+2026-11-28T23:51:39.8334993Z 2026-11-28 23:51:39 +0000: Memory Usage (1617388K) : Executing rule TM1Fil.c
+2026-11-28T23:51:39.8586356Z 2026-11-28 23:51:39 +0000: Memory Usage (1617388K) : Executing rule TM1Fil.a1
+2026-11-28T23:51:39.8717821Z 2026-11-28 23:51:39 +0000: Memory Usage (1617388K) :  mode is enabled after TopMetal1:filler table.
+2026-11-28T23:51:39.8719349Z 2026-11-28 23:51:39 +0000: Memory Usage (1617388K) : Starting 5.27. Passiv table
+2026-11-28T23:51:39.8719986Z 2026-11-28 23:51:39 +0000: Memory Usage (1617388K) : Executing rule Pas.a
+2026-11-28T23:51:39.9013767Z 2026-11-28 23:51:39 +0000: Memory Usage (1617388K) : Executing rule Pas.b
+2026-11-28T23:51:39.9301761Z 2026-11-28 23:51:39 +0000: Memory Usage (1617388K) : Executing rule Pas.c
+2026-11-28T23:51:40.0109060Z 2026-11-28 23:51:40 +0000: Memory Usage (1617388K) : Starting 6.9 Pad table
+2026-11-28T23:51:40.0109744Z 2026-11-28 23:51:40 +0000: Memory Usage (1617388K) : Executing rule Pad.m
+2026-11-28T23:51:40.0778602Z 2026-11-28 23:51:40 +0000: Memory Usage (1617388K) : Executing rule Pad.fR_M1
+2026-11-28T23:51:40.1971334Z 2026-11-28 23:51:40 +0000: Memory Usage (1617388K) : Executing rule Pad.fR_M2
+2026-11-28T23:51:40.3341352Z 2026-11-28 23:51:40 +0000: Memory Usage (1617388K) : Executing rule Pad.fR_M3
+2026-11-28T23:51:40.4539823Z 2026-11-28 23:51:40 +0000: Memory Usage (1617388K) : Executing rule Pad.fR_M4
+2026-11-28T23:51:40.5844708Z 2026-11-28 23:51:40 +0000: Memory Usage (1617388K) : Executing rule Pad.fR_TM1
+2026-11-28T23:51:40.7025165Z 2026-11-28 23:51:40 +0000: Memory Usage (1617388K) : Executing rule Pad.i
+2026-11-28T23:51:40.7318505Z 2026-11-28 23:51:40 +0000: Memory Usage (1617388K) : Starting 6.10 Sealring table
+2026-11-28T23:51:40.7319289Z 2026-11-28 23:51:40 +0000: Memory Usage (1617388K) : Tiling mode is enabled for Seal.l rule.
+2026-11-28T23:51:40.7319998Z 2026-11-28 23:51:40 +0000: Memory Usage (1617388K) : Executing rule Seal.l
+2026-11-28T23:51:40.7833528Z 2026-11-28 23:51:40 +0000: Memory Usage (1617260K) :  mode is enabled after Seal.l rule.
+2026-11-28T23:51:40.7834128Z 2026-11-28 23:51:40 +0000: Memory Usage (1617260K) : Executing rule Seal.n
+2026-11-28T23:51:40.8382665Z 2026-11-28 23:51:40 +0000: Memory Usage (1617260K) : Executing rule seal.b_metal1
+2026-11-28T23:51:40.8809473Z 2026-11-28 23:51:40 +0000: Memory Usage (1617260K) : Executing rule seal.b_metal2
+2026-11-28T23:51:40.9225190Z 2026-11-28 23:51:40 +0000: Memory Usage (1617260K) : Executing rule seal.b_metal3
+2026-11-28T23:51:40.9644792Z 2026-11-28 23:51:40 +0000: Memory Usage (1617260K) : Executing rule seal.b_metal4
+2026-11-28T23:51:41.0064286Z 2026-11-28 23:51:41 +0000: Memory Usage (1617260K) : Executing rule seal.b_topmetal1
+2026-11-28T23:51:41.0481820Z 2026-11-28 23:51:41 +0000: Memory Usage (1617260K) : Executing rule seal.b_activ
+2026-11-28T23:51:41.0919334Z 2026-11-28 23:51:41 +0000: Memory Usage (1617260K) : Executing rule seal.b_psd
+2026-11-28T23:51:41.1345501Z 2026-11-28 23:51:41 +0000: Memory Usage (1617260K) : Executing rule Seal.k
+2026-11-28T23:51:41.2158463Z 2026-11-28 23:51:41 +0000: Memory Usage (1617260K) : Executing rule Seal.m
+2026-11-28T23:51:41.2580218Z 2026-11-28 23:51:41 +0000: Memory Usage (1617260K) : Starting 7.3 Metal Slits table
+2026-11-28T23:51:41.2581125Z 2026-11-28 23:51:41 +0000: Memory Usage (1617260K) : Executing rule Slt.e1_M1
+2026-11-28T23:51:41.3035460Z 2026-11-28 23:51:41 +0000: Memory Usage (1617260K) : Executing rule Slt.e1_M2
+2026-11-28T23:51:41.3325573Z 2026-11-28 23:51:41 +0000: Memory Usage (1617260K) : Executing rule Slt.e1_M3
+2026-11-28T23:51:41.3619514Z 2026-11-28 23:51:41 +0000: Memory Usage (1617260K) : Executing rule Slt.e1_M4
+2026-11-28T23:51:41.3911956Z 2026-11-28 23:51:41 +0000: Memory Usage (1617260K) : Executing rule Slt.e1_TM1
+2026-11-28T23:51:41.4204074Z 2026-11-28 23:51:41 +0000: Memory Usage (1617260K) : Starting 9.1. LBE table
+2026-11-28T23:51:41.4459962Z 2026-11-28 23:51:41 +0000: Memory Usage (1617260K) : Executing rule LBE.a
+2026-11-28T23:51:41.4744599Z 2026-11-28 23:51:41 +0000: Memory Usage (1617260K) : Executing rule LBE.b
+2026-11-28T23:51:41.5033335Z 2026-11-28 23:51:41 +0000: Memory Usage (1617260K) : Executing rule LBE.b1
+2026-11-28T23:51:41.5399088Z 2026-11-28 23:51:41 +0000: Memory Usage (1617260K) : Executing rule LBE.c
+2026-11-28T23:51:41.5716505Z 2026-11-28 23:51:41 +0000: Memory Usage (1617260K) : Executing rule LBE.d
+2026-11-28T23:51:41.6003619Z 2026-11-28 23:51:41 +0000: Memory Usage (1617260K) : Executing rule LBE.h
+2026-11-28T23:51:41.6418997Z 2026-11-28 23:51:41 +0000: Memory Usage (1617260K) : Starting 7.4. PIN table
+2026-11-28T23:51:41.6420042Z 2026-11-28 23:51:41 +0000: Memory Usage (1617260K) : Executing rule Pin.a
+2026-11-28T23:51:41.6705635Z 2026-11-28 23:51:41 +0000: Memory Usage (1617260K) : Executing rule Pin.b
+2026-11-28T23:51:41.6994857Z 2026-11-28 23:51:41 +0000: Memory Usage (1617260K) : Executing rule Pin.e
+2026-11-28T23:51:43.4700702Z 2026-11-28 23:51:43 +0000: Memory Usage (1622508K) : Executing rule Pin.f_M2
+2026-11-28T23:51:43.7241630Z 2026-11-28 23:51:43 +0000: Memory Usage (1622508K) : Executing rule Pin.f_M3
+2026-11-28T23:51:44.0465668Z 2026-11-28 23:51:44 +0000: Memory Usage (1622508K) : Executing rule Pin.f_M4
+2026-11-28T23:51:44.2623090Z 2026-11-28 23:51:44 +0000: Memory Usage (1622380K) : Executing rule Pin.g
+2026-11-28T23:51:44.2924643Z 2026-11-28 23:51:44 +0000: Memory Usage (1622380K) : Starting 3.1. offgrid table
+2026-11-28T23:51:44.2925818Z 2026-11-28 23:51:44 +0000: Memory Usage (1622380K) : Executing rule activ_drw_Offgrid
+2026-11-28T23:51:44.8938625Z 2026-11-28 23:51:44 +0000: Memory Usage (1622380K) : Executing rule activ_mask_Offgrid
+2026-11-28T23:51:44.9722797Z 2026-11-28 23:51:44 +0000: Memory Usage (1622380K) : Executing rule activ_filler_Offgrid
+2026-11-28T23:51:45.0504712Z 2026-11-28 23:51:45 +0000: Memory Usage (1622380K) : Executing rule activ_opc_Offgrid
+2026-11-28T23:51:45.1287971Z 2026-11-28 23:51:45 +0000: Memory Usage (1622380K) : Executing rule activ_iopc_Offgrid
+2026-11-28T23:51:45.2065125Z 2026-11-28 23:51:45 +0000: Memory Usage (1622380K) : Executing rule gatpoly_drw_Offgrid
+2026-11-28T23:51:45.6075567Z 2026-11-28 23:51:45 +0000: Memory Usage (1622380K) : Executing rule gatpoly_filler_Offgrid
+2026-11-28T23:51:45.6869989Z 2026-11-28 23:51:45 +0000: Memory Usage (1622380K) : Executing rule gatpoly_opc_Offgrid
+2026-11-28T23:51:45.7651473Z 2026-11-28 23:51:45 +0000: Memory Usage (1622380K) : Executing rule gatpoly_iopc_Offgrid
+2026-11-28T23:51:45.8420345Z 2026-11-28 23:51:45 +0000: Memory Usage (1622380K) : Executing rule gatpoly_noqrc_Offgrid
+2026-11-28T23:51:45.9191919Z 2026-11-28 23:51:45 +0000: Memory Usage (1622380K) : Executing rule cont_drw_Offgrid
+2026-11-28T23:51:57.1394121Z 2026-11-28 23:51:57 +0000: Memory Usage (1675696K) : Executing rule cont_opc_Offgrid
+2026-11-28T23:51:57.2169038Z 2026-11-28 23:51:57 +0000: Memory Usage (1675696K) : Executing rule nsd_drw_Offgrid
+2026-11-28T23:51:57.2936268Z 2026-11-28 23:51:57 +0000: Memory Usage (1675696K) : Executing rule nsd_block_Offgrid
+2026-11-28T23:51:57.3704125Z 2026-11-28 23:51:57 +0000: Memory Usage (1675696K) : Executing rule metal1_drw_Offgrid
+2026-11-28T23:52:01.7476597Z 2026-11-28 23:52:01 +0000: Memory Usage (1675696K) : Executing rule metal1_mask_Offgrid
+2026-11-28T23:52:01.8248245Z 2026-11-28 23:52:01 +0000: Memory Usage (1675696K) : Executing rule metal1_filler_Offgrid
+2026-11-28T23:52:01.9013724Z 2026-11-28 23:52:01 +0000: Memory Usage (1675696K) : Executing rule metal1_slit_Offgrid
+2026-11-28T23:52:01.9780879Z 2026-11-28 23:52:01 +0000: Memory Usage (1675696K) : Executing rule metal1_opc_Offgrid
+2026-11-28T23:52:02.0548315Z 2026-11-28 23:52:02 +0000: Memory Usage (1675696K) : Executing rule metal1_noqrc_Offgrid
+2026-11-28T23:52:02.1326871Z 2026-11-28 23:52:02 +0000: Memory Usage (1675696K) : Executing rule metal1_res_Offgrid
+2026-11-28T23:52:02.3800844Z 2026-11-28 23:52:02 +0000: Memory Usage (1675696K) : Executing rule metal1_iprobe_Offgrid
+2026-11-28T23:52:02.4575444Z 2026-11-28 23:52:02 +0000: Memory Usage (1675696K) : Executing rule metal1_diffprb_Offgrid
+2026-11-28T23:52:02.5346841Z 2026-11-28 23:52:02 +0000: Memory Usage (1675696K) : Executing rule passiv_drw_Offgrid
+2026-11-28T23:52:02.6115729Z 2026-11-28 23:52:02 +0000: Memory Usage (1675696K) : Executing rule passiv_pillar_Offgrid
+2026-11-28T23:52:02.6879946Z 2026-11-28 23:52:02 +0000: Memory Usage (1675696K) : Executing rule passiv_sbump_Offgrid
+2026-11-28T23:52:02.8367605Z 2026-11-28 23:52:02 +0000: Memory Usage (1675696K) : Executing rule passiv_pdl_Offgrid
+2026-11-28T23:52:02.9138396Z 2026-11-28 23:52:02 +0000: Memory Usage (1675696K) : Executing rule metal2_drw_Offgrid
+2026-11-28T23:52:03.4054975Z 2026-11-28 23:52:03 +0000: Memory Usage (1675696K) : Executing rule metal2_mask_Offgrid
+2026-11-28T23:52:03.4833489Z 2026-11-28 23:52:03 +0000: Memory Usage (1675696K) : Executing rule metal2_filler_Offgrid
+2026-11-28T23:52:03.5596880Z 2026-11-28 23:52:03 +0000: Memory Usage (1675696K) : Executing rule metal2_slit_Offgrid
+2026-11-28T23:52:03.6369182Z 2026-11-28 23:52:03 +0000: Memory Usage (1675696K) : Executing rule metal2_opc_Offgrid
+2026-11-28T23:52:03.7135046Z 2026-11-28 23:52:03 +0000: Memory Usage (1675696K) : Executing rule metal2_noqrc_Offgrid
+2026-11-28T23:52:03.7898413Z 2026-11-28 23:52:03 +0000: Memory Usage (1675696K) : Executing rule metal2_res_Offgrid
+2026-11-28T23:52:04.0934232Z 2026-11-28 23:52:04 +0000: Memory Usage (1675696K) : Executing rule metal2_iprobe_Offgrid
+2026-11-28T23:52:04.1720326Z 2026-11-28 23:52:04 +0000: Memory Usage (1675696K) : Executing rule metal2_diffprb_Offgrid
+2026-11-28T23:52:04.2586330Z 2026-11-28 23:52:04 +0000: Memory Usage (1675696K) : Executing rule psd_drw_Offgrid
+2026-11-28T23:52:04.4656956Z 2026-11-28 23:52:04 +0000: Memory Usage (1675696K) : Executing rule via1_drw_Offgrid
+2026-11-28T23:52:04.9863576Z 2026-11-28 23:52:04 +0000: Memory Usage (1676464K) : Executing rule salblock_drw_Offgrid
+2026-11-28T23:52:05.0645799Z 2026-11-28 23:52:05 +0000: Memory Usage (1676464K) : Executing rule via2_drw_Offgrid
+2026-11-28T23:52:05.5560588Z 2026-11-28 23:52:05 +0000: Memory Usage (1676464K) : Executing rule metal3_drw_Offgrid
+2026-11-28T23:52:05.8820270Z 2026-11-28 23:52:05 +0000: Memory Usage (1676464K) : Executing rule metal3_mask_Offgrid
+2026-11-28T23:52:06.0445517Z 2026-11-28 23:52:06 +0000: Memory Usage (1676464K) : Executing rule metal3_filler_Offgrid
+2026-11-28T23:52:06.1251728Z 2026-11-28 23:52:06 +0000: Memory Usage (1676464K) : Executing rule metal3_slit_Offgrid
+2026-11-28T23:52:06.2055621Z 2026-11-28 23:52:06 +0000: Memory Usage (1676464K) : Executing rule metal3_opc_Offgrid
+2026-11-28T23:52:06.2941213Z 2026-11-28 23:52:06 +0000: Memory Usage (1676464K) : Executing rule metal3_noqrc_Offgrid
+2026-11-28T23:52:06.3732463Z 2026-11-28 23:52:06 +0000: Memory Usage (1676464K) : Executing rule metal3_res_Offgrid
+2026-11-28T23:52:06.6239255Z 2026-11-28 23:52:06 +0000: Memory Usage (1676464K) : Executing rule metal3_iprobe_Offgrid
+2026-11-28T23:52:06.7034909Z 2026-11-28 23:52:06 +0000: Memory Usage (1676464K) : Executing rule metal3_diffprb_Offgrid
+2026-11-28T23:52:06.7824457Z 2026-11-28 23:52:06 +0000: Memory Usage (1676464K) : Executing rule nwell_drw_Offgrid
+2026-11-28T23:52:06.9946896Z 2026-11-28 23:52:06 +0000: Memory Usage (1676464K) : Executing rule pwell_drw_Offgrid
+2026-11-28T23:52:07.0737576Z 2026-11-28 23:52:07 +0000: Memory Usage (1676464K) : Executing rule pwell_block_Offgrid
+2026-11-28T23:52:07.2313464Z 2026-11-28 23:52:07 +0000: Memory Usage (1676464K) : Executing rule substrate_drw_Offgrid
+2026-11-28T23:52:07.3118208Z 2026-11-28 23:52:07 +0000: Memory Usage (1676464K) : Executing rule via3_drw_Offgrid
+2026-11-28T23:52:07.5778062Z 2026-11-28 23:52:07 +0000: Memory Usage (1676464K) : Executing rule metal4_drw_Offgrid
+2026-11-28T23:52:07.9004819Z 2026-11-28 23:52:07 +0000: Memory Usage (1676464K) : Executing rule metal4_mask_Offgrid
+2026-11-28T23:52:07.9798311Z 2026-11-28 23:52:07 +0000: Memory Usage (1676464K) : Executing rule metal4_filler_Offgrid
+2026-11-28T23:52:08.0584501Z 2026-11-28 23:52:08 +0000: Memory Usage (1676464K) : Executing rule metal4_slit_Offgrid
+2026-11-28T23:52:08.1387907Z 2026-11-28 23:52:08 +0000: Memory Usage (1676464K) : Executing rule metal4_opc_Offgrid
+2026-11-28T23:52:08.2165346Z 2026-11-28 23:52:08 +0000: Memory Usage (1676464K) : Executing rule metal4_noqrc_Offgrid
+2026-11-28T23:52:08.2934628Z 2026-11-28 23:52:08 +0000: Memory Usage (1676464K) : Executing rule metal4_res_Offgrid
+2026-11-28T23:52:08.4469151Z 2026-11-28 23:52:08 +0000: Memory Usage (1676464K) : Executing rule metal4_iprobe_Offgrid
+2026-11-28T23:52:08.5251092Z 2026-11-28 23:52:08 +0000: Memory Usage (1676464K) : Executing rule metal4_diffprb_Offgrid
+2026-11-28T23:52:08.6173328Z 2026-11-28 23:52:08 +0000: Memory Usage (1676464K) : Executing rule topvia1_drw_Offgrid
+2026-11-28T23:52:08.6946365Z 2026-11-28 23:52:08 +0000: Memory Usage (1676464K) : Executing rule topmetal1_drw_Offgrid
+2026-11-28T23:52:08.7717526Z 2026-11-28 23:52:08 +0000: Memory Usage (1676464K) : Executing rule topmetal1_mask_Offgrid
+2026-11-28T23:52:08.8666617Z 2026-11-28 23:52:08 +0000: Memory Usage (1676464K) : Executing rule topmetal1_filler_Offgrid
+2026-11-28T23:52:08.9446575Z 2026-11-28 23:52:08 +0000: Memory Usage (1676464K) : Executing rule topmetal1_slit_Offgrid
+2026-11-28T23:52:09.0222574Z 2026-11-28 23:52:09 +0000: Memory Usage (1676464K) : Executing rule topmetal1_noqrc_Offgrid
+2026-11-28T23:52:09.0999910Z 2026-11-28 23:52:09 +0000: Memory Usage (1676464K) : Executing rule topmetal1_res_Offgrid
+2026-11-28T23:52:09.1782400Z 2026-11-28 23:52:09 +0000: Memory Usage (1676464K) : Executing rule topmetal1_iprobe_Offgrid
+2026-11-28T23:52:09.2551163Z 2026-11-28 23:52:09 +0000: Memory Usage (1676464K) : Executing rule topmetal1_diffprb_Offgrid
+2026-11-28T23:52:09.3322791Z 2026-11-28 23:52:09 +0000: Memory Usage (1676464K) : Executing rule thickgateox_drw_Offgrid
+2026-11-28T23:52:09.4427870Z 2026-11-28 23:52:09 +0000: Memory Usage (1676464K) : Executing rule polyres_drw_Offgrid
+2026-11-28T23:52:09.5230390Z 2026-11-28 23:52:09 +0000: Memory Usage (1676464K) : Executing rule antmetal1_drw_Offgrid
+2026-11-28T23:52:09.6010117Z 2026-11-28 23:52:09 +0000: Memory Usage (1676464K) : Executing rule thinfilmres_drw_Offgrid
+2026-11-28T23:52:09.6779959Z 2026-11-28 23:52:09 +0000: Memory Usage (1676464K) : Executing rule lbe_drw_Offgrid
+2026-11-28T23:52:09.7564248Z 2026-11-28 23:52:09 +0000: Memory Usage (1676464K) : Executing rule prboundary_drw_Offgrid
+2026-11-28T23:52:09.8335924Z 2026-11-28 23:52:09 +0000: Memory Usage (1676464K) : Starting 3.2. angle table
+2026-11-28T23:52:09.8336879Z 2026-11-28 23:52:09 +0000: Memory Usage (1676464K) : Executing rule activ_drw_Acute
+2026-11-28T23:52:10.3486854Z 2026-11-28 23:52:10 +0000: Memory Usage (1676464K) : Executing rule activ_pin_Acute
+2026-11-28T23:52:10.5396962Z 2026-11-28 23:52:10 +0000: Memory Usage (1676464K) : Executing rule activ_mask_Acute
+2026-11-28T23:52:10.6369099Z 2026-11-28 23:52:10 +0000: Memory Usage (1676464K) : Executing rule activ_filler_Acute
+2026-11-28T23:52:10.7315373Z 2026-11-28 23:52:10 +0000: Memory Usage (1676464K) : Executing rule activ_nofill_Acute
+2026-11-28T23:52:10.8257049Z 2026-11-28 23:52:10 +0000: Memory Usage (1676464K) : Executing rule activ_opc_Acute
+2026-11-28T23:52:10.9215097Z 2026-11-28 23:52:10 +0000: Memory Usage (1676464K) : Executing rule activ_iopc_Acute
+2026-11-28T23:52:11.0338125Z 2026-11-28 23:52:11 +0000: Memory Usage (1676464K) : Executing rule activ_noqrc_Acute
+2026-11-28T23:52:11.1289834Z 2026-11-28 23:52:11 +0000: Memory Usage (1676464K) : Executing rule gatpoly_drw_Acute
+2026-11-28T23:52:11.4171447Z 2026-11-28 23:52:11 +0000: Memory Usage (1676464K) : Executing rule gatpoly_pin_Acute
+2026-11-28T23:52:11.6038880Z 2026-11-28 23:52:11 +0000: Memory Usage (1676464K) : Executing rule gatpoly_filler_Acute
+2026-11-28T23:52:11.6997031Z 2026-11-28 23:52:11 +0000: Memory Usage (1676464K) : Executing rule gatpoly_nofill_Acute
+2026-11-28T23:52:11.7934936Z 2026-11-28 23:52:11 +0000: Memory Usage (1676464K) : Executing rule gatpoly_opc_Acute
+2026-11-28T23:52:11.8873760Z 2026-11-28 23:52:11 +0000: Memory Usage (1676464K) : Executing rule gatpoly_iopc_Acute
+2026-11-28T23:52:11.9798512Z 2026-11-28 23:52:11 +0000: Memory Usage (1676464K) : Executing rule gatpoly_noqrc_Acute
+2026-11-28T23:52:12.0894719Z 2026-11-28 23:52:12 +0000: Memory Usage (1676464K) : Executing rule cont_drw_Acute
+2026-11-28T23:52:22.6880653Z 2026-11-28 23:52:22 +0000: Memory Usage (1683428K) : Executing rule cont_opc_Acute
+2026-11-28T23:52:22.7855129Z 2026-11-28 23:52:22 +0000: Memory Usage (1683428K) : Executing rule nsd_drw_Acute
+2026-11-28T23:52:22.8787837Z 2026-11-28 23:52:22 +0000: Memory Usage (1683428K) : Executing rule nsd_block_Acute
+2026-11-28T23:52:22.9717536Z 2026-11-28 23:52:22 +0000: Memory Usage (1683428K) : Executing rule metal1_drw_Acute
+2026-11-28T23:52:27.6844316Z 2026-11-28 23:52:27 +0000: Memory Usage (1683428K) : Executing rule metal1_pin_Acute
+2026-11-28T23:52:27.9803863Z 2026-11-28 23:52:27 +0000: Memory Usage (1683428K) : Executing rule metal1_mask_Acute
+2026-11-28T23:52:28.0740769Z 2026-11-28 23:52:28 +0000: Memory Usage (1683428K) : Executing rule metal1_filler_Acute
+2026-11-28T23:52:28.2683369Z 2026-11-28 23:52:28 +0000: Memory Usage (1683428K) : Executing rule metal1_nofill_Acute
+2026-11-28T23:52:28.3651604Z 2026-11-28 23:52:28 +0000: Memory Usage (1683428K) : Executing rule metal1_slit_Acute
+2026-11-28T23:52:28.4604131Z 2026-11-28 23:52:28 +0000: Memory Usage (1683428K) : Executing rule metal1_opc_Acute
+2026-11-28T23:52:28.5551423Z 2026-11-28 23:52:28 +0000: Memory Usage (1683428K) : Executing rule metal1_noqrc_Acute
+2026-11-28T23:52:28.6498617Z 2026-11-28 23:52:28 +0000: Memory Usage (1683428K) : Executing rule metal1_res_Acute
+2026-11-28T23:52:28.8834421Z 2026-11-28 23:52:28 +0000: Memory Usage (1683428K) : Executing rule metal1_iprobe_Acute
+2026-11-28T23:52:28.9784602Z 2026-11-28 23:52:28 +0000: Memory Usage (1683428K) : Executing rule metal1_diffprb_Acute
+2026-11-28T23:52:29.0712764Z 2026-11-28 23:52:29 +0000: Memory Usage (1683428K) : Executing rule passiv_drw_Acute
+2026-11-28T23:52:29.1646806Z 2026-11-28 23:52:29 +0000: Memory Usage (1683428K) : Executing rule passiv_pin_Acute
+2026-11-28T23:52:29.3348221Z 2026-11-28 23:52:29 +0000: Memory Usage (1683428K) : Executing rule passiv_pillar_Acute
+2026-11-28T23:52:29.4276872Z 2026-11-28 23:52:29 +0000: Memory Usage (1683428K) : Executing rule passiv_sbump_Acute
+2026-11-28T23:52:29.5202613Z 2026-11-28 23:52:29 +0000: Memory Usage (1683428K) : Executing rule passiv_pdl_Acute
+2026-11-28T23:52:29.6129042Z 2026-11-28 23:52:29 +0000: Memory Usage (1683428K) : Executing rule metal2_drw_Acute
+2026-11-28T23:52:30.0893451Z 2026-11-28 23:52:30 +0000: Memory Usage (1683428K) : Executing rule metal2_pin_Acute
+2026-11-28T23:52:30.3842145Z 2026-11-28 23:52:30 +0000: Memory Usage (1683428K) : Executing rule metal2_mask_Acute
+2026-11-28T23:52:30.4801671Z 2026-11-28 23:52:30 +0000: Memory Usage (1683428K) : Executing rule metal2_filler_Acute
+2026-11-28T23:52:30.6561458Z 2026-11-28 23:52:30 +0000: Memory Usage (1683428K) : Executing rule metal2_nofill_Acute
+2026-11-28T23:52:30.7490545Z 2026-11-28 23:52:30 +0000: Memory Usage (1683428K) : Executing rule metal2_slit_Acute
+2026-11-28T23:52:30.8416401Z 2026-11-28 23:52:30 +0000: Memory Usage (1683428K) : Executing rule metal2_opc_Acute
+2026-11-28T23:52:30.9359161Z 2026-11-28 23:52:30 +0000: Memory Usage (1683428K) : Executing rule metal2_noqrc_Acute
+2026-11-28T23:52:31.0369266Z 2026-11-28 23:52:31 +0000: Memory Usage (1683428K) : Executing rule metal2_res_Acute
+2026-11-28T23:52:31.2770641Z 2026-11-28 23:52:31 +0000: Memory Usage (1683428K) : Executing rule metal2_iprobe_Acute
+2026-11-28T23:52:31.3713497Z 2026-11-28 23:52:31 +0000: Memory Usage (1683428K) : Executing rule metal2_diffprb_Acute
+2026-11-28T23:52:31.4647628Z 2026-11-28 23:52:31 +0000: Memory Usage (1683428K) : Executing rule psd_drw_Acute
+2026-11-28T23:52:31.6816296Z 2026-11-28 23:52:31 +0000: Memory Usage (1683428K) : Executing rule via1_drw_Acute
+2026-11-28T23:52:32.0534387Z 2026-11-28 23:52:32 +0000: Memory Usage (1683428K) : Executing rule salblock_drw_Acute
+2026-11-28T23:52:32.3080591Z 2026-11-28 23:52:32 +0000: Memory Usage (1683428K) : Executing rule via2_drw_Acute
+2026-11-28T23:52:32.6322948Z 2026-11-28 23:52:32 +0000: Memory Usage (1683428K) : Executing rule metal3_drw_Acute
+2026-11-28T23:52:33.0240662Z 2026-11-28 23:52:33 +0000: Memory Usage (1683428K) : Executing rule metal3_pin_Acute
+2026-11-28T23:52:33.3678728Z 2026-11-28 23:52:33 +0000: Memory Usage (1683428K) : Executing rule metal3_mask_Acute
+2026-11-28T23:52:33.5544512Z 2026-11-28 23:52:33 +0000: Memory Usage (1683428K) : Executing rule metal3_filler_Acute
+2026-11-28T23:52:33.6475754Z 2026-11-28 23:52:33 +0000: Memory Usage (1683428K) : Executing rule metal3_nofill_Acute
+2026-11-28T23:52:33.7423961Z 2026-11-28 23:52:33 +0000: Memory Usage (1683428K) : Executing rule metal3_slit_Acute
+2026-11-28T23:52:33.8364026Z 2026-11-28 23:52:33 +0000: Memory Usage (1683428K) : Executing rule metal3_opc_Acute
+2026-11-28T23:52:33.9313149Z 2026-11-28 23:52:33 +0000: Memory Usage (1683428K) : Executing rule metal3_noqrc_Acute
+2026-11-28T23:52:34.0443143Z 2026-11-28 23:52:34 +0000: Memory Usage (1683428K) : Executing rule metal3_res_Acute
+2026-11-28T23:52:34.2682085Z 2026-11-28 23:52:34 +0000: Memory Usage (1683428K) : Executing rule metal3_iprobe_Acute
+2026-11-28T23:52:34.3636904Z 2026-11-28 23:52:34 +0000: Memory Usage (1683428K) : Executing rule metal3_diffprb_Acute
+2026-11-28T23:52:34.4588734Z 2026-11-28 23:52:34 +0000: Memory Usage (1683428K) : Executing rule nwell_drw_Acute
+2026-11-28T23:52:34.6728548Z 2026-11-28 23:52:34 +0000: Memory Usage (1683428K) : Executing rule nwell_pin_Acute
+2026-11-28T23:52:34.7677018Z 2026-11-28 23:52:34 +0000: Memory Usage (1683428K) : Executing rule pwell_drw_Acute
+2026-11-28T23:52:34.8621901Z 2026-11-28 23:52:34 +0000: Memory Usage (1683428K) : Executing rule pwell_pin_Acute
+2026-11-28T23:52:34.9562371Z 2026-11-28 23:52:34 +0000: Memory Usage (1683428K) : Executing rule pwell_block_Acute
+2026-11-28T23:52:35.0503867Z 2026-11-28 23:52:35 +0000: Memory Usage (1683428K) : Executing rule substrate_drw_Acute
+2026-11-28T23:52:35.2214340Z 2026-11-28 23:52:35 +0000: Memory Usage (1683428K) : Executing rule via3_drw_Acute
+2026-11-28T23:52:35.4724180Z 2026-11-28 23:52:35 +0000: Memory Usage (1683428K) : Executing rule metal4_drw_Acute
+2026-11-28T23:52:35.6696939Z 2026-11-28 23:52:35 +0000: Memory Usage (1683428K) : Executing rule metal4_pin_Acute
+2026-11-28T23:52:35.9765700Z 2026-11-28 23:52:35 +0000: Memory Usage (1683428K) : Executing rule metal4_mask_Acute
+2026-11-28T23:52:36.0722363Z 2026-11-28 23:52:36 +0000: Memory Usage (1683428K) : Executing rule metal4_filler_Acute
+2026-11-28T23:52:36.1767235Z 2026-11-28 23:52:36 +0000: Memory Usage (1683428K) : Executing rule metal4_nofill_Acute
+2026-11-28T23:52:36.3481500Z 2026-11-28 23:52:36 +0000: Memory Usage (1683428K) : Executing rule metal4_slit_Acute
+2026-11-28T23:52:36.4447039Z 2026-11-28 23:52:36 +0000: Memory Usage (1683428K) : Executing rule metal4_opc_Acute
+2026-11-28T23:52:36.5385621Z 2026-11-28 23:52:36 +0000: Memory Usage (1683428K) : Executing rule metal4_noqrc_Acute
+2026-11-28T23:52:36.6324826Z 2026-11-28 23:52:36 +0000: Memory Usage (1683428K) : Executing rule metal4_res_Acute
+2026-11-28T23:52:36.7262235Z 2026-11-28 23:52:36 +0000: Memory Usage (1683428K) : Executing rule metal4_iprobe_Acute
+2026-11-28T23:52:36.8402412Z 2026-11-28 23:52:36 +0000: Memory Usage (1683428K) : Executing rule metal4_diffprb_Acute
+2026-11-28T23:52:36.9347293Z 2026-11-28 23:52:36 +0000: Memory Usage (1683428K) : Executing rule topvia1_drw_Acute
+2026-11-28T23:52:37.0291588Z 2026-11-28 23:52:37 +0000: Memory Usage (1683428K) : Executing rule topmetal1_drw_Acute
+2026-11-28T23:52:37.1227033Z 2026-11-28 23:52:37 +0000: Memory Usage (1683428K) : Executing rule topmetal1_pin_Acute
+2026-11-28T23:52:37.2171820Z 2026-11-28 23:52:37 +0000: Memory Usage (1683428K) : Executing rule topmetal1_mask_Acute
+2026-11-28T23:52:37.3109231Z 2026-11-28 23:52:37 +0000: Memory Usage (1683428K) : Executing rule topmetal1_filler_Acute
+2026-11-28T23:52:37.4238197Z 2026-11-28 23:52:37 +0000: Memory Usage (1683428K) : Executing rule topmetal1_nofill_Acute
+2026-11-28T23:52:37.5170843Z 2026-11-28 23:52:37 +0000: Memory Usage (1683428K) : Executing rule topmetal1_slit_Acute
+2026-11-28T23:52:37.6106775Z 2026-11-28 23:52:37 +0000: Memory Usage (1683428K) : Executing rule topmetal1_noqrc_Acute
+2026-11-28T23:52:37.7048615Z 2026-11-28 23:52:37 +0000: Memory Usage (1683428K) : Executing rule topmetal1_res_Acute
+2026-11-28T23:52:37.7984753Z 2026-11-28 23:52:37 +0000: Memory Usage (1683428K) : Executing rule topmetal1_iprobe_Acute
+2026-11-28T23:52:37.9099936Z 2026-11-28 23:52:37 +0000: Memory Usage (1683428K) : Executing rule topmetal1_diffprb_Acute
+2026-11-28T23:52:38.0040627Z 2026-11-28 23:52:38 +0000: Memory Usage (1683428K) : Executing rule thickgateox_drw_Acute
+2026-11-28T23:52:38.0979222Z 2026-11-28 23:52:38 +0000: Memory Usage (1683428K) : Executing rule polyres_drw_Acute
+2026-11-28T23:52:38.1928276Z 2026-11-28 23:52:38 +0000: Memory Usage (1683428K) : Executing rule polyres_pin_Acute
+2026-11-28T23:52:38.2884855Z 2026-11-28 23:52:38 +0000: Memory Usage (1683428K) : Executing rule antmetal1_drw_Acute
+2026-11-28T23:52:38.4042855Z 2026-11-28 23:52:38 +0000: Memory Usage (1683428K) : Executing rule thinfilmres_drw_Acute
+2026-11-28T23:52:38.5006831Z 2026-11-28 23:52:38 +0000: Memory Usage (1683428K) : Executing rule lbe_drw_Acute
+2026-11-28T23:52:38.5970419Z 2026-11-28 23:52:38 +0000: Memory Usage (1683428K) : Executing rule prboundary_drw_Acute
+2026-11-28T23:52:38.6936392Z 2026-11-28 23:52:38 +0000: Memory Usage (1683428K) : Executing rule cont_drw_Angle90
+2026-11-28T23:52:52.5275008Z 2026-11-28 23:52:52 +0000: Memory Usage (2351092K) : Executing rule via1_drw_Angle90
+2026-11-28T23:52:52.7948654Z 2026-11-28 23:52:52 +0000: Memory Usage (2351092K) : Executing rule via2_drw_Angle90
+2026-11-28T23:52:53.1015385Z 2026-11-28 23:52:53 +0000: Memory Usage (2351092K) : Executing rule via3_drw_Angle90
+2026-11-28T23:52:53.3356006Z 2026-11-28 23:52:53 +0000: Memory Usage (2351092K) : Executing rule topvia1_drw_Angle90
+2026-11-28T23:52:53.5481673Z 2026-11-28 23:52:53 +0000: Memory Usage (1942712K) : Executing rule gatpoly_drw_Angle45
+2026-11-28T23:52:54.9813994Z 2026-11-28 23:52:54 +0000: Memory Usage (1942712K) : Executing rule activ_drw_Angle45
+2026-11-28T23:52:56.9544519Z 2026-11-28 23:52:56 +0000: Memory Usage (1945656K) : Executing rule metal1_drw_Angle45
+2026-11-28T23:53:21.7129289Z 2026-11-28 23:53:21 +0000: Memory Usage (2422036K) : Executing rule metal2_drw_Angle45
+2026-11-28T23:53:23.4559054Z 2026-11-28 23:53:23 +0000: Memory Usage (2422036K) : Executing rule metal3_drw_Angle45
+2026-11-28T23:53:24.4118026Z 2026-11-28 23:53:24 +0000: Memory Usage (2422036K) : Executing rule metal4_drw_Angle45
+2026-11-28T23:53:24.9143072Z 2026-11-28 23:53:24 +0000: Memory Usage (2421908K) : Executing rule topmetal1_drw_Angle45
+2026-11-28T23:53:25.0191874Z 2026-11-28 23:53:25 +0000: Memory Usage (2421908K) : Starting 3.2. FORBIDDEN table
+2026-11-28T23:53:25.0192846Z 2026-11-28 23:53:25 +0000: Memory Usage (2421908K) : Executing rule forbidden.biwind
+2026-11-28T23:53:25.0348049Z 2026-11-28 23:53:25 +0000: Memory Usage (2421908K) : Executing rule forbidden.pemwind
+2026-11-28T23:53:25.0503709Z 2026-11-28 23:53:25 +0000: Memory Usage (2421908K) : Executing rule forbidden.baspoly
+2026-11-28T23:53:25.0663812Z 2026-11-28 23:53:25 +0000: Memory Usage (2421908K) : Executing rule forbidden.deepco
+2026-11-28T23:53:25.0828446Z 2026-11-28 23:53:25 +0000: Memory Usage (2421908K) : Executing rule forbidden.pempoly
+2026-11-28T23:53:25.0990052Z 2026-11-28 23:53:25 +0000: Memory Usage (2421908K) : Executing rule forbidden.empoly
+2026-11-28T23:53:25.1151207Z 2026-11-28 23:53:25 +0000: Memory Usage (2421908K) : Executing rule forbidden.ldmos
+2026-11-28T23:53:25.1312228Z 2026-11-28 23:53:25 +0000: Memory Usage (2421908K) : Executing rule forbidden.pbiwind
+2026-11-28T23:53:25.1473699Z 2026-11-28 23:53:25 +0000: Memory Usage (2421908K) : Executing rule forbidden.nodrc
+2026-11-28T23:53:25.1634797Z 2026-11-28 23:53:25 +0000: Memory Usage (2421908K) : Executing rule forbidden.flash
+2026-11-28T23:53:25.1796313Z 2026-11-28 23:53:25 +0000: Memory Usage (2421908K) : Executing rule forbidden.colwind
+2026-11-28T23:53:25.1958131Z 2026-11-28 23:53:25 +0000: Memory Usage (2421908K) : Starting 3.2. CMOS5L FORBIDDEN layers check
+2026-11-28T23:53:25.1959170Z 2026-11-28 23:53:25 +0000: Memory Usage (2421908K) : Executing rule CMOS5L.FORB.Metal5
+2026-11-28T23:53:25.2119461Z 2026-11-28 23:53:25 +0000: Memory Usage (2421908K) : Executing rule CMOS5L.FORB.Metal5.filler
+2026-11-28T23:53:25.2280823Z 2026-11-28 23:53:25 +0000: Memory Usage (2421908K) : Executing rule CMOS5L.FORB.Via4
+2026-11-28T23:53:25.2441187Z 2026-11-28 23:53:25 +0000: Memory Usage (2421908K) : Executing rule CMOS5L.FORB.TopMetal2
+2026-11-28T23:53:25.2601958Z 2026-11-28 23:53:25 +0000: Memory Usage (2421908K) : Executing rule CMOS5L.FORB.TopMetal2.filler
+2026-11-28T23:53:25.2766669Z 2026-11-28 23:53:25 +0000: Memory Usage (2421908K) : Executing rule CMOS5L.FORB.TopVia2
+2026-11-28T23:53:25.2929438Z 2026-11-28 23:53:25 +0000: Memory Usage (2421908K) : Executing rule CMOS5L.FORB.TRANS
+2026-11-28T23:53:25.3091532Z 2026-11-28 23:53:25 +0000: Memory Usage (2421908K) : Executing rule CMOS5L.FORB.nBuLay
+2026-11-28T23:53:25.3253689Z 2026-11-28 23:53:25 +0000: Memory Usage (2421908K) : Executing rule CMOS5L.FORB.MIM
+2026-11-28T23:53:25.4188530Z 2026-11-28 23:53:25 +0000: Memory Usage (2421908K) : Executing rule CMOS5L.FORB.Vmim
+2026-11-28T23:53:25.4355721Z 2026-11-28 23:53:25 +0000: Memory Usage (2421908K) : KLayout DRC run for tables 'main' completed in 295.44 seconds
+2026-11-28T23:53:26.1604216Z INFO: Running klayout zero_area on /home/runner/work/jstreet_Leonidas/jstreet_Leonidas/tt_submission/tt_um_RaghuvPotdar_Leonidas.gds
+2026-11-28T23:53:28.0872031Z 0 zero-area shapes
+2026-11-28T23:53:28.0872685Z 0 zero-length paths,  0 zero-length paths deleted.
+2026-11-28T23:53:28.0873390Z 0 total zero-area objects,  0 total objects deleted.
+2026-11-28T23:53:28.0874066Z VmPeak:	 1062824 kB
+2026-11-28T23:53:28.0874532Z VmHWM:	  452580 kB
+2026-11-28T23:53:28.2811320Z INFO: Running top macro name check...
+2026-11-28T23:53:28.2812132Z INFO: Running forbidden layer check...
+2026-11-28T23:53:28.2812598Z INFO: * Checking TopMetal1.drawing
+2026-11-28T23:53:28.2812983Z INFO: * Checking TopMetal1.pin
+2026-11-28T23:53:28.2813364Z INFO: * Checking TopMetal1.label
+2026-11-28T23:53:28.2813735Z INFO: Running prBoundary check...
+2026-11-28T23:53:28.2824964Z INFO: Running pin check...
+2026-11-28T23:53:28.2825946Z INFO: * gds: /home/runner/work/jstreet_Leonidas/jstreet_Leonidas/tt_submission/tt_um_RaghuvPotdar_Leonidas.gds
+2026-11-28T23:53:28.2827555Z INFO: * lef: /home/runner/work/jstreet_Leonidas/jstreet_Leonidas/tt_submission/tt_um_RaghuvPotdar_Leonidas.lef
+2026-11-28T23:53:28.2828726Z INFO: * template_def: ../tech/ihp-sg13cmos5l/def/tt_block_8x4_pgvdd.def
+2026-11-28T23:53:28.2829497Z INFO: * toplevel: tt_um_RaghuvPotdar_Leonidas
+2026-11-28T23:53:28.2830078Z INFO: * uses_vapwr: False
+2026-11-28T23:53:28.5894760Z INFO: Running Verilog syntax check on /home/runner/work/jstreet_Leonidas/jstreet_Leonidas/tt_submission/tt_um_RaghuvPotdar_Leonidas.v
+2026-11-28T23:53:28.6904161Z Preparing to run yowasp-yosys. This might take a while...
+2026-11-28T23:53:42.6684274Z 
+2026-11-28T23:53:42.6695832Z  /----------------------------------------------------------------------------\
+2026-11-28T23:53:42.6696868Z  |  yosys -- Yosys Open SYnthesis Suite                                       |
+2026-11-28T23:53:42.6698373Z  |  Copyright (C) 2012 - 2026  Claire Xenia Wolf <claire@yosyshq.com>         |
+2026-11-28T23:53:42.6699551Z  |  Distributed under an ISC-like license, type "license" to see terms        |
+2026-11-28T23:53:42.6700631Z  \----------------------------------------------------------------------------/
+2026-11-28T23:53:42.6701841Z  Yosys 0.63 (git sha1 70a11c6bf, ccache clang++ 18.1.3 -O3 -flto -flto) [yowasp/yosys at release-0.63]
+2026-11-28T23:53:42.6702749Z 
+2026-11-28T23:53:42.6703891Z -- Running command `read_verilog -sv "/home/runner/work/jstreet_Leonidas/jstreet_Leonidas/tt_submission/tt_um_RaghuvPotdar_Leonidas.v"' --
+2026-11-28T23:53:42.6705117Z 
+2026-11-28T23:53:42.6705831Z 1. Executing Verilog-2005 frontend: /home/runner/work/jstreet_Leonidas/jstreet_Leonidas/tt_submission/tt_um_RaghuvPotdar_Leonidas.v
+2026-11-28T23:53:44.5353320Z Parsing SystemVerilog input from `/home/runner/work/jstreet_Leonidas/jstreet_Leonidas/tt_submission/tt_um_RaghuvPotdar_Leonidas.v' to AST representation.
+2026-11-28T23:53:44.5355076Z Generating RTLIL representation for module `\tt_um_RaghuvPotdar_Leonidas'.
+2026-11-28T23:53:44.5355713Z Successfully finished Verilog frontend.
+2026-11-28T23:53:44.5355997Z 
+2026-11-28T23:53:44.5356265Z End of script. Logfile hash: 156b76790c, CPU: user 1.87s system 0.00s
+2026-11-28T23:53:44.5357074Z Yosys 0.63 (git sha1 70a11c6bf, ccache clang++ 18.1.3 -O3 -flto -flto) [yowasp/yosys at release-0.63]
+2026-11-28T23:53:44.5358266Z Time spent: 99% 2x read_verilog (1 sec), 0% 0x id_gc (0 sec)
+2026-11-28T23:53:44.6668196Z INFO: Precheck passed for /home/runner/work/jstreet_Leonidas/jstreet_Leonidas/tt_submission/tt_um_RaghuvPotdar_Leonidas.gds! 🎉
+2026-11-28T23:53:44.7030701Z ##[end-action id=__TinyTapeout_tt-gds-action.__run_4;outcome=success;conclusion=success;duration_ms=320732]
+2026-11-28T23:53:44.7033232Z ##[start-action display=Test Summary;id=__TinyTapeout_tt-gds-action.__test-summary_action]
+2026-11-28T23:53:44.7064432Z ##[group]Run test-summary/action@v2.6
+2026-11-28T23:53:44.7064917Z with:
+2026-11-28T23:53:44.7065145Z   paths: tt/precheck/reports/results.xml
+2026-11-28T23:53:44.7065448Z env:
+2026-11-28T23:53:44.7065645Z   PDK: ihp-sg13cmos5l
+2026-11-28T23:53:44.7065892Z   PDK_ROOT: /home/runner/pdk
+2026-11-28T23:53:44.7066208Z   PDK_VERSION: 89d42ee6d2fd9b50b86a1aada6fee6673c3e6008
+2026-11-28T23:53:44.7066612Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:53:44.7067067Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-28T23:53:44.7067741Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:53:44.7068148Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:53:44.7068539Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:53:44.7068941Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-28T23:53:44.7069278Z   USER: runner
+2026-11-28T23:53:44.7069497Z   NIX_PATH: nixpkgs=channel:
+2026-11-28T23:53:44.7069749Z ##[endgroup]
+2026-11-28T23:53:44.7752885Z ##[end-action id=__TinyTapeout_tt-gds-action.__test-summary_action;outcome=success;conclusion=success;duration_ms=71]
+2026-11-28T23:53:44.7756436Z ##[start-action display=Capture test results;id=__TinyTapeout_tt-gds-action.__run_5]
+2026-11-28T23:53:44.7779536Z ##[group]Run cat reports/results.md >> $GITHUB_STEP_SUMMARY
+2026-11-28T23:53:44.7780255Z [36;1mcat reports/results.md >> $GITHUB_STEP_SUMMARY[0m
+2026-11-28T23:53:44.7834191Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-28T23:53:44.7834789Z env:
+2026-11-28T23:53:44.7835158Z   PDK: ihp-sg13cmos5l
+2026-11-28T23:53:44.7835559Z   PDK_ROOT: /home/runner/pdk
+2026-11-28T23:53:44.7836084Z   PDK_VERSION: 89d42ee6d2fd9b50b86a1aada6fee6673c3e6008
+2026-11-28T23:53:44.7836772Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:53:44.7837241Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-28T23:53:44.7837953Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:53:44.7838573Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:53:44.7839287Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:53:44.7840004Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-28T23:53:44.7840602Z   USER: runner
+2026-11-28T23:53:44.7840970Z   NIX_PATH: nixpkgs=channel:
+2026-11-28T23:53:44.7841392Z ##[endgroup]
+2026-11-28T23:53:44.7946490Z ##[end-action id=__TinyTapeout_tt-gds-action.__run_5;outcome=success;conclusion=success;duration_ms=18]
+2026-11-28T23:53:44.7948890Z ##[start-action display=Upload reports;id=__TinyTapeout_tt-gds-action.__actions_upload-artifact]
+2026-11-28T23:53:44.7986070Z ##[group]Run actions/upload-artifact@v7
+2026-11-28T23:53:44.7986359Z with:
+2026-11-28T23:53:44.7986575Z   name: precheck_reports
+2026-11-28T23:53:44.7986824Z   path: tt/precheck/reports
+2026-11-28T23:53:44.7987083Z   if-no-files-found: warn
+2026-11-28T23:53:44.7987598Z   compression-level: 6
+2026-11-28T23:53:44.7987836Z   overwrite: false
+2026-11-28T23:53:44.7988080Z   include-hidden-files: false
+2026-11-28T23:53:44.7988511Z   archive: true
+2026-11-28T23:53:44.7988724Z env:
+2026-11-28T23:53:44.7989114Z   PDK: ihp-sg13cmos5l
+2026-11-28T23:53:44.7989356Z   PDK_ROOT: /home/runner/pdk
+2026-11-28T23:53:44.7989663Z   PDK_VERSION: 89d42ee6d2fd9b50b86a1aada6fee6673c3e6008
+2026-11-28T23:53:44.7990083Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:53:44.7990565Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-28T23:53:44.7991030Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:53:44.7991438Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:53:44.7991847Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-28T23:53:44.7992256Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-28T23:53:44.7992756Z   USER: runner
+2026-11-28T23:53:44.7992991Z   NIX_PATH: nixpkgs=channel:
+2026-11-28T23:53:44.7993241Z ##[endgroup]
+2026-11-28T23:53:44.9526821Z With the provided path, there will be 5 files uploaded
+2026-11-28T23:53:44.9527961Z Artifact name is valid!
+2026-11-28T23:53:44.9528421Z Root directory input is valid!
+2026-11-28T23:53:45.1970538Z Uploading artifact: precheck_reports.zip
+2026-11-28T23:53:45.2013431Z Beginning upload of artifact content to blob storage
+2026-11-28T23:53:45.3528656Z Uploaded bytes 6909
+2026-11-28T23:53:45.3837110Z Finished uploading artifact content to blob storage!
+2026-11-28T23:53:45.3838614Z SHA256 digest of uploaded artifact is 772c71514c8d6cbd08e291e1d0571bd7226677eb1fbbb416f9d17a3e77ae2f1a
+2026-11-28T23:53:45.3839886Z Finalizing artifact upload
+2026-11-28T23:53:45.7729880Z Artifact precheck_reports successfully finalized. Artifact ID 15286332791
+2026-11-28T23:53:45.7731200Z Artifact precheck_reports has been successfully uploaded! Final size is 6909 bytes. Artifact ID is 15286332791
+2026-11-28T23:53:45.7735527Z Artifact download URL: https://github.com/RaghuvPotdar/jstreet_Leonidas/actions/runs/46202102182/artifacts/15286332791
+2026-11-28T23:53:45.7866643Z ##[end-action id=__TinyTapeout_tt-gds-action.__actions_upload-artifact;outcome=success;conclusion=success;duration_ms=991]
+2026-11-28T23:53:45.8022925Z Post job cleanup.
+2026-11-28T23:53:45.8028390Z ##[start-action display=Install ihp-sg13cmos5l PDK;id=__dca8d218-28be-4a8c-ba20-876edb4f4dde.__TinyTapeout_ciel-action]
+2026-11-28T23:53:45.8072903Z Post job cleanup.
+2026-11-28T23:53:45.8075667Z ##[start-action display=Cache;id=__dca8d218-28be-4a8c-ba20-876edb4f4dde.__TinyTapeout_ciel-action.cache-pdk]
+2026-11-28T23:53:45.8109854Z Post job cleanup.
+2026-11-28T23:53:45.9447103Z Cache hit occurred on the primary key Linux-pdk-ihp-sg13cmos5l-89d42ee6d2fd9b50b86a1aada6fee6673c3e6008, not saving cache.
+2026-11-28T23:53:45.9511148Z ##[end-action id=__dca8d218-28be-4a8c-ba20-876edb4f4dde.__TinyTapeout_ciel-action.cache-pdk;outcome=success;conclusion=success;duration_ms=143]
+2026-11-28T23:53:45.9515563Z ##[end-action id=__dca8d218-28be-4a8c-ba20-876edb4f4dde.__TinyTapeout_ciel-action;outcome=success;conclusion=success;duration_ms=148]
+2026-11-28T23:53:45.9518540Z ##[start-action display=Set up Python;id=__dca8d218-28be-4a8c-ba20-876edb4f4dde.__actions_setup-python]
+2026-11-28T23:53:45.9562154Z Post job cleanup.
+2026-11-28T23:53:46.0945284Z Cache hit occurred on the primary key setup-python-Linux-x64-24.04-Ubuntu-python-3.11.18-pip-f27a08dbed8624abaddc29298aa2299ab829189a7f1fe425c5aa953a07d9ab7c, not saving cache.
+2026-11-28T23:53:46.1028351Z ##[end-action id=__dca8d218-28be-4a8c-ba20-876edb4f4dde.__actions_setup-python;outcome=success;conclusion=success;duration_ms=150]
+2026-11-28T23:53:46.1032773Z ##[start-action display=Checkout tt-support-tools repo;id=__dca8d218-28be-4a8c-ba20-876edb4f4dde.__actions_checkout]
+2026-11-28T23:53:46.1129912Z Post job cleanup.
+2026-11-28T23:53:46.2094391Z [command]/usr/bin/git version
+2026-11-28T23:53:46.2142173Z git version 2.56.1
+2026-11-28T23:53:46.2186252Z Temporarily overriding HOME='/home/runner/work/_temp/3ff3e2fe-6e3d-4cb8-bc2e-d61432217545' before making global git config changes
+2026-11-28T23:53:46.2187992Z Adding repository directory to the temporary git global config as a safe directory
+2026-11-28T23:53:46.2193638Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/jstreet_Leonidas/jstreet_Leonidas/tt
+2026-11-28T23:53:46.2240406Z Removing SSH command configuration
+2026-11-28T23:53:46.2241350Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-28T23:53:46.2283222Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-28T23:53:46.2617137Z Removing HTTP extra header
+2026-11-28T23:53:46.2624155Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-28T23:53:46.2686614Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-28T23:53:46.2952260Z Removing includeIf entries pointing to credentials config files
+2026-11-28T23:53:46.2962600Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-28T23:53:46.3000727Z includeif.gitdir:/home/runner/work/jstreet_Leonidas/jstreet_Leonidas/tt/.git.path
+2026-11-28T23:53:46.3001945Z includeif.gitdir:/home/runner/work/jstreet_Leonidas/jstreet_Leonidas/tt/.git/worktrees/*.path
+2026-11-28T23:53:46.3002882Z includeif.gitdir:/github/workspace/tt/.git.path
+2026-11-28T23:53:46.3003834Z includeif.gitdir:/github/workspace/tt/.git/worktrees/*.path
+2026-11-28T23:53:46.3014100Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/jstreet_Leonidas/jstreet_Leonidas/tt/.git.path
+2026-11-28T23:53:46.3062279Z /home/runner/work/_temp/git-credentials-f8d6e29e-4486-4369-913b-3b5be7f74aaa.config
+2026-11-28T23:53:46.3077938Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/jstreet_Leonidas/jstreet_Leonidas/tt/.git.path /home/runner/work/_temp/git-credentials-f8d6e29e-4486-4369-913b-3b5be7f74aaa.config
+2026-11-28T23:53:46.3146608Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/jstreet_Leonidas/jstreet_Leonidas/tt/.git/worktrees/*.path
+2026-11-28T23:53:46.3182991Z /home/runner/work/_temp/git-credentials-f8d6e29e-4486-4369-913b-3b5be7f74aaa.config
+2026-11-28T23:53:46.3196969Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/jstreet_Leonidas/jstreet_Leonidas/tt/.git/worktrees/*.path /home/runner/work/_temp/git-credentials-f8d6e29e-4486-4369-913b-3b5be7f74aaa.config
+2026-11-28T23:53:46.3244816Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/tt/.git.path
+2026-11-28T23:53:46.3278326Z /github/runner_temp/git-credentials-f8d6e29e-4486-4369-913b-3b5be7f74aaa.config
+2026-11-28T23:53:46.3286936Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/tt/.git.path /github/runner_temp/git-credentials-f8d6e29e-4486-4369-913b-3b5be7f74aaa.config
+2026-11-28T23:53:46.3331730Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/tt/.git/worktrees/*.path
+2026-11-28T23:53:46.3364081Z /github/runner_temp/git-credentials-f8d6e29e-4486-4369-913b-3b5be7f74aaa.config
+2026-11-28T23:53:46.3373610Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/tt/.git/worktrees/*.path /github/runner_temp/git-credentials-f8d6e29e-4486-4369-913b-3b5be7f74aaa.config
+2026-11-28T23:53:46.3420830Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-28T23:53:46.3666476Z Removing credentials config '/home/runner/work/_temp/git-credentials-f8d6e29e-4486-4369-913b-3b5be7f74aaa.config'
+2026-11-28T23:53:46.3765361Z ##[end-action id=__dca8d218-28be-4a8c-ba20-876edb4f4dde.__actions_checkout;outcome=success;conclusion=success;duration_ms=273]
+2026-11-28T23:53:46.3821109Z Cleaning up orphan processes

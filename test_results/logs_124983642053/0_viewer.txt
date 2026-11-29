@@ -1,0 +1,255 @@
+﻿2026-11-28T23:47:13.5225184Z Current runner version: '2.338.2'
+2026-11-28T23:47:13.5244204Z ##[group]Runner Image Provisioner
+2026-11-28T23:47:13.5244859Z Hosted Compute Agent
+2026-11-28T23:47:13.5245320Z Version: 20261111.635
+2026-11-28T23:47:13.5245833Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+2026-11-28T23:47:13.5246330Z Build Date: 2026-11-11T01:49:01Z
+2026-11-28T23:47:13.5246836Z Worker ID: {b7441bd7-7c80-4fe6-9e49-523443ae13d6}
+2026-11-28T23:47:13.5247376Z Region: us-west-2
+2026-11-28T23:47:13.5247784Z Cloud: AWS
+2026-11-28T23:47:13.5248154Z ##[endgroup]
+2026-11-28T23:47:13.5249030Z ##[group]Operating System
+2026-11-28T23:47:13.5249479Z Ubuntu
+2026-11-28T23:47:13.5250094Z 24.04.5
+2026-11-28T23:47:13.5250459Z LTS
+2026-11-28T23:47:13.5250834Z ##[endgroup]
+2026-11-28T23:47:13.5251217Z ##[group]Runner Image
+2026-11-28T23:47:13.5251670Z Image: ubuntu-24.04
+2026-11-28T23:47:13.5252074Z Version: 20261122.23.1
+2026-11-28T23:47:13.5252971Z Included Software: https://github.com/actions/runner-images/blob/ubuntu24/20261122.23/images/ubuntu/Ubuntu2404-Readme.md
+2026-11-28T23:47:13.5254055Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu24%2F20261122.23
+2026-11-28T23:47:13.5254872Z ##[endgroup]
+2026-11-28T23:47:13.5255648Z ##[group]GITHUB_TOKEN Permissions
+2026-11-28T23:47:13.5257424Z Metadata: read
+2026-11-28T23:47:13.5257822Z Pages: write
+2026-11-28T23:47:13.5258210Z ##[endgroup]
+2026-11-28T23:47:13.5259983Z Secret source: Actions
+2026-11-28T23:47:13.5260667Z Cache mode: write
+2026-11-28T23:47:13.5261329Z Prepare workflow directory
+2026-11-28T23:47:13.5495247Z Prepare all required actions
+2026-11-28T23:47:13.5531893Z Getting action download info
+2026-11-28T23:47:13.9026773Z Download action repository 'TinyTapeout/tt-gds-action@ttihp27a' (SHA:df73a1e7b52e940423ff55f9354b2b8140d38cb7)
+2026-11-28T23:47:15.4678193Z Getting action download info
+2026-11-28T23:47:15.5996448Z Download action repository 'actions/download-artifact@v7' (SHA:37930b1c2abaa49bbe596cd826c3c89aef350131)
+2026-11-28T23:47:15.9006423Z Download action repository 'actions/upload-pages-artifact@v5' (SHA:fc324d3547104276b827a68afc52ff2a11cc49c9)
+2026-11-28T23:47:16.0752127Z Download action repository 'actions/github-script@v8' (SHA:ed597411d8f924073f98dfc5c65a23a2325f34cd)
+2026-11-28T23:47:16.3645715Z Download action repository 'actions/deploy-pages@v5' (SHA:368f82528645a54fb793d4d04e342629a3f51346)
+2026-11-28T23:47:16.7837994Z Getting action download info
+2026-11-28T23:47:16.9008269Z Download action repository 'actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f' (SHA:bbbca2ddaa5d8feaa63e36b76fdaad77386f024f)
+2026-11-28T23:47:17.1375532Z Complete job name: viewer
+2026-11-28T23:47:17.1960346Z ##[group]Run TinyTapeout/tt-gds-action/viewer@ttihp27a
+2026-11-28T23:47:17.1961178Z ##[endgroup]
+2026-11-28T23:47:17.2018969Z ##[start-action display=Download GDS artifact;id=__TinyTapeout_tt-gds-action.__actions_download-artifact]
+2026-11-28T23:47:17.2097580Z ##[group]Run actions/download-artifact@v7
+2026-11-28T23:47:17.2097923Z with:
+2026-11-28T23:47:17.2098285Z   name: tt_submission
+2026-11-28T23:47:17.2098567Z   merge-multiple: false
+2026-11-28T23:47:17.2098878Z   repository: RaghuvPotdar/jstreet_Leonidas
+2026-11-28T23:47:17.2099233Z   run-id: 46202102182
+2026-11-28T23:47:17.2099479Z ##[endgroup]
+2026-11-28T23:47:19.6833766Z Downloading single artifact
+2026-11-28T23:47:20.0009124Z Preparing to download the following artifacts:
+2026-11-28T23:47:20.0010019Z - tt_submission (ID: 15285834628, Size: 4137229, Expected Digest: sha256:9748e36c998bb9529c8b4491791acc89faccf79307be49ac9a3674cbab9c68c3)
+2026-11-28T23:47:20.6598552Z Redirecting to blob download url: https://productionresultssa7.blob.core.windows.net/actions-results/b8ab62e1-d71a-89be-af56-c1e91b74eba5/workflow-job-run-117d8f31-e885-58ca-b3a1-045faeed1d81/artifacts/a6af0e44e710fc652ee9cedf71e70f3e4b8573b2544ca1bf1bfd1d234fbf113f.zip
+2026-11-28T23:47:20.6599824Z Starting download of artifact to: /home/runner/work/jstreet_Leonidas/jstreet_Leonidas
+2026-11-28T23:47:21.0329189Z (node:2034) [DEP0005] DeprecationWarning: Buffer() is deprecated due to security and usability issues. Please use the Buffer.alloc(), Buffer.allocUnsafe(), or Buffer.from() methods instead.
+2026-11-28T23:47:21.0331132Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-28T23:47:22.2854483Z SHA256 digest of downloaded artifact is 9748e36c998bb9529c8b4491791acc89faccf79307be49ac9a3674cbab9c68c3
+2026-11-28T23:47:22.2855236Z Artifact download completed successfully.
+2026-11-28T23:47:22.2860873Z Total of 1 artifact(s) downloaded
+2026-11-28T23:47:22.2861353Z Download artifact has finished successfully
+2026-11-28T23:47:22.2974362Z ##[end-action id=__TinyTapeout_tt-gds-action.__actions_download-artifact;outcome=success;conclusion=success;duration_ms=5095]
+2026-11-28T23:47:22.2977360Z ##[start-action display=Read PDK information from submission;id=__TinyTapeout_tt-gds-action.__run]
+2026-11-28T23:47:22.3001282Z ##[group]Run PDK=$(jq -r '.PDK' pdk.json)
+2026-11-28T23:47:22.3001604Z [36;1mPDK=$(jq -r '.PDK' pdk.json)[0m
+2026-11-28T23:47:22.3001902Z [36;1mecho "PDK=$PDK" >> $GITHUB_ENV[0m
+2026-11-28T23:47:22.6542365Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-28T23:47:22.6542719Z ##[endgroup]
+2026-11-28T23:47:22.6644122Z ##[end-action id=__TinyTapeout_tt-gds-action.__run;outcome=success;conclusion=success;duration_ms=366]
+2026-11-28T23:47:22.6646173Z ##[start-action display=Download gds_render (png) artifact;id=__TinyTapeout_tt-gds-action.__actions_download-artifact_2]
+2026-11-28T23:47:22.6684445Z ##[group]Run actions/download-artifact@v7
+2026-11-28T23:47:22.6684663Z with:
+2026-11-28T23:47:22.6684833Z   name: gds_render
+2026-11-28T23:47:22.6684998Z   path: gh-pages
+2026-11-28T23:47:22.6685170Z   merge-multiple: false
+2026-11-28T23:47:22.6685366Z   repository: RaghuvPotdar/jstreet_Leonidas
+2026-11-28T23:47:22.6685581Z   run-id: 46202102182
+2026-11-28T23:47:22.6685734Z env:
+2026-11-28T23:47:22.6685879Z   PDK: ihp-sg13cmos5l
+2026-11-28T23:47:22.6686039Z ##[endgroup]
+2026-11-28T23:47:22.7792114Z Downloading single artifact
+2026-11-28T23:47:23.0553965Z Preparing to download the following artifacts:
+2026-11-28T23:47:23.0554861Z - gds_render (ID: 15286856696, Size: 6793974, Expected Digest: sha256:7dd8b0aea973d9ad28983454cba294f9198bd1c78fd780866a2706e5a7b506fb)
+2026-11-28T23:47:23.6274651Z Redirecting to blob download url: https://productionresultssa7.blob.core.windows.net/actions-results/b8ab62e1-d71a-89be-af56-c1e91b74eba5/workflow-job-run-117d8f31-e885-58ca-b3a1-045faeed1d81/artifacts/0e1a954b7b3f8d2236a31cdc1b2300f4a72eac2eb8cf449a0d14714be17507f8.zip
+2026-11-28T23:47:23.6276475Z Starting download of artifact to: /home/runner/work/jstreet_Leonidas/jstreet_Leonidas/gh-pages
+2026-11-28T23:47:24.0147567Z (node:2050) [DEP0005] DeprecationWarning: Buffer() is deprecated due to security and usability issues. Please use the Buffer.alloc(), Buffer.allocUnsafe(), or Buffer.from() methods instead.
+2026-11-28T23:47:24.0148643Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-28T23:47:25.6631715Z SHA256 digest of downloaded artifact is 7dd8b0aea973d9ad28983454cba294f9198bd1c78fd780866a2706e5a7b506fb
+2026-11-28T23:47:25.6632167Z Artifact download completed successfully.
+2026-11-28T23:47:25.6632404Z Total of 1 artifact(s) downloaded
+2026-11-28T23:47:25.6634621Z Download artifact has finished successfully
+2026-11-28T23:47:25.6700929Z ##[end-action id=__TinyTapeout_tt-gds-action.__actions_download-artifact_2;outcome=success;conclusion=success;duration_ms=3005]
+2026-11-28T23:47:25.6704173Z ##[start-action display=Copy OAS And GDSII;id=__TinyTapeout_tt-gds-action.__run_2]
+2026-11-28T23:47:25.6721343Z ##[group]Run cp tt_submission/*.gds gh-pages/tinytapeout.gds
+2026-11-28T23:47:25.6721705Z [36;1mcp tt_submission/*.gds gh-pages/tinytapeout.gds[0m
+2026-11-28T23:47:25.6722006Z [36;1mcp tt_submission/*.oas gh-pages/tinytapeout.oas[0m
+2026-11-28T23:47:25.6745150Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-28T23:47:25.6745411Z env:
+2026-11-28T23:47:25.6745582Z   PDK: ihp-sg13cmos5l
+2026-11-28T23:47:25.6745900Z ##[endgroup]
+2026-11-28T23:47:25.6841922Z ##[end-action id=__TinyTapeout_tt-gds-action.__run_2;outcome=success;conclusion=success;duration_ms=13]
+2026-11-28T23:47:25.6843859Z ##[start-action display=Generate an HTML page that redirects to viewer;id=__TinyTapeout_tt-gds-action.__run_3]
+2026-11-28T23:47:25.6872613Z ##[group]Run cat << EOF >> gh-pages/index.html
+2026-11-28T23:47:25.6872900Z [36;1mcat << EOF >> gh-pages/index.html[0m
+2026-11-28T23:47:25.6873126Z [36;1m  <!DOCTYPE html>[0m
+2026-11-28T23:47:25.6873311Z [36;1m  <html lang="en">[0m
+2026-11-28T23:47:25.6873503Z [36;1m  <head>[0m
+2026-11-28T23:47:25.6873729Z [36;1m    <meta charset="UTF-8">[0m
+2026-11-28T23:47:25.6873989Z [36;1m    <meta http-equiv="X-UA-Compatible" content="IE=edge">[0m
+2026-11-28T23:47:25.6874340Z [36;1m    <meta name="viewport" content="width=device-width, initial-scale=1.0">[0m
+2026-11-28T23:47:25.6874670Z [36;1m    <title>Redirecting to 3D Viewer...</title>[0m
+2026-11-28T23:47:25.6874910Z [36;1m  </head>[0m
+2026-11-28T23:47:25.6875077Z [36;1m  <body>[0m
+2026-11-28T23:47:25.6875234Z [36;1m    <script>[0m
+2026-11-28T23:47:25.6875705Z [36;1m      location.href = "https://gds-viewer.tinytapeout.com/?pdk=ihp-sg13cmos5l&model=" + encodeURIComponent(location.href + '/tinytapeout.oas');[0m
+2026-11-28T23:47:25.6876196Z [36;1m    </script>[0m
+2026-11-28T23:47:25.6876365Z [36;1m  </body>[0m
+2026-11-28T23:47:25.6876528Z [36;1m  </html>[0m
+2026-11-28T23:47:25.6876686Z [36;1mEOF[0m
+2026-11-28T23:47:25.6896007Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-28T23:47:25.6896403Z env:
+2026-11-28T23:47:25.6896613Z   PDK: ihp-sg13cmos5l
+2026-11-28T23:47:25.6896802Z ##[endgroup]
+2026-11-28T23:47:25.6943348Z ##[end-action id=__TinyTapeout_tt-gds-action.__run_3;outcome=success;conclusion=success;duration_ms=9]
+2026-11-28T23:47:25.6945130Z ##[start-action display=Upload artifact;id=__TinyTapeout_tt-gds-action.__actions_upload-pages-artifact]
+2026-11-28T23:47:25.6995620Z ##[group]Run actions/upload-pages-artifact@v5
+2026-11-28T23:47:25.6995873Z with:
+2026-11-28T23:47:25.6996030Z   path: gh-pages
+2026-11-28T23:47:25.6996214Z   name: github-pages-1
+2026-11-28T23:47:25.6996389Z   retention-days: 1
+2026-11-28T23:47:25.6996567Z   include-hidden-files: false
+2026-11-28T23:47:25.6996756Z env:
+2026-11-28T23:47:25.6996910Z   PDK: ihp-sg13cmos5l
+2026-11-28T23:47:25.6997081Z ##[endgroup]
+2026-11-28T23:47:25.7002430Z ##[start-action display=Archive artifact;id=__TinyTapeout_tt-gds-action.__actions_upload-pages-artifact.__run]
+2026-11-28T23:47:25.7030322Z ##[group]Run echo ::group::Archive artifact
+2026-11-28T23:47:25.7030727Z [36;1mecho ::group::Archive artifact[0m
+2026-11-28T23:47:25.7030942Z [36;1mtar \[0m
+2026-11-28T23:47:25.7031175Z [36;1m  --dereference --hard-dereference \[0m
+2026-11-28T23:47:25.7031409Z [36;1m  --directory "$INPUT_PATH" \[0m
+2026-11-28T23:47:25.7031635Z [36;1m  -cvf "$RUNNER_TEMP/artifact.tar" \[0m
+2026-11-28T23:47:25.7031860Z [36;1m  --exclude=.git \[0m
+2026-11-28T23:47:25.7032064Z [36;1m  --exclude=.github \[0m
+2026-11-28T23:47:25.7032265Z [36;1m  --exclude=.[^/]* \[0m
+2026-11-28T23:47:25.7032449Z [36;1m  .[0m
+2026-11-28T23:47:25.7032612Z [36;1mecho ::endgroup::[0m
+2026-11-28T23:47:25.7046903Z shell: /usr/bin/sh -e {0}
+2026-11-28T23:47:25.7047107Z env:
+2026-11-28T23:47:25.7047279Z   PDK: ihp-sg13cmos5l
+2026-11-28T23:47:25.7047458Z   INPUT_PATH: gh-pages
+2026-11-28T23:47:25.7047640Z ##[endgroup]
+2026-11-28T23:47:25.7072415Z ##[group]Archive artifact
+2026-11-28T23:47:25.7080082Z ./
+2026-11-28T23:47:25.7080259Z ./tinytapeout.oas
+2026-11-28T23:47:25.7081789Z ./tinytapeout.gds
+2026-11-28T23:47:25.7121665Z ./gds_render.png
+2026-11-28T23:47:25.7150207Z ./index.html
+2026-11-28T23:47:25.7152171Z ##[endgroup]
+2026-11-28T23:47:25.7155935Z ##[end-action id=__TinyTapeout_tt-gds-action.__actions_upload-pages-artifact.__run;outcome=success;conclusion=success;duration_ms=15]
+2026-11-28T23:47:25.7158229Z ##[start-action display=Archive artifact;id=__TinyTapeout_tt-gds-action.__actions_upload-pages-artifact.__run_2]
+2026-11-28T23:47:25.7162852Z ##[end-action id=__TinyTapeout_tt-gds-action.__actions_upload-pages-artifact.__run_2;outcome=skipped;conclusion=skipped;duration_ms=0]
+2026-11-28T23:47:25.7165046Z ##[start-action display=Archive artifact;id=__TinyTapeout_tt-gds-action.__actions_upload-pages-artifact.__run_3]
+2026-11-28T23:47:25.7167815Z ##[end-action id=__TinyTapeout_tt-gds-action.__actions_upload-pages-artifact.__run_3;outcome=skipped;conclusion=skipped;duration_ms=0]
+2026-11-28T23:47:25.7169307Z ##[start-action display=Upload artifact;id=__TinyTapeout_tt-gds-action.__actions_upload-pages-artifact.upload-artifact]
+2026-11-28T23:47:25.7194979Z ##[group]Run actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+2026-11-28T23:47:25.7195290Z with:
+2026-11-28T23:47:25.7195448Z   name: github-pages-1
+2026-11-28T23:47:25.7195649Z   path: /home/runner/work/_temp/artifact.tar
+2026-11-28T23:47:25.7195872Z   retention-days: 1
+2026-11-28T23:47:25.7196059Z   if-no-files-found: error
+2026-11-28T23:47:25.7196247Z   compression-level: 6
+2026-11-28T23:47:25.7196433Z   overwrite: false
+2026-11-28T23:47:25.7196606Z   include-hidden-files: false
+2026-11-28T23:47:25.7196803Z   archive: true
+2026-11-28T23:47:25.7196955Z env:
+2026-11-28T23:47:25.7197164Z   PDK: ihp-sg13cmos5l
+2026-11-28T23:47:25.7197337Z ##[endgroup]
+2026-11-28T23:47:25.8317557Z With the provided path, there will be 1 file uploaded
+2026-11-28T23:47:25.8332056Z Artifact name is valid!
+2026-11-28T23:47:25.8340249Z Root directory input is valid!
+2026-11-28T23:47:26.3670428Z Uploading artifact: github-pages-1.zip
+2026-11-28T23:47:26.3681045Z Beginning upload of artifact content to blob storage
+2026-11-28T23:47:27.8633298Z Uploaded bytes 8377520
+2026-11-28T23:47:27.9549133Z Finished uploading artifact content to blob storage!
+2026-11-28T23:47:27.9549859Z SHA256 digest of uploaded artifact is c25736517c4da3d47317bc1f0ca615c6031c68376b5a89e45e57d49b85e1f7cf
+2026-11-28T23:47:27.9550282Z Finalizing artifact upload
+2026-11-28T23:47:28.4728022Z Artifact github-pages-1 successfully finalized. Artifact ID 15286117470
+2026-11-28T23:47:28.4728713Z Artifact github-pages-1 has been successfully uploaded! Final size is 8377520 bytes. Artifact ID is 15286117470
+2026-11-28T23:47:28.4731570Z Artifact download URL: https://github.com/RaghuvPotdar/jstreet_Leonidas/actions/runs/46202102182/artifacts/15286117470
+2026-11-28T23:47:28.4818648Z ##[end-action id=__TinyTapeout_tt-gds-action.__actions_upload-pages-artifact.upload-artifact;outcome=success;conclusion=success;duration_ms=2764]
+2026-11-28T23:47:28.4846382Z ##[end-action id=__TinyTapeout_tt-gds-action.__actions_upload-pages-artifact;outcome=success;conclusion=success;duration_ms=2790]
+2026-11-28T23:47:28.4848644Z ##[start-action display=Wait for the artifact to be listed;id=__TinyTapeout_tt-gds-action.__actions_github-script]
+2026-11-28T23:47:28.4887981Z ##[group]Run actions/github-script@v8
+2026-11-28T23:47:28.4888210Z with:
+2026-11-28T23:47:28.4888673Z   script: await require('/home/runner/work/_actions/TinyTapeout/tt-gds-action/ttihp27a/viewer/wait-for-artifact.js')({ core, name: 'github-pages-1' })
+
+2026-11-28T23:47:28.4891439Z   github-token: ***
+2026-11-28T23:47:28.4891633Z   debug: false
+2026-11-28T23:47:28.4891822Z   user-agent: actions/github-script
+2026-11-28T23:47:28.4892046Z   result-encoding: json
+2026-11-28T23:47:28.4892238Z   retries: 0
+2026-11-28T23:47:28.4892434Z   retry-exempt-status-codes: 400,401,403,404,422
+2026-11-28T23:47:28.4892677Z env:
+2026-11-28T23:47:28.4892842Z   PDK: ihp-sg13cmos5l
+2026-11-28T23:47:28.4893029Z ##[endgroup]
+2026-11-28T23:47:28.8677541Z 0.3s: artifact "github-pages-1" is listed, confirming
+2026-11-28T23:47:30.9941289Z Artifact "github-pages-1" is listed after 2.4s
+2026-11-28T23:47:30.9999839Z ##[end-action id=__TinyTapeout_tt-gds-action.__actions_github-script;outcome=success;conclusion=success;duration_ms=2515]
+2026-11-28T23:47:31.0002423Z ##[start-action display=Deploy to GitHub Pages;id=__TinyTapeout_tt-gds-action.deployment]
+2026-11-28T23:47:31.0036593Z ##[group]Run actions/deploy-pages@v5
+2026-11-28T23:47:31.0036907Z with:
+2026-11-28T23:47:31.0037147Z   artifact_name: github-pages-1
+2026-11-28T23:47:31.0040146Z   token: ***
+2026-11-28T23:47:31.0040392Z   timeout: 600000
+2026-11-28T23:47:31.0040637Z   error_count: 10
+2026-11-28T23:47:31.0040881Z   reporting_interval: 5000
+2026-11-28T23:47:31.0041154Z   preview: false
+2026-11-28T23:47:31.0041372Z env:
+2026-11-28T23:47:31.0041595Z   PDK: ihp-sg13cmos5l
+2026-11-28T23:47:31.0041830Z ##[endgroup]
+2026-11-28T23:47:31.1532934Z (node:2094) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-11-28T23:47:31.1533630Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-28T23:47:31.4601580Z Fetching artifact metadata for "github-pages-1" in this workflow run
+2026-11-28T23:47:31.7622642Z Found 4 artifact(s)
+2026-11-28T23:47:31.7631809Z Creating Pages deployment with payload:
+2026-11-28T23:47:31.7632163Z {
+2026-11-28T23:47:31.7632426Z 	"artifact_id": 15286117470,
+2026-11-28T23:47:31.7632849Z 	"pages_build_version": "d67ffe432a0748487b5e663b9ac82df3fc918d5b",
+2026-11-28T23:47:31.7663386Z 	"oidc_token": "***"
+2026-11-28T23:47:31.7663706Z }
+2026-11-28T23:47:32.4567569Z Created deployment for d67ffe432a0748487b5e663b9ac82df3fc918d5b, ID: d67ffe432a0748487b5e663b9ac82df3fc918d5b
+2026-11-28T23:47:37.1488895Z Getting Pages deployment status...
+2026-11-28T23:47:37.3462097Z Reported success!
+2026-11-28T23:47:37.3570674Z ##[end-action id=__TinyTapeout_tt-gds-action.deployment;outcome=success;conclusion=success;duration_ms=6356]
+2026-11-28T23:47:37.3572881Z ##[start-action display=Check for failure;id=__TinyTapeout_tt-gds-action.__run_4]
+2026-11-28T23:47:37.3579360Z ##[end-action id=__TinyTapeout_tt-gds-action.__run_4;outcome=skipped;conclusion=skipped;duration_ms=0]
+2026-11-28T23:47:37.3582118Z ##[start-action display=Display preview in workflow summary;id=__TinyTapeout_tt-gds-action.__run_5]
+2026-11-28T23:47:37.3595767Z ##[group]Run PAGE_URL=https://raghuvpotdar.github.io/jstreet_Leonidas/
+2026-11-28T23:47:37.3596187Z [36;1mPAGE_URL=https://raghuvpotdar.github.io/jstreet_Leonidas/[0m
+2026-11-28T23:47:37.3596504Z [36;1mPAGE_URL=$(echo "$PAGE_URL" | sed -e 's/\/$//')[0m
+2026-11-28T23:47:37.3596772Z [36;1mcat << EOF >> $GITHUB_STEP_SUMMARY[0m
+2026-11-28T23:47:37.3596997Z [36;1m# 3D Viewer[0m
+2026-11-28T23:47:37.3597328Z [36;1m[Open 3D viewer](https://gds-viewer.tinytapeout.com/?model=$PAGE_URL/tinytapeout.oas&pdk=$PDK)[0m
+2026-11-28T23:47:37.3597684Z [36;1m[0m
+2026-11-28T23:47:37.3597841Z [36;1m# Tiny Tapeout Explorer[0m
+2026-11-28T23:47:37.3598404Z [36;1m[Open in Tiny Tapeout Explorer](https://gds-explorer.tinytapeout.com/viewer?file=$PAGE_URL/tinytapeout.oas&pdk=$PDK)[0m
+2026-11-28T23:47:37.3598821Z [36;1m[0m
+2026-11-28T23:47:37.3598969Z [36;1m# 2D Preview[0m
+2026-11-28T23:47:37.3599166Z [36;1m![png]($PAGE_URL/gds_render.png)[0m
+2026-11-28T23:47:37.3599381Z [36;1mEOF[0m
+2026-11-28T23:47:37.3623077Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-28T23:47:37.3623369Z env:
+2026-11-28T23:47:37.3623539Z   PDK: ihp-sg13cmos5l
+2026-11-28T23:47:37.3623724Z ##[endgroup]
+2026-11-28T23:47:37.3698173Z ##[end-action id=__TinyTapeout_tt-gds-action.__run_5;outcome=success;conclusion=success;duration_ms=11]
+2026-11-28T23:47:37.3772375Z Cleaning up orphan processes

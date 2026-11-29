@@ -1,0 +1,39 @@
+﻿2026-11-28T23:47:13.5224797Z Current runner version: '2.338.2'
+2026-11-28T23:47:13.5244170Z ##[group]Runner Image Provisioner
+2026-11-28T23:47:13.5244856Z Hosted Compute Agent
+2026-11-28T23:47:13.5245318Z Version: 20261111.635
+2026-11-28T23:47:13.5245829Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+2026-11-28T23:47:13.5246327Z Build Date: 2026-11-11T01:49:01Z
+2026-11-28T23:47:13.5246834Z Worker ID: {b7441bd7-7c80-4fe6-9e49-523443ae13d6}
+2026-11-28T23:47:13.5247374Z Region: us-west-2
+2026-11-28T23:47:13.5247782Z Cloud: AWS
+2026-11-28T23:47:13.5248152Z ##[endgroup]
+2026-11-28T23:47:13.5249026Z ##[group]Operating System
+2026-11-28T23:47:13.5249477Z Ubuntu
+2026-11-28T23:47:13.5250087Z 24.04.5
+2026-11-28T23:47:13.5250457Z LTS
+2026-11-28T23:47:13.5250831Z ##[endgroup]
+2026-11-28T23:47:13.5251215Z ##[group]Runner Image
+2026-11-28T23:47:13.5251640Z Image: ubuntu-24.04
+2026-11-28T23:47:13.5252072Z Version: 20261122.23.1
+2026-11-28T23:47:13.5252814Z Included Software: https://github.com/actions/runner-images/blob/ubuntu24/20261122.23/images/ubuntu/Ubuntu2404-Readme.md
+2026-11-28T23:47:13.5254052Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu24%2F20261122.23
+2026-11-28T23:47:13.5254864Z ##[endgroup]
+2026-11-28T23:47:13.5255645Z ##[group]GITHUB_TOKEN Permissions
+2026-11-28T23:47:13.5257419Z Metadata: read
+2026-11-28T23:47:13.5257819Z Pages: write
+2026-11-28T23:47:13.5258208Z ##[endgroup]
+2026-11-28T23:47:13.5259973Z Secret source: Actions
+2026-11-28T23:47:13.5260664Z Cache mode: write
+2026-11-28T23:47:13.5261326Z Prepare workflow directory
+2026-11-28T23:47:13.5495218Z Prepare all required actions
+2026-11-28T23:47:13.5531852Z Getting action download info
+2026-11-28T23:47:13.9026740Z Download action repository 'TinyTapeout/tt-gds-action@ttihp27a' (SHA:df73a1e7b52e940423ff55f9354b2b8140d38cb7)
+2026-11-28T23:47:15.4678148Z Getting action download info
+2026-11-28T23:47:15.5996413Z Download action repository 'actions/download-artifact@v7' (SHA:37930b1c2abaa49bbe596cd826c3c89aef350131)
+2026-11-28T23:47:15.9006367Z Download action repository 'actions/upload-pages-artifact@v5' (SHA:fc324d3547104276b827a68afc52ff2a11cc49c9)
+2026-11-28T23:47:16.0752087Z Download action repository 'actions/github-script@v8' (SHA:ed597411d8f924073f98dfc5c65a23a2325f34cd)
+2026-11-28T23:47:16.3645674Z Download action repository 'actions/deploy-pages@v5' (SHA:368f82528645a54fb793d4d04e342629a3f51346)
+2026-11-28T23:47:16.7837944Z Getting action download info
+2026-11-28T23:47:16.9008211Z Download action repository 'actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f' (SHA:bbbca2ddaa5d8feaa63e36b76fdaad77386f024f)
+2026-11-28T23:47:17.1375475Z Complete job name: viewer
