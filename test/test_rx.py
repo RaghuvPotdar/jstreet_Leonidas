@@ -2,6 +2,7 @@
 """RX Stage 1 tests (contract v5). All checks are on pins unless noted."""
 
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -10,7 +11,7 @@ from cocotb.clock import Clock
 from cocotb.triggers import First, ReadOnly, RisingEdge, Timer
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "asm"))
-from assemble import assemble  # noqa: E402
+from assemble import assemble, strip_comment  # noqa: E402
 
 ASM = Path(__file__).resolve().parents[1] / "asm" / "examples"
 GL = os.environ.get("GATES") == "yes"
@@ -295,9 +296,92 @@ async def start(dut, src, od=0, host_oe=0, host_val=0, extra=None, target=0xFF):
     await reset(dut)
     pads = Pads(dut, od=od)
     pads.drive(host_oe=host_oe, host_val=host_val, target=target)
-    words = assemble(src) if extra is None else extra(assemble(src))
+    words = asm(src) if extra is None else extra(asm(src))
     await load(dut, pads, words)
     return pads
+
+
+def asm(src):
+    """assemble() plus `HRDY Rp` = HCFG word with bit 0 set (Rs, Rd fields 0)."""
+    lines = [strip_comment(ln) for ln in src.splitlines()]
+    lines = [ln for ln in lines if ln and not ln.endswith(":") and not ln.lower().startswith(".equ")]
+    at = [i for i, ln in enumerate(lines) if ln.upper().startswith("HRDY")]
+    words = assemble(re.sub(r"(?im)^(\s*)HRDY\s+(R\d)", r"\1HCFG \2, R0, R0", src))
+    for i in at:
+        assert words[i] >> 12 == 0xB, f"HRDY patch at word {i} hit opcode {words[i] >> 12:#x}"
+        words[i] |= 1
+    return words
+
+
+N_READY = 1  # ready pad fall edge minus the last strobe pad edge (RTL plan, Amendment 3)
+FCFG = (0x1C4F, 14, 7)  # n=8: uo0..3, uo6, uio2..4; strobe uio6 (pin 14), request uio7
+RDY = 13  # ready pin uio5: free with FCFG, GO (uio1) and Z (uio0)
+HRDY_ON = 0x80 | RDY
+
+
+def fill_src(n, tag="f"):
+    """n CAPs of R1 = n, n-1, ..., 1 (n=0: 256 CAPs 0, 255, ..., 1). Uses R1 only."""
+    return f"    LDI  R1, {n}\n{tag}:\n    CAP  R1\n    DJNZ R1, {tag}\n"
+
+
+def fill_order(n):
+    return [(n - i) % 256 for i in range(n or 256)]
+
+
+class PinLog:
+    """Row c = the 16 pin values (bits 0..15) and uio_oe (bits 16..23) after edge c. Pins only (GL-safe)."""
+
+    def __init__(self, dut):
+        self.dut, self.rows = dut, []
+        self.task = cocotb.start_soon(self._run())
+
+    async def _run(self):
+        while True:
+            await RisingEdge(self.dut.clk)
+            await ReadOnly()
+            self.rows.append(pads16(self.dut)[0] | (int(self.dut.uio_oe.value) << 16))
+
+    def now(self):
+        return len(self.rows) - 1
+
+    def changes(self, p, after=1):
+        r = self.rows
+        return [c for c in range(max(after, 1), len(r)) if (r[c] >> p) & 1 != (r[c - 1] >> p) & 1]
+
+    def stop(self):
+        self.task.cancel()
+
+
+async def fast_chunks(host, n, timeout=600):
+    """Toggle again on each strobe edge, latch 2 clocks after it. Returns (data list, k list).
+
+    k = clocks from the toggle to the strobe. The host rule allows this: each toggle
+    follows the strobe that answered the previous one."""
+    dut, data, ks = host.dut, [], []
+    s0 = pin(dut, host.stb)
+    host.toggle()
+    for i in range(n):
+        k = 0
+        while pin(dut, host.stb) == s0:
+            await clock_edge(dut)
+            k += 1
+            if k == 2 and i:
+                data.append(host.data())
+            assert k <= timeout, f"chunk {i}: no strobe within {timeout} clocks"
+        s0 = pin(dut, host.stb)
+        ks.append(k)
+        if i < n - 1:
+            host.toggle()
+    for _ in range(2):
+        await clock_edge(dut)
+    data.append(host.data())
+    return data, ks
+
+
+async def drain(host, want, timeout=1200, latency=None):
+    for i, b in enumerate(want):
+        got = await host.byte(timeout, latency)
+        assert got == b, f"byte {i}: got {got:#04x}, want {b:#04x}"
 
 
 async def trace(dut, cycles):
@@ -707,6 +791,7 @@ STATUS_SRC = cfg_lines(0x00, 0x3C, 14, 7) + """
     JL   R6, full
     HALT
 full:
+""" + fill_src(255) + """
     PSET R5, 0, R3
     LDI  R4, 0x4D
     CAP  R4
@@ -731,13 +816,13 @@ sh:
 """
 
 
-@cocotb.test()
+@cocotb.test(timeout_time=80, timeout_unit="ms")
 async def test_status_and_overflow(dut):
-    """Overflow keeps the first byte; status pins 7/6 via JL (right after CAP), IN, INW."""
+    """A39: the 257th byte is dropped, the 256 kept; status pins 7/6 via JL (right after CAP), IN, INW."""
     pads = await start(dut, STATUS_SRC)
     host = Host(dut, pads, 0x3C00, 14, 7)
     await host.wait_live()
-    await wait_pin(dut, 2, 0, 400)  # OUT of the IN-sampled pin-7 level
+    await wait_pin(dut, 2, 0, 2000)  # OUT of the IN-sampled pin-7 level
     uo = int(dut.uo_out.value)
     assert not bit(uo, 0), "JL pin 7 right after CAP did not see the byte"
     assert not bit(uo, 1), "JL pin 6 did not see the overflow"
@@ -746,7 +831,11 @@ async def test_status_and_overflow(dut):
         await clock_edge(dut)
         assert bit(dut.uo_out.value, 3), "INW pin 7 finished with the byte unread"
     got = await host.byte(latency=SERVE_LAT)
-    assert got == 0xB1, f"first byte {got:#04x}, want 0xb1 (0x4d must be dropped)"
+    assert got == 0xB1, f"first byte {got:#04x}, want 0xb1"
+    for _ in range(WINDOW):  # 255 bytes left: INW still waits
+        await clock_edge(dut)
+        assert bit(dut.uo_out.value, 3), "INW pin 7 finished with bytes unread"
+    await drain(host, fill_order(255), latency=SERVE_LAT)
     await wait_pin(dut, 3, 0, 100)  # INW saw pin 7 return to 1
     await host.no_strobe()  # the dropped byte never appears
     pads.stop()
@@ -770,14 +859,18 @@ ovf:
 """
 
 
-@cocotb.test()
+CAPT_FULL_SRC = CAPT_SRC.replace("    CAP  R4\n    LDI  R5, 0x44", "    CAP  R4\n" + fill_src(255) + "    LDI  R5, 0x44", 1)
+
+
+@cocotb.test(timeout_time=200, timeout_unit="ms")
 async def test_cap_vs_serve(dut):
-    """CAP committing at E-1, E, E+1 of a last-chunk serve is dropped; at E+2 accepted."""
-    for delta in (-1, 0, 1, 2):
-        pads = await start(dut, CAPT_SRC)
+    """A33/V42: CAP at E-1, E, E+1 of a last-chunk serve: accepted at count 1, dropped at count 256 (E+2 accepted)."""
+    assert CAPT_FULL_SRC != CAPT_SRC
+    for full, delta in [(f, d) for f in (False, True) for d in (-1, 0, 1, 2)]:
+        pads = await start(dut, CAPT_FULL_SRC if full else CAPT_SRC)
         host = Host(dut, pads, *MIX8)
         spy = Spy(dut, serve=lambda dp: sig(dp, "hr_serve"), cap=lambda dp: sig(dp, "cap_cmt"))
-        await wait_pin(dut, 4, 0, 200)  # REL marker: S
+        await wait_pin(dut, 4, 0, 2000)  # REL marker: S
         # REL Rd=16 commits the hidden CAP at S+15; a toggle at X+1ns serves at X+3.
         for _ in range(12 - delta):
             await clock_edge(dut)
@@ -790,12 +883,15 @@ async def test_cap_vs_serve(dut):
         for _ in range(30):
             await clock_edge(dut)
         dropped = not bit(dut.uo_out.value, 5)
-        assert dropped == (delta <= 1), f"delta {delta}: rx_ovf via JL pin 6 = {dropped}"
+        assert dropped == (full and delta <= 1), f"full={full} delta {delta}: rx_ovf via JL pin 6 = {dropped}"
+        if full:
+            await drain(host, fill_order(255), latency=SERVE_LAT)
         if dropped:
             await host.no_strobe()
         else:
             d, _ = await host.chunk(latency=SERVE_LAT)
-            assert d == 0x3C, f"delta {delta}: second byte {d:#04x}"
+            assert d == 0x3C, f"full={full} delta {delta}: last byte {d:#04x}"
+            await host.no_strobe()
         pads.stop()
 
 
@@ -818,11 +914,20 @@ ovf:
 """
 
 
-@cocotb.test()
+TIE_HELD_SRC = TIE_SRC.replace("    LDI  R5, 0x44\n", "    LDI  R5, 0x11\n    CAP  R5\n    LDI  R5, 0x44\n", 1)
+
+
+@cocotb.test(timeout_time=30, timeout_unit="ms")
 async def test_cap_sampler_tie(dut):
-    """Sampler and CAP in the same clock: the sampler byte wins, CAP sets rx_ovf."""
+    """Sampler and CAP in the same clock: the sampler byte wins, CAP sets rx_ovf. Also at count 1 (V90)."""
+    assert TIE_HELD_SRC != TIE_SRC
+    for held in (False, True):
+        await tie_case(dut, held)
+
+
+async def tie_case(dut, held):
     rx = 7
-    pads = await start(dut, TIE_SRC, host_oe=1 << rx, host_val=1 << rx)
+    pads = await start(dut, TIE_HELD_SRC if held else TIE_SRC, host_oe=1 << rx, host_val=1 << rx)
     host = Host(dut, pads, *MIX8)
     spy = Spy(dut, fire=lambda dp: sig(dp, "smp_fire"), cap=lambda dp: sig(dp, "cap_cmt"))
     await wait_pin(dut, 4, 0, 200)  # S; CAP commits at S+39
@@ -844,8 +949,11 @@ async def test_cap_sampler_tie(dut):
         assert spy.hits["fire"] and spy.hits["fire"][0] in spy.hits["cap"], \
             f"no tie: fire {spy.hits['fire']} cap {spy.hits['cap']}"
     assert not bit(dut.uo_out.value, 5), "CAP in the tie did not set rx_ovf"
+    if held:
+        assert await host.byte(latency=SERVE_LAT) == 0x11, "held byte not first"
     got = await host.byte(latency=SERVE_LAT)
     assert got == byte, f"tie kept {got:#04x}, want the sampler byte {byte:#04x}"
+    await host.no_strobe()  # the CAP byte 0x3c was dropped
     pads.stop()
 
 
@@ -912,6 +1020,7 @@ async def test_cap_forwarding(dut):
                 assert len(spy.hits["cap"]) == 1, f"{rd} mid='{mid}': {len(spy.hits['cap'])} CAP commits"
             got = await host.byte(latency=SERVE_LAT)
             assert got == 0xFF, f"{rd} mid='{mid}': CAP got {got:#04x}, want 0xff"
+            await host.no_strobe()  # FIFO: a second commit would be a second byte
             pads.stop()
 
     # OUTM stream: CAP in the refill clock forwards the dmem byte.
@@ -1696,7 +1805,16 @@ RST_SRC = """
 """ + cfg_lines(0x0F, 0x00, 15, 6) + """
     LDI  R4, 0xB1
     CAP  R4
+""" + fill_src(255) + """
     CAP  R4
+    LDI  R0, """ + str(HRDY_ON) + """
+    HRDY R0
+    LDI  R3, 4
+    LDI  R5, 0x66
+    JL   R5, ovf
+    HALT
+ovf:
+    PSET R5, 0, R3
     HALT
 bad6:
     PSET R5, 0, R3
@@ -1708,18 +1826,26 @@ bad7:
 """
 
 
-@cocotb.test()
+RST2_SRC = RST_SRC.replace("    LDI  R4, 0xB1", "    LDI  R4, 0x4E")  # differs from the stale head 0xb1
+
+
+@cocotb.test(timeout_time=80, timeout_unit="ms")
 async def test_reset(dut):
-    """Reset: pads to FF/inputs at the first low edge; no false serve; status reads 1."""
+    """Reset of a full FIFO with rx_ovf and ready on: pads FF/inputs at the first low edge; no false serve;
+    status reads 1; ready pad back to core until HRDY (R76)."""
     pads = await start(dut, RST_SRC)
     host = Host(dut, pads, 0x000F, 15, 6)
     await host.wait_live()
     assert int(dut.uo_out.value) & 0x0F == 0, "mask pins should show hr_dout=0"
+    await wait_pin(dut, 6, 0, 2000)  # 257th CAP dropped: JL pin 6 marker
+    for _ in range(4):  # HRDY commits right before the JL
+        await clock_edge(dut)
+    assert pin(dut, RDY) == 1 and bit(dut.uio_oe.value, RDY - 8), "ready pad not 1 on a full FIFO"
     d, _ = await host.chunk(latency=SERVE_LAT)
     assert d == 0x1
     dp = rtl(dut)
     if dp is not None:
-        assert int(dp.rx_ovf.value) == 1, "second CAP should overflow"
+        assert int(dp.rx_ovf.value) == 1, "257th CAP should overflow"
     # Reset mid-byte (chunk 1 of 2 read). Request pad keeps its toggled level.
     dut.rst_n.value = 0
     await clock_edge(dut)
@@ -1728,13 +1854,14 @@ async def test_reset(dut):
     await clock_edge(dut)
     dut.rst_n.value = 1
     await clock_edge(dut)
-    await load(dut, pads, assemble(RST_SRC))
+    await load(dut, pads, asm(RST2_SRC))
     await host.wait_live()
+    assert not bit(dut.uio_oe.value, RDY - 8), "ready pad driven after reset, before HRDY"
     await host.no_strobe(toggle=False)  # no false serve from the old toggle
     for _ in range(10):
         await clock_edge(dut)
     assert pin(dut, 4) == 1 and pin(dut, 5) == 1, "status pin read 0 after reload"
-    assert await host.byte(latency=SERVE_LAT) == 0xB1, "byte after restart not from chunk 0"
+    assert await host.byte(latency=SERVE_LAT) == 0x4E, "byte after restart not the new byte from chunk 0"
     pads.stop()
 
 
@@ -2205,6 +2332,7 @@ STATUS6_SRC = cfg_lines(0x00, 0x3C, 14, 7) + """
     LDI  R3, 4
     LDI  R4, 0xB1
     CAP  R4
+""" + fill_src(255) + """
     PSET R5, 0, R3
     INW  R7, R0, R3
     LDI  R5, 0x11
@@ -2221,14 +2349,14 @@ sh:
 """
 
 
-@cocotb.test()
+@cocotb.test(timeout_time=80, timeout_unit="ms")
 async def test_status_pin6_in_inw(dut):
-    """Status pin 6 through INW (waits for the overflow) and IN (reads 0 after it)."""
+    """Status pin 6 through INW (waits for the overflow on a full FIFO) and IN (reads 0 after it)."""
     rx = 1  # sampler on uio1 (pin 9), idle high
     pads = await start(dut, STATUS6_SRC, host_oe=1 << rx, host_val=1 << rx)
     host = Host(dut, pads, 0x3C00, 14, 7)
     await host.wait_live()
-    await wait_pin(dut, 0, 0, 200)  # rxp is full; INW on pin 6 now waits
+    await wait_pin(dut, 0, 0, 2000)  # FIFO holds 256; INW on pin 6 now waits
     for _ in range(WINDOW):
         await clock_edge(dut)
         assert bit(dut.uo_out.value, 1), "INW pin 6 finished before any overflow"
@@ -2241,4 +2369,554 @@ async def test_status_pin6_in_inw(dut):
     for _ in range(8):  # the OUT hold ends, the core halts
         await clock_edge(dut)
     assert await host.byte(latency=SERVE_LAT) == 0xB1, "first byte not intact"
+    await drain(host, fill_order(255), latency=SERVE_LAT)
+    await host.no_strobe()  # the sampler byte 0x5a was dropped
+    pads.stop()
+
+
+# ------------------------------------------------------------------ Phase 3: RX FIFO + HRDY (contract v7, A3)
+
+def fcfg():
+    m, stb, req = FCFG
+    return cfg_lines(m & 0xFF, m >> 8, stb, req)
+
+
+def hrdy(rp, reg="R0"):
+    return f"    LDI  {reg}, {rp}\n    HRDY {reg}\n"
+
+
+def ready_on(dut):
+    return pin(dut, RDY) == 1 and bit(dut.uio_oe.value, RDY - 8) == 1
+
+
+def fcfg_data(v):
+    return sum(((v >> p) & 1) << i for i, p in enumerate(p for p in range(16) if (FCFG[0] >> p) & 1))
+
+
+FILL_SRC = fcfg() + hrdy(HRDY_ON) + fill_src(0) + """
+    LDI  R4, 0xEE
+    CAP  R4
+    LDI  R7, 0x77
+    LDI  R5, 0x44
+    LDI  R3, 4
+    JL   R7, full
+    HALT
+full:
+    PSET R5, 0, R3
+    LDI  R7, 0x66
+    JL   R7, ovf
+    HALT
+ovf:
+    LDI  R5, 0x55
+    PSET R5, 0, R3
+    HALT
+"""
+
+
+@cocotb.test(timeout_time=120, timeout_unit="ms")
+async def test_fifo_fill_order(dut):
+    """V81: CAP fill gives [0, 255, ..., 1]; the 257th byte is dropped (rx_ovf); at count 256 the ready
+    pad is 1 and status pin 7 reads 0; drain with n=8 at SERVE_LAT; ready falls N_READY after the last strobe."""
+    pads = await start(dut, FILL_SRC)
+    host = Host(dut, pads, *FCFG)
+    await wait_pin(dut, 4, 0, 2000)  # JL pin 7 jumped: status 0 with 256 bytes held
+    await wait_pin(dut, 5, 0, 50)  # JL pin 6 jumped: the 257th CAP was dropped
+    assert ready_on(dut), "ready pad not 1 at count 256"
+    for _ in range(8):  # the marker PSET hold (tx_busy) ends
+        await clock_edge(dut)
+    log = PinLog(dut)
+    for i, b in enumerate(fill_order(0)):
+        got = await host.byte(latency=SERVE_LAT)
+        assert got == b, f"byte {i}: got {got:#04x}, want {b:#04x}"
+        if i < 255:
+            assert ready_on(dut), f"ready pad low with {255 - i} bytes left"
+    log.stop()
+    s = log.changes(FCFG[1])[-1]
+    r = log.changes(RDY)
+    assert r == [s + N_READY], f"ready pad edges {[e - s for e in r]} rel. the last strobe, want [{N_READY}]"
+    assert pin(dut, RDY) == 0 and bit(dut.uio_oe.value, RDY - 8), "ready pad not driven 0 when empty"
+    await host.no_strobe()  # 0xee was dropped
+    pads.stop()
+
+
+WRAP_SRC = fcfg() + hrdy(HRDY_ON) + fill_src(200) + go_wait("g") + fill_src(0, "f2") + """
+    LDI  R5, 0x44
+    LDI  R3, 4
+    PSET R5, 0, R3
+    HALT
+"""
+
+
+@cocotb.test(timeout_time=150, timeout_unit="ms")
+async def test_fifo_wraparound(dut):
+    """V83: fill/drain 200, then fill/drain 256: the pointers wrap, order holds, ready follows the count."""
+    pads = await start(dut, WRAP_SRC, host_oe=2, host_val=2)
+    host = Host(dut, pads, *FCFG)
+    await host.wait_live()
+    await drain(host, fill_order(200))
+    assert pin(dut, RDY) == 0 and bit(dut.uio_oe.value, RDY - 8), "ready pad not 0 after 200 of 200"
+    set_host_bit(pads, 1, 0)
+    await wait_pin(dut, 4, 0, 2000)
+    assert ready_on(dut), "ready pad not 1 at count 256 after wrap"
+    for _ in range(8):  # the marker PSET hold (tx_busy) ends
+        await clock_edge(dut)
+    await drain(host, fill_order(0), latency=SERVE_LAT)
+    assert pin(dut, RDY) == 0, "ready pad not 0 after the wrapped drain"
+    await host.no_strobe()
+    pads.stop()
+
+
+EDGE_SRC = fcfg() + hrdy(HRDY_ON) + go_wait("g") + """
+    LDI  R5, 0x44
+    LDI  R4, 16
+    LDI  R3, 0xA5
+    REL  R5, R4
+    CAP  R3
+    HALT
+"""
+
+
+@cocotb.test(timeout_time=20, timeout_unit="ms")
+async def test_ready_edges_empty_wait(dut):
+    """V80/V84: a request waits on an empty FIFO. CAP at Ec = S+15 (hidden in REL Rd=16 at marker S):
+    ready pad rises at Ec+1, strobe at Ec+2, data at Ec+3; ready falls at the last strobe + N_READY."""
+    pads = await start(dut, EDGE_SRC, host_oe=2, host_val=2)
+    host = Host(dut, pads, *FCFG)
+    await host.wait_live()
+    for _ in range(10):  # HRDY commits after the HCFG
+        await clock_edge(dut)
+    assert pin(dut, RDY) == 0 and bit(dut.uio_oe.value, RDY - 8), "ready pad not driven 0 on an empty FIFO"
+    stb = FCFG[1]
+    s0 = pin(dut, stb)
+    host.toggle()
+    for _ in range(WINDOW):
+        await clock_edge(dut)
+        assert pin(dut, stb) == s0, "strobe on an empty FIFO"
+    log = PinLog(dut)
+    spy = Spy(dut, cap=lambda dp: sig(dp, "cap_cmt"))
+    set_host_bit(pads, 1, 0)
+    await wait_until(dut, lambda: pin(dut, stb) != s0, 100, "the strobe")
+    for _ in range(4):
+        await clock_edge(dut)
+    log.stop()
+    spy.stop()
+    S = log.changes(4)[0]
+    ec = S + 15
+    data = [c for c in range(1, len(log.rows)) if fcfg_data(log.rows[c]) != fcfg_data(log.rows[c - 1])]
+    assert log.changes(stb) == [ec + 2], f"strobe at {[e - ec for e in log.changes(stb)]} rel. Ec, want [2]"
+    assert data[:1] == [ec + 3], f"data at {[e - ec for e in data[:1]]} rel. Ec, want [3]"
+    assert log.changes(RDY) == [ec + 1, ec + 2 + N_READY], \
+        f"ready edges {[e - ec for e in log.changes(RDY)]} rel. Ec, want [1, {2 + N_READY}]"
+    assert host.data() == 0xA5
+    if spy.dp is not None:
+        assert spy.hits["cap"] == [ec], f"CAP at log edge {spy.hits['cap']}, test wanted Ec = {ec}"
+    pads.stop()
+
+
+HRDY_BAD = [
+    # (name, SMP Rp before the config or None, HRDY Rp, op after HRDY)
+    ("ready_in_mask", None, 0x80, ""),
+    ("ready_is_strobe", None, 0x80 | 14, ""),
+    ("ready_is_request", None, 0x80 | 15, ""),
+    ("ready_is_sampler", 0x09, 0x80 | 9, ""),
+    ("rsvd_bits", None, 0x90 | RDY, ""),
+    ("rsvd_bits_disabled", None, 0x10 | RDY, ""),
+    # Ready on uo4, then the main HCFG swaps mask pin 6 for pin 4 (n stays 8).
+    ("hcfg_onto_ready", None, 0x84, "    LDI  R1, 0x1F\n    HCFG R1, R2, R3\n"),
+    ("smp_onto_ready", None, HRDY_ON, f"    LDI  R4, {RDY}\n    LDI  R5, 16\n    SMP  R4, R5\n"),
+]
+
+
+@cocotb.test(timeout_time=60, timeout_unit="ms")
+async def test_hrdy_invalid(dut):
+    """V85/R78: HRDY overlap or reserved bits make the config invalid; HCFG and SMP re-check the ready pin."""
+    # Control: a legal HRDY keeps the path on and drives the ready pad.
+    pads = await start(dut, fcfg() + hrdy(HRDY_ON) + "    LDI R4, 0xFF\n    CAP R4\n    HALT\n",
+                       host_oe=2, host_val=2)
+    host = Host(dut, pads, *FCFG)
+    await host.wait_live()
+    for _ in range(10):  # HRDY and CAP commit after the HCFG
+        await clock_edge(dut)
+    assert ready_on(dut), "legal HRDY: ready pad not 1 with a byte held"
+    assert await host.byte(latency=SERVE_LAT) == 0xFF
+    pads.stop()
+    for name, smp, rp, after in HRDY_BAD:
+        src = ""
+        if smp is not None:
+            src += f"    LDI R4, {smp}\n    LDI R5, 16\n    SMP R4, R5\n"
+        src += fcfg() + hrdy(rp) + after + "    LDI R4, 0xFF\n    CAP R4\n    HALT\n"
+        dut._log.info(f"test_hrdy_invalid case {name}")
+        pads = await start(dut, src, host_oe=2, host_val=2)  # uio1 idle high
+        host = Host(dut, pads, *FCFG)
+        for _ in range(40):
+            await clock_edge(dut)
+        await host.no_strobe()
+        assert int(dut.uo_out.value) == 0xFF, f"{name}: uo pins left core values"
+        assert int(dut.uio_oe.value) == 0, f"{name}: a uio pad is driven"
+        pads.stop()
+
+
+KEEP_SRC = cfg_lines(0x01, 0x00, 14, 7) + """
+    LDI  R4, 0xB1
+    CAP  R4
+""" + go_wait("g") + hrdy(HRDY_ON) + "    HALT\n"
+
+
+@cocotb.test(timeout_time=30, timeout_unit="ms")
+async def test_hrdy_keeps_validity(dut):
+    """R72: an HRDY that keeps the config valid does not restart chunking and starts no blank."""
+    pads = await start(dut, KEEP_SRC, host_oe=2, host_val=2)
+    host = Host(dut, pads, 0x0001, 14, 7)
+    await host.wait_live()
+    got = [(await host.chunk(latency=SERVE_LAT))[0] for _ in range(3)]
+    set_host_bit(pads, 1, 0)
+    await wait_until(dut, lambda: bit(dut.uio_oe.value, RDY - 8), 60, "HRDY to drive the ready pad")
+    # Ready pad on = C+1. A restart would blank this toggle and serve chunk 0 again.
+    got += [(await host.chunk(latency=SERVE_LAT))[0] for _ in range(5)]
+    assert got == chunks_of(0xB1, 1), f"chunks {got}, want {chunks_of(0xB1, 1)}"
+    await host.no_strobe()
+    pads.stop()
+
+
+R72_SRC = fcfg() + """
+    LDI  R4, 0xA5
+    CAP  R4
+    LDI  R5, 0x44
+    LDI  R6, 16
+    LDI  R7, 0x80
+    REL  R5, R6
+    HRDY R7
+""" + go_wait("g") + hrdy(HRDY_ON) + "    HALT\n"
+
+
+@cocotb.test(timeout_time=40, timeout_unit="ms")
+async def test_hrdy_invalidate_at_e_and_e1(dut):
+    """R72: an invalidating HRDY at the serve edge E cancels the serve; at E+1 it wins over the data edge.
+    The byte is not consumed (R73) and a valid HRDY serves it again from chunk 0."""
+    stb = FCFG[1]
+    for at in (0, 1):  # HRDY commit C = E + at
+        pads = await start(dut, R72_SRC, host_oe=2, host_val=2)
+        host = Host(dut, pads, *FCFG)
+        log = PinLog(dut)
+        spy = Spy(dut, serve=lambda dp: sig(dp, "hr_serve"), hrdy=lambda dp: sig(dp, "hrdy_cmt"))
+        await wait_pin(dut, 4, 0, 200)  # S; HRDY (ready pin 0 = mask pin) commits at S+15
+        for _ in range(12 - at):  # toggle at S+12-at -> E = S+15-at
+            await clock_edge(dut)
+        host.toggle()
+        for _ in range(WINDOW):
+            await clock_edge(dut)
+        spy.stop()
+        S = log.changes(4)[0]
+        c = S + 15
+        moves = [e - c for e in log.changes(stb, after=S)]
+        if at == 0:
+            assert moves == [], f"at=E: strobe moved at {moves} rel. C, want no edge"
+        else:  # strobe at E+1 = C, then the path is off at C+1 and the pad shows its core value
+            assert moves == [0, 1], f"at=E+1: strobe moved at {moves} rel. C, want [0, 1]"
+        assert int(dut.uio_oe.value) == 0 and int(dut.uo_out.value) | 0x10 == 0xFF, f"at={at}: path not off"
+        if spy.dp is not None:
+            assert spy.hits["hrdy"][:1] and spy.hits["hrdy"][0] - spy.hits["serve"][0] == at, \
+                f"at={at}: HRDY {spy.hits['hrdy']} serve {spy.hits['serve'][:2]}"
+        set_host_bit(pads, 1, 0)  # valid HRDY: validity rises, restart
+        await host.wait_live()
+        assert ready_on(dut), f"at={at}: ready pad not 1, the byte was consumed"
+        assert await host.byte(latency=SERVE_LAT) == 0xA5, f"at={at}: byte not served again from chunk 0"
+        await host.no_strobe()
+        log.stop()
+        pads.stop()
+
+
+R73_SRC = fcfg() + hrdy(HRDY_ON) + """
+    LDI  R4, 0xA5
+    CAP  R4
+    LDI  R4, 0x3C
+    CAP  R4
+    LDI  R5, 0x44
+    LDI  R6, 16
+    REL  R5, R6
+    HCFG R1, R2, R3
+    HALT
+"""
+
+
+@cocotb.test(timeout_time=30, timeout_unit="ms")
+async def test_restart_never_decrements(dut):
+    """R73: an HCFG restart on the data edge E+1 of a last chunk consumes nothing: A again, then B, then empty."""
+    pads = await start(dut, R73_SRC)
+    host = Host(dut, pads, *FCFG)
+    spy = Spy(dut, serve=lambda dp: sig(dp, "hr_serve"), hcfg=lambda dp: sig(dp, "hcfg_cmt"))
+    await wait_pin(dut, 4, 0, 200)  # S; HCFG commits at S+15 = E+1 -> toggle at S+11
+    for _ in range(11):
+        await clock_edge(dut)
+    d, _ = await host.chunk(latency=SERVE_LAT)
+    assert d == 0x00, f"data after a colliding HCFG {d:#04x}, want 0 (hr_dout reset)"
+    spy.stop()
+    if spy.dp is not None:
+        assert spy.hits["hcfg"][-1] - spy.hits["serve"][-1] == 1, "HCFG not on E+1"
+    for _ in range(10):
+        await clock_edge(dut)
+    assert await host.byte(latency=SERVE_LAT) == 0xA5, "A not served again"
+    assert ready_on(dut), "ready pad 0 with B still held: the restart consumed a byte"
+    assert await host.byte(latency=SERVE_LAT) == 0x3C, "B lost"
+    await clock_edge(dut)
+    assert pin(dut, RDY) == 0, "ready pad 1 on an empty FIFO"
+    await host.no_strobe()
+    pads.stop()
+
+
+R70_SRC = fcfg() + hrdy(HRDY_ON) + fill_src(255) + go_wait("g") + """
+    LDI  R5, 0x44
+    LDI  R6, 16
+    LDI  R7, 2
+    LDI  R3, 0xAA
+    LDI  R4, 0xBB
+    REL  R5, R6
+    REL  R5, R7
+    CAP  R3
+    CAP  R4
+    HALT
+"""
+
+
+@cocotb.test(timeout_time=80, timeout_unit="ms")
+async def test_sram_full_no_deadlock(dut):
+    """R70/A42/V86: CAPs at X and X+1 of a last-chunk drain at count 255 put 256 bytes in the SRAM
+    (wr_ptr == rd_ptr, head empty). The refill still runs: next strobe at X+6 (2 clocks blocked by stg
+    writes), then the rest in order at SERVE_LAT."""
+    pads = await start(dut, R70_SRC, host_oe=2, host_val=2)
+    host = Host(dut, pads, *FCFG)
+    await host.wait_live()
+    for _ in range(1300):  # 255 CAP/DJNZ loops of 4 clocks
+        await clock_edge(dut)
+    assert ready_on(dut)
+    spy = Spy(dut, serve=lambda dp: sig(dp, "hr_serve"), cap=lambda dp: sig(dp, "cap_cmt"),
+              full=lambda dp: sig(dp, "count") == 256 and not sig(dp, "rxp_v") and not sig(dp, "stg_v")
+              and not sig(dp, "rd_pend") and sig(dp, "wr_ptr") == sig(dp, "rd_ptr"))
+    set_host_bit(pads, 1, 0)
+    await wait_pin(dut, 4, 0, 100)  # S; REL Rd=2 at S+16, CAPs at S+18 = X and S+19 (spy-checked)
+    for _ in range(14):  # toggle at S+14 -> E = S+17
+        await clock_edge(dut)
+    want = fill_order(255) + [0xAA, 0xBB]
+    data, ks = await fast_chunks(host, len(want))
+    spy.stop()
+    assert data == want, f"order broken at {[i for i, (a, b) in enumerate(zip(data, want)) if a != b][:3]}"
+    assert ks[:2] == [SERVE_LAT, SERVE_LAT + 2], f"strobe latencies {ks[:3]}, want X+4 then X+6"
+    assert set(ks[2:]) == {SERVE_LAT}, f"later latencies {sorted(set(ks[2:]))}"
+    if spy.dp is not None:
+        e = spy.hits["serve"][0]
+        assert spy.hits["cap"] == [e + 1, e + 2], f"CAPs {spy.hits['cap']} rel. E={e}, want E+1, E+2"
+        assert spy.hits["full"], "SRAM never held 256 with the head empty: test is vacuous"
+    await clock_edge(dut)
+    assert pin(dut, RDY) == 0
+    await host.no_strobe()
+    pads.stop()
+
+
+CC_SRC = fcfg() + """
+    LDI  R4, 0x11
+    CAP  R4
+{fill}
+    LDI  R5, 0x44
+    LDI  R6, 16
+    LDI  R7, 0x66
+    LDI  R4, 0x22
+    REL  R5, R6
+    CAP  R4
+    JL   R7, ovf
+    HALT
+ovf:
+    LDI  R5, 0x55
+    PSET R5, 0, R6
+    HALT
+"""
+
+
+@cocotb.test(timeout_time=80, timeout_unit="ms")
+async def test_cap_at_completion(dut):
+    """V87/V84: CAP and last-chunk completion X in one clock. Count 1: accepted, next strobe at X+5
+    (stg write blocks the refill one clock). Count 256: dropped (rx_ovf), next strobe at X+4."""
+    for full in (False, True):
+        pads = await start(dut, CC_SRC.format(fill=fill_src(255) if full else ""))
+        host = Host(dut, pads, *FCFG)
+        spy = Spy(dut, serve=lambda dp: sig(dp, "hr_serve"), cap=lambda dp: sig(dp, "cap_cmt"))
+        await wait_pin(dut, 4, 0, 2000)  # S; CAP commits at S+15 = X -> toggle at S+11
+        for _ in range(11):
+            await clock_edge(dut)
+        want = [0x11] + (fill_order(255) if full else [0x22])
+        data, ks = await fast_chunks(host, len(want))
+        spy.stop()
+        assert data == want, f"full={full}: bytes {[hex(b) for b in data[:4]]}..."
+        assert ks[:2] == [SERVE_LAT, SERVE_LAT + (0 if full else 1)], f"full={full}: latencies {ks[:3]}"
+        if spy.dp is not None:
+            assert spy.hits["cap"][-1] - spy.hits["serve"][0] == 1, f"full={full}: CAP not at X"
+        assert bit(dut.uo_out.value, 5) == (0 if full else 1), f"full={full}: rx_ovf via JL pin 6"
+        await host.no_strobe()
+        pads.stop()
+
+
+LIVE_SRC = fcfg() + """
+    LDI  R1, 0x09
+    LDI  R2, 2
+    SMP  R1, R2
+    LDI  R4, 0x11
+    CAP  R4
+    LDI  R4, 0x22
+    CAP  R4
+    LDI  R5, 0x44
+    LDI  R6, 16
+    LDI  R7, 2
+    LDI  R3, 0xAA
+    LDI  R4, 0xBB
+    REL  R5, R6
+    REL  R5, R7
+    CAP  R3
+    CAP  R4
+    HALT
+"""
+CDR_SRC = fcfg() + """
+    LDI  R4, 0x11
+    CAP  R4
+    LDI  R4, 0x22
+    CAP  R4
+    LDI  R5, 0x44
+    LDI  R6, 16
+    LDI  R4, 0x33
+    REL  R5, R6
+    CAP  R4
+    HALT
+"""
+
+
+@cocotb.test(timeout_time=40, timeout_unit="ms")
+async def test_cap_during_refill(dut):
+    """V88/A41: CAP at X+1 (refill read clock) and X+2 (rd_pend clock) goes behind the SRAM byte.
+    Liveness: CAP, CAP, sampler capture in 3 clocks still refill the head in order."""
+    for delta in (1, 2):  # CAP at X + delta, X = S+15-delta
+        pads = await start(dut, CDR_SRC)
+        host = Host(dut, pads, *FCFG)
+        spy = Spy(dut, serve=lambda dp: sig(dp, "hr_serve"), cap=lambda dp: sig(dp, "cap_cmt"))
+        await wait_pin(dut, 4, 0, 200)
+        for _ in range(11 - delta):  # toggle at S+11-delta -> E = S+14-delta
+            await clock_edge(dut)
+        data, ks = await fast_chunks(host, 3)
+        spy.stop()
+        assert data == [0x11, 0x22, 0x33], f"delta {delta}: bytes {[hex(b) for b in data]}"
+        assert ks == [SERVE_LAT] * 3, f"delta {delta}: latencies {ks}"
+        if spy.dp is not None:
+            assert spy.hits["cap"][-1] - spy.hits["serve"][0] == 1 + delta, f"delta {delta}: CAP not at X+{delta}"
+        await host.no_strobe()
+        pads.stop()
+
+    # Liveness: CAP pair at X, X+1, then a sampler capture at X+2. Three stg writes block the
+    # refill (R74); the head still refills: next strobe at X+4+3, order kept.
+    rx = 1  # sampler on uio1 (pin 9), idle high
+    pads = await start(dut, LIVE_SRC, host_oe=1 << rx, host_val=1 << rx)
+    host = Host(dut, pads, *FCFG)
+    spy = Spy(dut, serve=lambda dp: sig(dp, "hr_serve"), cap=lambda dp: sig(dp, "cap_cmt"),
+              fire=lambda dp: sig(dp, "smp_fire"))
+    await wait_pin(dut, 4, 0, 200)  # S; REL Rd=2 at S+16, CAPs at S+18 = X and S+19
+
+    async def uart():  # B=2: start bit set at S+1 -> 8th sample fires at S+20 = X+2
+        await clock_edge(dut)
+        set_host_bit(pads, rx, 0)
+        for k in range(8):
+            for _ in range(2):
+                await clock_edge(dut)
+            set_host_bit(pads, rx, (0x96 >> k) & 1)
+        await clock_edge(dut)
+        set_host_bit(pads, rx, 1)
+    tx = cocotb.start_soon(uart())
+    for _ in range(14):  # toggle at S+14 -> E = S+17
+        await clock_edge(dut)
+    data, ks = await fast_chunks(host, 5)
+    await tx
+    spy.stop()
+    assert data == [0x11, 0x22, 0xAA, 0xBB, 0x96], f"liveness: bytes {[hex(b) for b in data]}"
+    assert ks[:2] == [SERVE_LAT, SERVE_LAT + 3], f"liveness: latencies {ks}, want X+4 then X+7"
+    if spy.dp is not None:
+        e = spy.hits["serve"][0]
+        assert spy.hits["cap"][-2:] == [e + 1, e + 2] and spy.hits["fire"] == [e + 3], \
+            f"liveness: CAPs {spy.hits['cap']} fire {spy.hits['fire']} rel. E={e}, want E+1, E+2, E+3"
+    await host.no_strobe()
+    pads.stop()
+
+
+ENDIS_SRC = cfg_lines(0x01, 0x00, 14, 7) + """
+    LDI  R4, 0xB1
+    CAP  R4
+""" + go_wait("g") + f"""
+    LDI  R5, 0x44
+    LDI  R6, 16
+    LDI  R0, {HRDY_ON}
+    REL  R5, R6
+    HRDY R0
+    LDI  R5, 0x55
+    LDI  R0, 0
+    REL  R5, R6
+    HRDY R0
+    HALT
+"""
+
+
+@cocotb.test(timeout_time=30, timeout_unit="ms")
+async def test_hrdy_enable_disable_c_plus_1(dut):
+    """V85/V87: with one byte held, HRDY_ON at C1 drives the ready pad (1, oe=1) from C1+1;
+    HRDY 0x00 at C2 returns it to the core value (0, oe=0) at C2+1. Neither restarts chunking."""
+    pads = await start(dut, ENDIS_SRC, host_oe=2, host_val=2)
+    host = Host(dut, pads, 0x0001, 14, 7)
+    await host.wait_live()
+    got = [(await host.chunk(latency=SERVE_LAT))[0] for _ in range(3)]
+    log = PinLog(dut)
+    spy = Spy(dut, hrdy=lambda dp: sig(dp, "hrdy_cmt"))
+    set_host_bit(pads, 1, 0)
+    await wait_pin(dut, 5, 0, 200)  # second REL marker S2
+    for _ in range(24):
+        await clock_edge(dut)
+    log.stop()
+    spy.stop()
+    c1, c2 = log.changes(4)[0] + 15, log.changes(5)[0] + 15  # HRDY hidden in REL Rd=16 at S+15
+    oe = 16 + RDY - 8
+    assert log.changes(RDY) == [c1 + 1, c2 + 1], \
+        f"ready pad value edges {log.changes(RDY)}, want C1+1={c1 + 1}, C2+1={c2 + 1}"
+    assert log.changes(oe) == [c1 + 1, c2 + 1], \
+        f"ready pad oe edges {log.changes(oe)}, want C1+1={c1 + 1}, C2+1={c2 + 1}"
+    assert pin(dut, RDY) == 0 and not bit(dut.uio_oe.value, RDY - 8), "ready pad not back to core (0, oe=0)"
+    assert log.changes(14) == [], "strobe moved at an HRDY"
+    if spy.dp is not None:
+        assert spy.hits["hrdy"] == [c1, c2], f"HRDY commits at {spy.hits['hrdy']}, test wanted {[c1, c2]}"
+    got += [(await host.chunk(latency=SERVE_LAT))[0] for _ in range(5)]
+    assert got == chunks_of(0xB1, 1), f"chunks {got}: an HRDY restarted the byte"
+    await host.no_strobe()
+    pads.stop()
+
+
+CORE_SRC = fcfg() + f"""
+    LDI  R4, 0x5A
+    CAP  R4
+    LDI  R5, {0x11 * RDY}
+    LDI  R6, 8
+    PSET R5, 1, R6
+    PSET R5, 0, R6
+    PSET R5, 1, R6
+    HALT
+"""
+
+
+@cocotb.test(timeout_time=20, timeout_unit="ms")
+async def test_ready_pin_core_before_hrdy(dut):
+    """V90/R53: with a valid config and a byte held but no HRDY, the ready pin shows the core PSET values."""
+    pads = await start(dut, CORE_SRC)
+    host = Host(dut, pads, *FCFG)
+    log = PinLog(dut)
+    await host.wait_live()
+    for _ in range(40):
+        await clock_edge(dut)
+    log.stop()
+    e = log.changes(RDY)
+    assert len(e) == 3 and [b - a for a, b in zip(e, e[1:])] == [8, 8], f"ready pin edges {e}, want 3 core edges 8 apart"
+    assert [(log.rows[c] >> RDY) & 1 for c in e] == [1, 0, 1], "ready pin levels are not the core PSET levels"
+    assert log.changes(16 + RDY - 8)[:1] == e[:1], "core PSET did not drive the oe"
+    assert pin(dut, RDY) == 1 and bit(dut.uio_oe.value, RDY - 8)
+    assert await host.byte(latency=SERVE_LAT) == 0x5A
+    assert pin(dut, RDY) == 1, "ready pin followed the FIFO without HRDY"
     pads.stop()

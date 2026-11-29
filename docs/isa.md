@@ -24,7 +24,7 @@ The first byte stored for a word is bits 7 through 0. The second byte is bits 15
 | `1000` | `IN` | `Rp`(3) ‖ `Rs`(3) ‖ `Rd`(3) ‖ 0 ‖ `W` ‖ `M` |
 | `1001` | `CAP` | `0` ‖ `Rs`(3) ‖ 0 |
 | `1010` | `SMP` | `Rp`(3) ‖ 0(3) ‖ `Rd`(3) ‖ 0 |
-| `1011` | `HCFG` | `Rp`(3) ‖ `Rs`(3) ‖ `Rd`(3) ‖ 0 |
+| `1011` | `HCFG` / `HRDY` | `Rp`(3) ‖ `Rs`(3) ‖ `Rd`(3) ‖ 0(2) ‖ `H` |
 | `1100` | `LDH` | ignored |
 | `1101` | `ODO` | `Rp`(3) ‖ `Rd`(3) ‖ 0 |
 | `1110`–`1111` | unused | ignored |
@@ -188,9 +188,9 @@ Listen on `pin1` of `Rp`. Never drives, never sets `oe`. Shift `Rs ← {bit, Rs[
 
 UART RX: `INW` on the start edge with `Rd = bit`, then eight `IN …, bit` (`asm/examples/uart_rx_echo.asm`). Manchester RX: `INW` with `Rd` ≈ ¾ bit, looped. Each mid-bit edge re-locks, so sender clock error does not accumulate (`asm/examples/eth_10t_rx_echo.asm`).
 
-## RX Stage 1 — receive byte and host read
+## RX — receive FIFO and host read
 
-One receive byte `rxp` with a valid flag and a sticky overflow flag `rx_ovf`. `CAP` or the sampler (`SMP`) fills `rxp`. The host pulls `rxp` in chunks over a program-chosen set of pins (`HCFG`). `LDH` and `ODO` send a live host byte open-drain. None of these ops writes the RF. TX encodings and timing do not change.
+A 256-byte receive FIFO and a sticky overflow flag `rx_ovf`. The head byte is `rxp` with a valid flag; the other bytes are in a 256 x 8 SRAM (`rxmem.sram`). `CAP` or the sampler (`SMP`) adds a byte at the tail. The host pulls the head in chunks over a program-chosen set of pins (`HCFG`). An optional ready pin shows that the FIFO is not empty (`HRDY`). `LDH` and `ODO` send a live host byte open-drain. None of these ops writes the RF. TX encodings and timing do not change.
 
 ### CAP — `1001`
 
@@ -199,7 +199,7 @@ One receive byte `rxp` with a valid flag and a sticky overflow flag `rx_ovf`. `C
 | 1001  | 0 |  Rs |     0      |
 ```
 
-Non-timed (same path as `LDI`, can hide in a hold). If `rxp` is empty: `rxp ← Rs`, valid ← 1. Else the new byte is dropped and `rx_ovf ← 1` (sticky until reset). `CAP` forwards a write of `Rs` in the same clock or still pending (`IN` sample, deferred `IN` write, `OUTM` refill), so `IN` then a hidden `CAP` captures the full byte. If the sampler captures in the same clock, the sampler wins and the `CAP` counts as overflow. A capture in the clock before `rxp` empties (data edge of the last chunk) is dropped.
+Non-timed (same path as `LDI`, can hide in a hold). If the FIFO holds fewer than 256 bytes, `Rs` goes to the tail (into `rxp` if the FIFO is empty). Else the new byte is dropped and `rx_ovf ← 1` (sticky until reset). `CAP` forwards a write of `Rs` in the same clock or still pending (`IN` sample, deferred `IN` write, `OUTM` refill), so `IN` then a hidden `CAP` captures the full byte. If the sampler captures in the same clock, the sampler wins and the `CAP` is dropped (`rx_ovf ← 1`). The byte count is a flop: a capture on the data edge of a last chunk sees the old count, so at 256 it is dropped.
 
 ### SMP — `1010`
 
@@ -215,27 +215,40 @@ Arm latches the current level as idle, then waits for an edge. `E` = the edge wh
 ### HCFG — `1011`
 
 ```
-15    12 11  9 8   6 5   3 2  0
-| 1011  |  Rp |  Rs |  Rd | 0  |
+15    12 11  9 8   6 5   3 2 1 0
+| 1011  |  Rp |  Rs |  Rd | 0 |0|
 ```
 
-Non-timed. Mask = `{Rs, Rp}`: `Rp` = uo pins 0–7, `Rs` = uio pins 8–15. `Rd[7:4]` = strobe pin (0–15). `Rd[2:0]` = request uio index. `Rd[3]` is reserved and must be 0. `n` = number of mask pins.
+Bit 0 = 0 (bits 2..1 reserved, write 0). Non-timed. Mask = `{Rs, Rp}`: `Rp` = uo pins 0–7, `Rs` = uio pins 8–15. `Rd[7:4]` = strobe pin (0–15). `Rd[2:0]` = request uio index. `Rd[3]` is reserved and must be 0. `n` = number of mask pins.
 
-The config is valid only if all are true: `n` is 1, 2, 4 or 8; the strobe pin is not in the mask; the request pad is not in the mask; strobe pin ≠ request pad; `Rd[3]=0`; if the sampler is armed on a uio pad, that pad is not in the mask and is not the strobe pin. Validity is computed again at each `HCFG` and `SMP`. Invalid or mask 0: the path is off and every pin shows its core value.
+The config is valid only if all are true: `n` is 1, 2, 4 or 8; the strobe pin is not in the mask; the request pad is not in the mask; strobe pin ≠ request pad; `Rd[3]=0`; if the sampler is armed on a uio pad, that pad is not in the mask and is not the strobe pin; the `HRDY` rules below. Validity is computed again at each `HCFG`, `HRDY` and `SMP`. Invalid or mask 0: the path is off and every pin shows its core value.
 
-On each `HCFG` and each change to valid: chunk ← 0, data ← 0, strobe level ← the pad value of the strobe pin after this edge (so no strobe edge), request reference ← request pad now, then 4 clocks with no request detection (the reference follows the pad).
+On each `HCFG`, and on each validity change by `SMP` or `HRDY`: chunk ← 0, data ← 0, strobe level ← the pad value of the strobe pin after this edge (so no strobe edge), request reference ← request pad now, then 4 clocks with no request detection (the reference follows the pad).
 
-While valid: mask uio pads and a uio strobe pad have `oe=1`, the request pad has `oe=0`. Chunk bit `i` drives the `i`-th mask pin in ascending pin number. Core writes to owned pins still update the core state and show again when the path is off. Outputs stay flopped: the overlay feeds the pad flops. The overlay uses only the registered host-read state, so the pads show a state change one clock later. An `HCFG` or `SMP` commit at edge `C` changes the pads (also disable and request `oe=0`) at `C+1`.
+While valid: mask uio pads and a uio strobe pad have `oe=1`, the request pad has `oe=0`. Chunk bit `i` drives the `i`-th mask pin in ascending pin number. Core writes to owned pins still update the core state and show again when the path is off. Outputs stay flopped: the overlay feeds the pad flops. The overlay uses only the registered host-read state, so the pads show a state change one clock later. An `HCFG`, `HRDY` or `SMP` commit at edge `C` changes the pads (also disable and request `oe=0`) at `C+1`.
 
 ### Handshake
 
 1. The host toggles the request pad once.
 2. Pending = valid, no blank, synced request ≠ reference. A pending request is served at edge `E` if `rxp` is valid, no TX op holds the pins (`tx_busy=0`), and the previous serve is complete.
-3. At `E`: the strobe level toggles. At `E+1`: the data state loads the next chunk, `rxp[chunk·n +: n]`, and the strobe pin toggles. At `E+2`: the data pins show that chunk. After the last chunk (`8/n` chunks), `rxp` is empty.
+3. At `E`: the strobe level toggles. At `E+1`: the data state loads the next chunk, `rxp[chunk·n +: n]`, and the strobe pin toggles. At `E+2`: the data pins show that chunk. After the last chunk (`8/n` chunks), the head is free and the next FIFO byte moves into it.
 
-Idle core: a toggle at `E0`+1 ns gives the strobe after `E4` and the data after `E5`. A request while `rxp` is empty waits. When a byte lands at edge `Ec`, the strobe comes after `Ec+2` and the data after `Ec+3`. An `HCFG` commit on the data edge of a serve wins: that chunk is not used, and the byte starts again at chunk 0. A validity change (for example by `SMP`) acts the same way, and no serve occurs in the clock where the config turns invalid.
+Idle core: a toggle at `E0`+1 ns gives the strobe after `E4` and the data after `E5`. A request while the FIFO is empty waits. When a byte lands in an empty FIFO at edge `Ec`, the strobe comes after `Ec+2` and the data after `Ec+3`. When more bytes wait, the next strobe is at `X+4` or later, where `X` is the data edge of the last chunk. Each clock in which a write of a new byte to the SRAM blocks the refill read adds 1 clock. A host that waits for the strobe is not affected. An `HCFG` commit on the data edge of a serve wins: that chunk is not used, the byte stays in the FIFO, and it starts again at chunk 0. A validity change (by `SMP` or `HRDY`) acts the same way, and no serve occurs in the clock where the config turns invalid.
 
 `tx_busy` = a `PSET`, `OUT`/`OUTM` or `ODO` hold is running (`hold ≠ 0`). `REL`, `IN`, `INW`, `LD`, `HALT` and `Rd=1` ops never block. Every timed op starts in a clock with `hold = 0`, so gapless TX leaves a serve window at each op start: the serve edge is the op start `S`, and the strobe pin moves at `S+1`. Worst-case wait to the strobe pin = longest TX op (`Rd=0`: 256) + 2 sync + 2.
+
+### HRDY — `1011` with bit 0 = 1
+
+```
+15    12 11  9 8          1 0
+| 1011  |  Rp |  0 (ignored) |1|
+```
+
+Non-timed. Reads `Rp` only. `Rp[3:0]` = ready pin (0–15). `Rp[7]` = enable. `Rp[6:4]` are reserved and must be 0, else the config is invalid. `HCFG` does not change the ready config. Reset: disabled. The assembler has no `HRDY` mnemonic: use the `HCFG Rp, R0, R0` word with bit 0 set.
+
+The config is invalid if the enabled ready pin is in the mask, is the strobe pin, is the request pad (`8 + Rd[2:0]`), or is the armed sampler uio pad. `HCFG`, `HRDY` and `SMP` all check these rules (so `SMP` onto the ready uio pad makes the config invalid). An `HRDY` that changes validity restarts the handshake like `HCFG`. An `HRDY` that keeps validity does not restart and starts no blank.
+
+While valid and enabled, the ready pin shows "FIFO not empty" from a flop through the pad flop. A uio ready pad has `oe=1`. The pad rises at `Ec+1` when a byte lands in an empty FIFO at edge `Ec` (one clock before the strobe). It falls on the same edge as the last data pad change, one clock after the last strobe pad edge. Before a valid `HRDY` the pin shows its core value; do not trust it until the config is live.
 
 ### LDH — `1100`
 
@@ -252,22 +265,23 @@ Timed, same hold path and length as `OUT` with the same `Rd`. Acts on `pin1` of 
 
 ### Status pins
 
-In `JL`, `IN` and `INW`, pin number 7 reads 0 while `rxp` is valid, and pin number 6 reads 0 after an overflow. The other uo pins read 1.
+In `JL`, `IN` and `INW`, pin number 7 reads 0 while the FIFO holds a byte, and pin number 6 reads 0 after an overflow (a dropped capture). The other uo pins read 1.
 
 ### Pin roles
 
 | Role | Allowed pins | Direction while active | Before HCFG / reset | Must not overlap |
 |---|---|---|---|---|
-| Mask (n=1,2,4,8) | 0..15 | out; uio oe=1 | core values | strobe, request, sampler pad, open-drain pads, uio[1:0] unless host tri-states |
-| Strobe (toggle) | 0..15 | out; uio oe=1 | core value, loaded at HCFG | mask, request, sampler pad |
-| Request (toggle) | uio 0..7 | oe forced 0; 2-flop synced | input | mask, strobe, LDH ready |
+| Mask (n=1,2,4,8) | 0..15 | out; uio oe=1 | core values | strobe, request, ready, sampler pad, open-drain pads, uio[1:0] unless host tri-states |
+| Strobe (toggle) | 0..15 | out; uio oe=1 | core value, loaded at HCFG | mask, request, ready, sampler pad |
+| Request (toggle) | uio 0..7 | oe forced 0; 2-flop synced | input | mask, strobe, ready, LDH ready |
+| Ready (level, `HRDY`) | 0..15 | out; uio oe=1 | core value until a valid `HRDY` | mask, strobe, request, sampler pad |
 | LDH ready | uio, program-chosen | input (JL) | input | request, mask |
 | LDH byte | ui_in[7:0] | input | loader byte before run | sampler ui_in bit |
-| Sampler source | uio or ui_in[k] | input | — | mask, strobe |
+| Sampler source | uio or ui_in[k] | input | — | mask, strobe, ready |
 | Loader strobes | uio[1:0] | host until start, ignored while running | input | mask/strobe unless host tri-states |
 | Status (virtual) | pin numbers 6, 7 in JL/IN/INW | internal | reads 1 | none |
 
-Hardware checks only the rules in `HCFG`. The other rules in this table are program rules.
+Hardware checks only the rules in `HCFG` and `HRDY`. The other rules in this table are program rules.
 
 ### Host rules
 
@@ -275,9 +289,9 @@ Hardware checks only the rules in `HCFG`. The other rules in this table are prog
 - Latch the data 2 or more clocks after the strobe toggle.
 - Do not drive mask or strobe uio pads while the config is valid. If `uio[0]`/`uio[1]` are mask or strobe pads, tri-state them after the start strobe.
 - After reset or `HCFG`, count chunks from chunk 0. Toggles in the 4-clock blank after `HCFG` can be lost. Start after the config is live.
-- Stage 1 has no host-visible empty or overflow flag. Use a timeout.
+- The ready pin is the host-visible "not empty" flag. Sample it 2 or more clocks after the last-chunk strobe. There is no host-visible overflow flag: without a ready pin, use a timeout.
 - Turning the path off returns the strobe and mask pins to core values. This can make a strobe edge that the host must ignore.
-- Throughput: per chunk = `op · ceil((T_host + 5) / op)`, worst case plus one `op`. `T_host` starts at the strobe toggle and includes the 2-clock latch rule. No overflow if `(8/n) · per chunk ≤` RX byte time. Example: `n=1`, 16 clk/bit, `T_host=2`: 128 clocks per byte ≤ 160.
+- Throughput: per chunk = `op · ceil((T_host + 5) / op)`, worst case plus one `op`. `T_host` starts at the strobe toggle and includes the 2-clock latch rule. No overflow if `(8/n) · per chunk ≤` RX byte time on average; the FIFO absorbs a burst of up to 256 bytes. Example: `n=1`, 16 clk/bit, `T_host=2`: 128 clocks per byte ≤ 160.
 
 Listings: `uart_duplex.asm`, `spi_duplex.asm`, `i2c_read.asm`, `i2c_target_rt.asm` in `asm/examples`.
 

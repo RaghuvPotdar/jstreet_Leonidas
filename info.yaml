@@ -21,6 +21,7 @@ project:
     - "sram_256x8.sv"
     - "imem.sv"
     - "dmem.sv"
+    - "rxmem.sv"
     - "rf.sv"
     - "datapath.sv"
     - "leonidas.sv"

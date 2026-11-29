@@ -218,7 +218,7 @@ proc stitch_sram_stripes {command code result op} {
     set block [ord::get_db_block]
     set tolerance [$block getDbUnitsPerMicron]
     set stitched_columns [dict create]
-    foreach name {imem.sram dmem.sram} {
+    foreach name {imem.sram dmem.sram rxmem.sram} {
         set bounds [[$block findInst $name] getBBox]
         set macro_bottom [$bounds yMin]
         set macro_top [$bounds yMax]
