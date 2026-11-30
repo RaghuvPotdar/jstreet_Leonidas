@@ -1999,10 +1999,13 @@ async def test_i2c_read(dut):
 
 
 class I2CController:
-    """Bus-level controller: SCL low L clocks, high H clocks, honours stretching."""
+    """Bus-level controller: SCL low L clocks, high H clocks, honours stretching.
 
-    def __init__(self, dut, pads, low, high):
+    A write bit changes SDA `hold` clocks after the SCL fall (default L // 2)."""
+
+    def __init__(self, dut, pads, low, high, hold=None):
         self.dut, self.pads, self.L, self.H = dut, pads, low, high
+        self.hold = low // 2 if hold is None else hold
         self.sda_rel = self.scl_rel = 1
         self.stretched = 0
 
@@ -2035,9 +2038,9 @@ class I2CController:
         self._set(scl=0)
 
     async def write_bit(self, b):
-        await self._wait(self.L // 2)
+        await self._wait(self.hold)
         self._set(sda=b)
-        await self._wait(self.L - self.L // 2)
+        await self._wait(self.L - self.hold)
         await self._scl_up()
         await self._wait(self.H)
         self._set(scl=0)
@@ -2186,6 +2189,113 @@ async def test_i2c_target_cases(dut):
     rule.stop()
     pads.stop()
     assert (seen, r) == (0xC9, reply_of(0xC9))
+    assert rule.high == [], f"chip changed SDA while SCL high: {rule.high}"
+
+
+def burst_data(n, seed):
+    return [(seed + 37 * i) & 0xFF for i in range(n)]
+
+
+async def burst_write(dut, pads, frames, half, hold=None):
+    """frames = [(addr, data), ...] joined by repeated STARTs, then STOP.
+
+    data None = read (R/W 1, no data). Data bytes go on the bus also after a NACK.
+    Returns the controller and, per frame, the address ACK and data ACKs (0 = ACK)."""
+    ctl = I2CController(dut, pads, half, half, hold)
+    await ctl._wait(30)  # bus free time
+    await ctl.start()
+    acks = []
+    for i, (addr, data) in enumerate(frames):
+        if i:
+            await ctl.rstart()
+        a = await ctl.write_byte((addr << 1) | (data is None))
+        acks.append((a, [await ctl.write_byte(b) for b in data or []]))
+    await ctl.stop()
+    return ctl, acks
+
+
+async def burst_start(dut):
+    pads = await start(dut, (ASM / "i2c_target_burst.asm").read_text(encoding="utf-8"), od=I2C_OD)
+    host = Host(dut, pads, 0x00FF, 15, 6)
+    await host.wait_live()
+    return pads, host, SdaRule(dut)
+
+
+async def burst_case(dut, pads, host, frames, half, hold=None, quiet=False):
+    """One transfer, then drain. Only 0x50 writes are ACKed and reach the FIFO.
+
+    quiet: the chip must not drive SDA or SCL in this case. Never: SCL drive or stretch."""
+    oe = []
+
+    async def watch():
+        while True:
+            await clock_edge(dut)
+            oe.append(int(dut.uio_oe.value) & I2C_OD)
+    w = cocotb.start_soon(watch())
+    ctl, acks = await burst_write(dut, pads, frames, half, hold)
+    ok = [(a, d) for a, d in frames if a == 0x50 and d is not None]
+    for (a, d), (aa, da) in zip(frames, acks):
+        hit = (a, d) in ok
+        assert aa == (not hit), f"address {a:#04x} data {d}: ACK bit {aa}"
+        assert da == [int(not hit)] * len(d or []), f"address {a:#04x}: data ACK bits {da}"
+    # IN shifts LSB first, so the FIFO holds each wire byte bit-reversed.
+    # The FIFO holds 256 bytes; the program ACKs and drops the rest (rx_ovf).
+    want = [bitrev(b) for _, d in ok for b in d][:256]
+    await drain(host, want, timeout=400)
+    w.cancel()
+    assert ctl.stretched == 0, f"target stretched SCL for {ctl.stretched} clocks"
+    assert not any(v & (1 << SCL) for v in oe), "chip drove SCL"
+    assert not (quiet and any(oe)), "chip drove SDA/SCL in a transfer it must ignore"
+
+
+@cocotb.test(timeout_time=5000, timeout_unit="ms")
+async def test_i2c_target_burst(dut):
+    """i2c_target_burst.asm: writes of 1, 2, 16, 200 bytes, repeated START, reads, wrong addresses."""
+    pads, host, rule = await burst_start(dut)
+    for n, seed in ((1, 0x5A), (2, 0xC3), (16, 0x01), (200, 0x96)):
+        await burst_case(dut, pads, host, [(0x50, burst_data(n, seed))], 20)
+    # Repeated START ends a write; the next frame is decoded again.
+    await burst_case(dut, pads, host, [(0x50, [0x12, 0xF0]), (0x50, [0x7E])], 20)
+    # Read 0xA1: no ACK, no drive. After a write and Sr: no ACK, only the written byte.
+    await burst_case(dut, pads, host, [(0x50, None)], 20, quiet=True)
+    await burst_case(dut, pads, host, [(0x50, [0x12]), (0x50, None)], 20)
+    # Wrong addresses (0x00 = general call) with data on the bus. 0xA0 in the data
+    # is the target write address: an idle target that saw a false START would ACK it.
+    for addr in (0x51, 0x10, 0x00):
+        await burst_case(dut, pads, host, [(addr, [0xA0, 0x12, 0xCD])], 20, quiet=True)
+    # The next byte drained is the next matching write, so the ignored transfers added nothing.
+    await burst_case(dut, pads, host, [(0x50, [0x3C])], 20)
+    await host.no_strobe()
+    rule.stop()
+    pads.stop()
+    assert rule.high == [], f"chip changed SDA while SCL high: {rule.high}"
+
+
+@cocotb.test(timeout_time=3000, timeout_unit="ms")
+async def test_i2c_target_burst_full(dut):
+    """257-byte write, no drain during it: all ACKed, 256 kept in order, the 257th dropped (rx_ovf)."""
+    pads, host, rule = await burst_start(dut)
+    await burst_case(dut, pads, host, [(0x50, burst_data(257, 0x33))], 20)
+    dp = rtl(dut)
+    if dp is not None:
+        assert int(dp.rx_ovf.value) == 1, "rx_ovf not set by the 257th byte"
+    await host.no_strobe()  # the 257th byte never appears
+    rule.stop()
+    pads.stop()
+    assert rule.high == [], f"chip changed SDA while SCL high: {rule.high}"
+
+
+@cocotb.test(timeout_time=1500, timeout_unit="ms")
+async def test_i2c_target_burst_400k(dut):
+    """i2c_target_burst.asm at 400 kHz for 60 MHz (SCL low 75, high 75 clocks) and at the
+    measured limit (low 11, high 11). Each also with SDA changed on the SCL fall clock (hold 0)."""
+    pads, host, rule = await burst_start(dut)
+    frames = [(0x50, burst_data(16, 0x2D)), (0x50, [0x80, 0x01, 0xFF, 0x00])]
+    for half in (75, 11):
+        await burst_case(dut, pads, host, frames, half)
+        await burst_case(dut, pads, host, frames, half, hold=0)
+    rule.stop()
+    pads.stop()
     assert rule.high == [], f"chip changed SDA while SCL high: {rule.high}"
 
 

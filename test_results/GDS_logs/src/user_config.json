@@ -5,6 +5,7 @@
     "dir::sram_256x8.sv",
     "dir::imem.sv",
     "dir::dmem.sv",
+    "dir::rxmem.sv",
     "dir::rf.sv",
     "dir::datapath.sv",
     "dir::leonidas.sv"

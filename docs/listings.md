@@ -29,6 +29,14 @@ No MISO. Duplex needs `IN` (not silicon).
 - Writes `0xB1` to the 7-bit address `0x50`. On each ACK slot, `JL` polls SCL for clock stretching and branches on SDA. A NACK takes the STOP path.
 - The short holds match the cocotb fixture. It checks START, the transmitted bytes, clock stretching, the ACK slots, and STOP. A second case NACKs the address and checks that the controller stops before sending the data byte. For a slow bench test with a physical target, start with a 1 MHz core clock.
 
+## I2C target burst write — `asm/examples/i2c_target_burst.asm`
+
+- Target at the 7-bit address `0x50`. SDA `uio[2]`, SCL `uio[3]`, external pull-ups. The target drives low only and never stretches SCL.
+- A write of N bytes: ACK the address and each byte, `CAP` each byte into the RX FIFO. STOP or a repeated START ends the write. A read (`0xA1`) or another address gets no ACK.
+- `IN` is LSB first, so each FIFO byte is the wire byte bit-reversed. The host reads it with the pull handshake (data `uo0..uo7`, strobe pin 15, request `uio6`).
+- A full FIFO still ACKs: the byte is dropped and `rx_ovf` is set. The host must drain fast enough.
+- Measured in the cocotb model: SCL low 11 clocks or more, SCL high 10 clocks or more. 400 kHz at 60 MHz (75/75) passes.
+
 ## USB LS ACK — `asm/examples/usb_ls_ack.asm`
 
 - D+ `uo[4]`, D− `uo[5]`, descriptor `0x54`. Bit = 40 clocks, SE0 = 80.

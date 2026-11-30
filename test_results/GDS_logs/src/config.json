@@ -31,9 +31,9 @@
   "//": "https://tinytapeout.com/faq/#how-can-i-map-an-additional-external-clock-to-one-of-the-gpios",
   "CLOCK_PORT": "clk",
 
-  "//": "CMOS5L SRAM views are linked from the shared IHP SRAM library. Both macros have identical Metal4 supply-column x coordinates. The grid aligns with the columns at macro-local x=39.385 and 152.455 um.",
+  "//": "CMOS5L SRAM views are linked from the shared IHP SRAM library. Both macro types (imem; dmem and rxmem) have identical Metal4 supply-column x coordinates. Each instance is at x = 5.815 + k*113.07, so the grid aligns with the columns at macro-local x=39.385 and 152.455 um.",
   "RUN_MAGIC_DRC": 0,
-  "//": "Magic DEF/LEF extraction reports eight obsm4 overlaps at the SRAM VDD stitches. Keep the feedback as warnings and check the actual GDS in Tiny Tapeout precheck.",
+  "//": "Magic DEF/LEF extraction reports eight obsm4 overlaps at the SRAM VDD stitches with two macros (imem, dmem). Record the new count from the first CI run with rxmem. Keep the feedback as warnings and check the actual GDS in Tiny Tapeout precheck.",
   "ERROR_ON_ILLEGAL_OVERLAPS": 0,
   "FP_MACRO_HORIZONTAL_HALO": 2,
   "PDN_CFG": "dir::pdn_cfg.tcl",
@@ -41,7 +41,9 @@
     "imem\\.sram VPWR VGND VDD! VSS!",
     "imem\\.sram VPWR VGND VDDARRAY! VSS!",
     "dmem\\.sram VPWR VGND VDD! VSS!",
-    "dmem\\.sram VPWR VGND VDDARRAY! VSS!"
+    "dmem\\.sram VPWR VGND VDDARRAY! VSS!",
+    "rxmem\\.sram VPWR VGND VDD! VSS!",
+    "rxmem\\.sram VPWR VGND VDDARRAY! VSS!"
   ],
   "MACROS": {
     "RM_IHPSG13_1P_256x16_c2_bm_bist": {
@@ -71,7 +73,8 @@
         "nom_slow_1p08V_125C": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x8_c3_bm_bist_slow_1p08V_125C.lib"]
       },
       "instances": {
-        "dmem.sram": { "location": [5.815, 20], "orientation": "N" }
+        "dmem.sram": { "location": [5.815, 20], "orientation": "N" },
+        "rxmem.sram": { "location": [345.025, 20], "orientation": "N" }
       }
     }
   },

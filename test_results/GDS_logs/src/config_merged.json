@@ -14,7 +14,9 @@
     "imem\\.sram VPWR VGND VDD! VSS!",
     "imem\\.sram VPWR VGND VDDARRAY! VSS!",
     "dmem\\.sram VPWR VGND VDD! VSS!",
-    "dmem\\.sram VPWR VGND VDDARRAY! VSS!"
+    "dmem\\.sram VPWR VGND VDDARRAY! VSS!",
+    "rxmem\\.sram VPWR VGND VDD! VSS!",
+    "rxmem\\.sram VPWR VGND VDDARRAY! VSS!"
   ],
   "MACROS": {
     "RM_IHPSG13_1P_256x16_c2_bm_bist": {
@@ -80,6 +82,13 @@
             20
           ],
           "orientation": "N"
+        },
+        "rxmem.sram": {
+          "location": [
+            345.025,
+            20
+          ],
+          "orientation": "N"
         }
       }
     }
@@ -109,6 +118,7 @@
     "dir::sram_256x8.sv",
     "dir::imem.sv",
     "dir::dmem.sv",
+    "dir::rxmem.sv",
     "dir::rf.sv",
     "dir::datapath.sv",
     "dir::leonidas.sv"

@@ -1,8 +1,0 @@
-﻿2026-11-28T23:59:06.8753079Z Post job cleanup.
-2026-11-28T23:59:06.8756017Z ##[start-action display=Setup python;id=__728c4d8b-401f-45ac-823f-1738dde13287.__actions_setup-python]
-2026-11-28T23:59:06.8757806Z ##[end-action id=__728c4d8b-401f-45ac-823f-1738dde13287.__actions_setup-python;outcome=skipped;conclusion=skipped;duration_ms=0]
-2026-11-28T23:59:06.8759573Z ##[start-action display=Install ihp-sg13cmos5l PDK;id=__728c4d8b-401f-45ac-823f-1738dde13287.__TinyTapeout_ciel-action]
-2026-11-28T23:59:06.8786931Z Post job cleanup.
-2026-11-28T23:59:06.8788850Z ##[start-action display=Cache;id=__728c4d8b-401f-45ac-823f-1738dde13287.__TinyTapeout_ciel-action.cache-pdk]
-2026-11-28T23:59:06.8790166Z ##[end-action id=__728c4d8b-401f-45ac-823f-1738dde13287.__TinyTapeout_ciel-action.cache-pdk;outcome=skipped;conclusion=skipped;duration_ms=0]
-2026-11-28T23:59:06.8792873Z ##[end-action id=__728c4d8b-401f-45ac-823f-1738dde13287.__TinyTapeout_ciel-action;outcome=success;conclusion=success;duration_ms=3]

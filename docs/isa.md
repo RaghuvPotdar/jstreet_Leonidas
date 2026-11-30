@@ -293,7 +293,7 @@ Hardware checks only the rules in `HCFG` and `HRDY`. The other rules in this tab
 - Turning the path off returns the strobe and mask pins to core values. This can make a strobe edge that the host must ignore.
 - Throughput: per chunk = `op · ceil((T_host + 5) / op)`, worst case plus one `op`. `T_host` starts at the strobe toggle and includes the 2-clock latch rule. No overflow if `(8/n) · per chunk ≤` RX byte time on average; the FIFO absorbs a burst of up to 256 bytes. Example: `n=1`, 16 clk/bit, `T_host=2`: 128 clocks per byte ≤ 160.
 
-Listings: `uart_duplex.asm`, `spi_duplex.asm`, `i2c_read.asm`, `i2c_target_rt.asm` in `asm/examples`.
+Listings: `uart_duplex.asm`, `spi_duplex.asm`, `i2c_read.asm`, `i2c_target_rt.asm`, `i2c_target_burst.asm` (I2C target write of N bytes into the FIFO) in `asm/examples`.
 
 ## Unused opcodes — `1110` and `1111`
 

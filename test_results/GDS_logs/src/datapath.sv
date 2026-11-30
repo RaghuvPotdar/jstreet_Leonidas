@@ -29,8 +29,9 @@
 // [1:0]=00: hold Rd, sample at Rd>>1. [1:0]=01 (INW): stall until pin1
 // changes, shift in the new level, then hold Rd from that clock.
 // RX Stage 1 (docs/isa.md): CAP/SMP/HCFG/LDH are non-timed (LDI path),
-// ODO is timed. rxp holds one received byte. The host-read overlay acts
-// on the next-state pin values that feed the pad flops pad_*.
+// ODO is timed. RX Stage 2 (contract v7 Phase 3, A3): rxp/rxp_v is the head
+// of a 256-byte FIFO; the rest is in the rxmem SRAM. The host-read overlay
+// acts on the next-state pin values that feed the pad flops pad_*.
 module datapath (
     input  wire        clk,
     input  wire        rst_n,
@@ -44,7 +45,13 @@ module datapath (
     output wire [7:0]  uio_oe,
     output logic [7:0] dmem_addr,
     output logic       dmem_ren,
-    input  wire [7:0]  dmem_rdata
+    input  wire [7:0]  dmem_rdata,
+    output wire [7:0]  rx_addr,
+    output wire        rx_men,
+    output wire        rx_wen,
+    output wire        rx_ren,
+    output wire [7:0]  rx_din,
+    input  wire [7:0]  rx_dout
 );
 
   localparam logic [3:0] OP_LDI  = 4'h0;
@@ -96,6 +103,19 @@ module datapath (
   logic [7:0]  pad_uo, pad_uo_n;
   logic [7:0]  pad_uio, pad_uio_n;
   logic [7:0]  pad_oe, pad_oe_n;
+  // RX FIFO behind the head rxp (A3). All reset to 0 (R76).
+  logic [7:0]  stg, stg_n;
+  logic        stg_v, stg_v_n;
+  logic [7:0]  wr_ptr, wr_ptr_n;
+  logic [7:0]  rd_ptr, rd_ptr_n;
+  logic [8:0]  count, count_n;
+  logic        rd_pend, rd_pend_n;
+  logic        rx_nz, rx_nz_n;
+  logic        rdy_en, rdy_en_n;
+  logic [3:0]  rdy_pin, rdy_pin_n;
+  logic        rdy_bad, rdy_bad_n;
+  logic [8:0]  sram_occ;
+  logic        rx_rd;
 
   logic [7:0]  shown;
   logic        issue_q;
@@ -263,12 +283,12 @@ module datapath (
   endfunction
 
   // Synced level of a pin. uo pins read 1 (same as JL), except the
-  // status pins: 7 reads 0 while rxp holds a byte, 6 reads 0 after overflow.
+  // status pins: 7 reads 0 while the FIFO holds a byte, 6 reads 0 after overflow.
   function automatic logic pin_lvl(input logic [3:0] pin);
     if (pin[3])
       pin_lvl = uio_s1[pin[2:0]];
     else if (pin[2:0] == 3'd7)
-      pin_lvl = !rxp_v;
+      pin_lvl = !rx_nz;
     else if (pin[2:0] == 3'd6)
       pin_lvl = !rx_ovf;
     else
@@ -290,12 +310,16 @@ module datapath (
   function automatic logic hr_ok(input logic [15:0] m, input logic [3:0] stb,
                                  input logic [2:0] req, input logic rsvd,
                                  input logic son, input logic sui,
-                                 input logic [2:0] sidx);
+                                 input logic [2:0] sidx, input logic ren,
+                                 input logic [3:0] rpin, input logic rbad);
     logic [4:0] n;
     n = popcount16(m);
     hr_ok = (n == 5'd1 || n == 5'd2 || n == 5'd4 || n == 5'd8)
             && !m[stb] && !m[{1'b1, req}] && stb != {1'b1, req} && !rsvd
-            && !(son && !sui && (m[{1'b1, sidx}] || stb == {1'b1, sidx}));
+            && !(son && !sui && (m[{1'b1, sidx}] || stb == {1'b1, sidx}))
+            && !rbad
+            && !(ren && (m[rpin] || rpin == stb || rpin == {1'b1, req}
+                         || (son && !sui && rpin == {1'b1, sidx})));
   endfunction
 
   // Read-port addresses. Separate from execute so rdata_* see this address
@@ -763,7 +787,8 @@ module datapath (
 
   // ---------------------------------------------------------------- RX Stage 1
   // Runs every clock, outside the execute if-chain. Commits come from do_one.
-  logic       cap_cmt, smp_cmt, hcfg_cmt, ldh_cmt;
+  logic       cap_cmt, smp_cmt, hcfg_cmt, hrdy_cmt, ldh_cmt;
+  logic       cap_acc, consume;
   logic [7:0] cap_val;
   logic       smp_lvl, smp_new_lvl, smp_sample, smp_fire;
   logic [7:0] smp_half;
@@ -779,7 +804,8 @@ module datapath (
   always_comb begin
     cap_cmt  = do_one && op_word[15:12] == OP_CAP;
     smp_cmt  = do_one && op_word[15:12] == OP_SMP;
-    hcfg_cmt = do_one && op_word[15:12] == OP_HCFG;
+    hcfg_cmt = do_one && op_word[15:12] == OP_HCFG && !op_word[0];
+    hrdy_cmt = do_one && op_word[15:12] == OP_HCFG && op_word[0];  // HRDY Rp
     ldh_cmt  = do_one && op_word[15:12] == OP_LDH;
 
     // CAP forwards a same-clock or pending write of Rs.
@@ -872,24 +898,32 @@ module datapath (
       end
     end
 
-    // Capture into rxp. Accept only while rxp is empty; sampler wins a tie.
+    // Capture (A41). Accept only while the registered count < 256; the
+    // sampler wins a tie and the CAP is dropped. Empty FIFO: into rxp, else
+    // into stg. stg goes to the SRAM on the next edge (write has priority).
     rxp_n    = rxp;
     rxp_v_n  = rxp_v;
     rx_ovf_n = rx_ovf;
-    if (smp_fire) begin
-      if (!rxp_v) begin
-        rxp_n   = smp_sh_n;
+    stg_n    = stg;
+    stg_v_n  = 1'b0;
+    cap_acc  = (smp_fire || cap_cmt) && !count[8];
+    if (count[8] ? (smp_fire || cap_cmt) : (smp_fire && cap_cmt))
+      rx_ovf_n = 1'b1;
+    if (cap_acc) begin
+      if (count == 9'd0) begin
+        rxp_n   = smp_fire ? smp_sh_n : cap_val;
         rxp_v_n = 1'b1;
-      end else
-        rx_ovf_n = 1'b1;
-      if (cap_cmt)
-        rx_ovf_n = 1'b1;
-    end else if (cap_cmt) begin
-      if (!rxp_v) begin
-        rxp_n   = cap_val;
-        rxp_v_n = 1'b1;
-      end else
-        rx_ovf_n = 1'b1;
+      end else begin
+        stg_n   = smp_fire ? smp_sh_n : cap_val;
+        stg_v_n = 1'b1;
+      end
+    end
+    wr_ptr_n  = stg_v ? wr_ptr + 8'd1 : wr_ptr;
+    rd_ptr_n  = rx_rd ? rd_ptr + 8'd1 : rd_ptr;
+    rd_pend_n = rx_rd;
+    if (rd_pend) begin                   // refill: the head gets A_DOUT
+      rxp_n   = rx_dout;
+      rxp_v_n = 1'b1;
     end
 
     // Host-read config and validity.
@@ -898,17 +932,26 @@ module datapath (
     hr_req_n      = hr_req;
     hr_rsvd_bad_n = hr_rsvd_bad;
     hr_valid_n    = hr_valid;
+    rdy_en_n      = rdy_en;
+    rdy_pin_n     = rdy_pin;
+    rdy_bad_n     = rdy_bad;
+    if (hrdy_cmt) begin                  // HRDY reads Rp only
+      rdy_en_n  = rf_rdata_p[7];
+      rdy_pin_n = rf_rdata_p[3:0];
+      rdy_bad_n = rf_rdata_p[6:4] != 3'd0;
+    end
     if (hcfg_cmt) begin
       hm_n          = {rf_rdata_s, rf_rdata_p};
       hr_stb_n      = rf_rdata_d[7:4];
       hr_req_n      = rf_rdata_d[2:0];
       hr_rsvd_bad_n = rf_rdata_d[3];
     end
-    if (hcfg_cmt || smp_cmt)
+    if (hcfg_cmt || smp_cmt || hrdy_cmt)
       hr_valid_n = hr_ok(hm_n, hr_stb_n, hr_req_n, hr_rsvd_bad_n,
-                         smp_on_n, smp_ui_n, smp_idx_n);
-    // Same as hr_valid_n on an SMP commit, but the popcount is from flops.
-    v_fast_n = hr_ok(hm, hr_stb, hr_req, hr_rsvd_bad, smp_on_n, smp_ui_n, smp_idx_n);
+                         smp_on_n, smp_ui_n, smp_idx_n, rdy_en_n, rdy_pin_n, rdy_bad_n);
+    // Same as hr_valid_n on an SMP or HRDY commit, but the popcount is from flops.
+    v_fast_n = hr_ok(hm, hr_stb, hr_req, hr_rsvd_bad, smp_on_n, smp_ui_n, smp_idx_n,
+                     rdy_en_n, rdy_pin_n, rdy_bad_n);
 
     // Pad next state: one 2:1 mux after the core value. sel and val come from
     // flops only, so the pads show the host-read state one clock later.
@@ -917,8 +960,9 @@ module datapath (
     pad_oe_n  = oe_n;
     hr_j      = 4'd0;
     for (int p = 0; p < 16; p++) begin
-      hr_sel[p] = hm[p] || hr_stb == p;
-      hr_val[p] = (hr_stb == p) ? hr_stb_q : hr_dout[hr_j[2:0]];
+      hr_sel[p] = hm[p] || hr_stb == p || (rdy_en && rdy_pin == p);
+      hr_val[p] = (hr_stb == p) ? hr_stb_q
+                : (rdy_en && rdy_pin == p) ? rx_nz : hr_dout[hr_j[2:0]];
       if (hm[p])
         hr_j = hr_j + 4'd1;
     end
@@ -948,7 +992,8 @@ module datapath (
     hr_chunk_n    = hr_chunk;
     hr_dout_n     = hr_dout;
     serve_d_n     = serve_d;
-    if (hcfg_cmt || (smp_cmt && v_fast_n != hr_valid)) begin
+    consume       = 1'b0;
+    if (hcfg_cmt || ((smp_cmt || hrdy_cmt) && v_fast_n != hr_valid)) begin
       // HCFG commit or validity change. Wins over a serve in this clock and
       // over a pending E+1 serve: the chunk is not consumed, rxp_v holds.
       // Strobe baseline = the pad value after this edge (A22), so no edge.
@@ -971,12 +1016,49 @@ module datapath (
       if (serve_d) begin                 // edge E+1: data
         hr_dout_n  = hr_chunk_bits;
         hr_chunk_n = hr_last ? 3'd0 : hr_chunk + 3'd1;
-        if (hr_last)
+        if (hr_last) begin
           rxp_v_n = 1'b0;
+          consume = 1'b1;                // R73: the only decrement
+        end
         serve_d_n  = 1'b0;
       end
     end
+    count_n = count + {8'd0, cap_acc} - {8'd0, consume};
+    rx_nz_n = count_n != 9'd0;
   end
+
+  // RX FIFO SRAM port (R77): every input is a flop or logic of flops only.
+  // The SRAM holds sram_occ bytes. R70: test sram_occ, not wr_ptr != rd_ptr,
+  // because the SRAM can hold 256 bytes with the head empty.
+  assign sram_occ = count - {8'd0, rxp_v} - {8'd0, stg_v} - {8'd0, rd_pend};
+  assign rx_rd    = !rxp_v && sram_occ != 9'd0 && !rd_pend && !stg_v;
+  assign rx_men   = stg_v || rx_rd;
+  assign rx_wen   = stg_v;
+  assign rx_ren   = rx_rd;
+  assign rx_addr  = stg_v ? wr_ptr : rd_ptr;
+  assign rx_din   = stg;
+
+`ifdef SIM
+  // R71/V91 checks, RTL simulation only. A violation stops the simulation.
+  always @(posedge clk) begin
+    if (rst_n) begin
+      if (cap_acc && count[8])
+        $fatal(1, "RX FIFO: capture accepted at count 256");
+      if (rx_wen && sram_occ >= 9'd256)
+        $fatal(1, "RX FIFO: SRAM write with 256 bytes in the SRAM");
+      if (count > 9'd256 || sram_occ > 9'd256)
+        $fatal(1, "RX FIFO: count %0d sram_occ %0d", count, sram_occ);
+      if (sram_occ[7:0] != wr_ptr - rd_ptr)
+        $fatal(1, "RX FIFO: count %0d sram_occ %0d != wr_ptr %0d - rd_ptr %0d",
+               count, sram_occ, wr_ptr, rd_ptr);
+      if (rx_nz != (count != 9'd0))
+        $fatal(1, "RX FIFO: rx_nz %0d with count %0d", rx_nz, count);
+      // R74: stg writes may block the refill; with no stg write it must issue now.
+      if (!rxp_v && sram_occ != 9'd0 && !rd_pend && !stg_v && !(rx_men && !rx_wen))
+        $fatal(1, "RX FIFO: head empty, SRAM not empty, no stg write, and no refill read");
+    end
+  end
+`endif
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin
@@ -1009,6 +1091,16 @@ module datapath (
       pad_uo      <= 8'hFF;
       pad_uio     <= 8'h00;
       pad_oe      <= 8'h00;
+      stg         <= 8'h00;
+      stg_v       <= 1'b0;
+      wr_ptr      <= 8'h00;
+      rd_ptr      <= 8'h00;
+      count       <= 9'd0;
+      rd_pend     <= 1'b0;
+      rx_nz       <= 1'b0;
+      rdy_en      <= 1'b0;
+      rdy_pin     <= 4'd0;
+      rdy_bad     <= 1'b0;
     end else begin
       rxp         <= rxp_n;
       rxp_v       <= rxp_v_n;
@@ -1039,6 +1131,16 @@ module datapath (
       pad_uo      <= pad_uo_n;
       pad_uio     <= pad_uio_n;
       pad_oe      <= pad_oe_n;
+      stg         <= stg_n;
+      stg_v       <= stg_v_n;
+      wr_ptr      <= wr_ptr_n;
+      rd_ptr      <= rd_ptr_n;
+      count       <= count_n;
+      rd_pend     <= rd_pend_n;
+      rx_nz       <= rx_nz_n;
+      rdy_en      <= rdy_en_n;
+      rdy_pin     <= rdy_pin_n;
+      rdy_bad     <= rdy_bad_n;
     end
   end
 
