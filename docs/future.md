@@ -59,7 +59,7 @@ Tiny Tapeout cannot read SRAM. `ui_in` only goes in. Bytes leave on `uo_out` or 
 | Protocol | TX | RX |
 |---|---|---|
 | UART | `uart.asm` | change-to-0, then duration (mid-bit = `IN` `00`) |
-| SPI | `spi.asm` | sample MOSI/MISO pin on SCK; sticky `PSET` then `IN`, or other-edge |
+| SPI | `spi.asm` | Done: controller MISO `spi_duplex.asm`; target MOSI `spi_target_rx.asm` (mode 0, streamed `JL` polling, SCK high ≥ 2, low ≥ 2 clocks). Open: target MISO, modes 1–3 |
 | I2C | `i2c_write.asm` (controller write and ACK) | Target START is change-on-data **while** clock high (two waits before a fourth strobe) |
 | USB LS | `usb_ls_ack.asm` | same 40-clock grid |
 | USB FS | `usb_fs_ack.asm` | **limitation** |

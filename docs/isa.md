@@ -69,11 +69,13 @@ Driving a `uio` pin turns `uio_oe` on. `REL` turns it off (`uo` is driven 0).
 
 ## Fetch / `pc` / `asked`
 
-imem is 1-port SRAM: address this clock, word two clocks later. `issue` sends `issue_addr` into that SRAM. `asked` is `issue` delayed two flops: the word on `instr` belongs to `asked_addr`. `pc` is **the address being issued**, not the op that is executing. `shown` holds the last `pc` when `issue` is 0.
+imem is 1-port SRAM. It reads in one clock: the address on `pc` in clock `c` gives the word on `instr` in clock `c+1`. `issue` sends `issue_addr` into that SRAM. `asked` is `issue` delayed two flops and gates execution. The op that executes is the word of the **latest** issued address (`asked_addr`), not the address of the issue that set `asked`. So after a re-issue, a target can execute one clock after its own issue. This is why `Rd=2` costs less than `Rd=1` in the table below. `pc` is **the address being issued**, not the op that is executing. `shown` holds the last `pc` when `issue` is 0.
+
+**Streaming.** Because `asked` comes from the issue two clocks back but the word comes from the latest address, two issues in flight give one op per clock, with no branch penalty. Keep (each issues in its own clock): `JL` taken or not, `LDI`, `DJNZ`, `CAP`, `HCFG`, `SMP`, `LDH`, `IN` with `Rd=1`, `PSET` / `OUT` / `REL` / `ODO` with `Rd=1`, `IN` mode `1x` (no-op), and a timed op with `Rd=2` followed by a non-timed op. Start: a timed op with `Rd=2` (`IN` or `PSET`) followed by non-timed ops; tested after `LDI`, after `PSET Rd=1`, and deferred after `PSET Rd=3`. A timed op with `Rd=3` that runs **outside** a stream also starts it (tested with no stream before, and after a stream that an `Rd=3` op stopped). `Rd` 1, 4, 5 and 6 outside a stream do not start it. Stop: `INW` (no issue while it waits), `LD`, `HALT`, a timed op with `Rd=2` followed by a timed op (deferred at `hold==1`), any timed op with `Rd≥3` inside the stream (measured `Rd` 3, 4, 6). The stream does not come back after the stop: the ops after one `Rd≥3` hold run at one op per 2 clocks until the next start op. Without the start op, a run of non-timed ops is one op per 2 clocks. This depends on the 1-clock imem read. `test_fetch_stream` checks each case; `spi_target_rx.asm` needs it. The cost tables below are **not streaming** (no start op before the timed op). With the stream running into the timed op (`test_issue_timing_streamed`): one non-timed op after `Rd` costs `Rd=1` +1, `Rd=2` 0, `Rd=3` +1, `Rd=4` +2, `Rd≥5` 0; `LD` then the next op costs `Rd`+3 for `Rd=1`, `Rd`+2 for `Rd≥2`.
 
 A timed op (`PSET` / `OUT` / `REL`) issues the next sequential address on its start clock, then keeps issuing that same address every leftover clock until the word arrives and is buffered (`!buf_v`). Two consecutive `issue`s of the same address → `asked` **high for two clocks** and `instr` repeats. Once `buf_v` is set, leftover clocks do not re-issue.
 
-At `hold==2`, a buffered non-pin op (`DJNZ` / `LDI` / `JL`) may issue its **target** (or `addr+1`) so the next timed op is already in flight. At `hold==1` that op commits (RF write). Execute of a timed op is `do_start` (or `do_defer` at `hold==1` if the next op is also timed).
+At `hold==2`, a buffered non-pin op (`DJNZ` / `LDI` / `JL` / `CAP` …) issues its **target** (or `addr+1`) so the next timed op is already in flight. At `hold==1` that op commits (RF write). The prefetch is skipped when `asked` is high at `hold==2`: the word is buffered instead. Cost of one non-timed op between two timed ops, in clocks after `Rd`, not streaming (streamed: see Streaming above): `Rd=1` +3, `Rd=2` +1, `Rd=3` 0, `Rd=4` +1, `Rd=5` +2, `Rd≥6` 0. Two non-timed ops cannot both hide in one hold. Execute of a timed op is `do_start` (or `do_defer` at `hold==1` if the next op is also timed).
 
 `next_addr` is written by execute: `op_addr+1`, or the `DJNZ`/`JL` target. That is what advances `pc`.
 
@@ -167,7 +169,7 @@ When a buffered `JL` prefetches its destination at `hold == 2`, that sample dete
 | 0111  |  Rn |  Rm |    0     |
 ```
 
-`Rn ← dmem[Rm]`, then `Rm ← Rm + 1`. Two clocks because the file is 1W: cycle 0 asserts REN and writes `Rm`; cycle 1 writes `Rn` from `A_DOUT`. Hide a software `LD` inside a hold of 3 or more, not on an FS bit boundary. The same `LD` arms `OUTM` to consume the rest of dmem during leftover hold (see `OUT`).
+`Rn ← dmem[Rm]`, then `Rm ← Rm + 1`. Two clocks because the file is 1W: cycle 0 asserts REN and writes `Rm`; cycle 1 writes `Rn` from `A_DOUT`. `LD` never hides: it is not prefetched at `hold==2`. After a timed op of `Rd`, not streaming, `LD` then the next op costs `Rd`+2 clocks for `Rd≥3`, `Rd`+3 for `Rd=2`, `Rd`+4 for `Rd=1`. Keep it off an FS bit boundary. The same `LD` arms `OUTM` to consume the rest of dmem during leftover hold (see `OUT`).
 
 ## IN — `1000`
 
@@ -180,9 +182,11 @@ Listen on `pin1` of `Rp`. Never drives, never sets `oe`. Shift `Rs ← {bit, Rs[
 
 | `[1:0]` | Asm | Behaviour |
 |---|---|---|
-| `00` | `IN Rp, Rs, Rd` | Timed op, hold `Rd`. Sample at the `Rd>>1` point (same clock as the `OUTM` flip). `Rd=1` samples on issue. |
-| `01` | `INW Rp, Rs, Rd` | Stall until `pin1` differs from its level at issue. Shift in the **new** level. Then hold `Rd` from that clock, like a timed op issued at the edge. `Rd=1` acts as 2. Waits forever. |
+| `00` | `IN Rp, Rs, Rd` | Timed op, hold `Rd`. Sample at `hold == Rd>>1` (same clock as the `OUTM` flip): `ceil(Rd/2)` clocks after issue. `Rd=1` samples on issue. |
+| `01` | `INW Rp, Rs, Rd` | Stall until `pin1` differs from its level at issue. Shift in the **new** level. Then hold `Rd` from that clock, like a timed op issued at the edge. `Rd=1` and `Rd=2` are the same (hold 2). Waits forever. A level that is already visible at issue becomes the reference: that edge is not caught. |
 | `1x` | — | Reserved. Executes as a no-op. |
+
+`INW` issued at `S`, edge seen at `D` (`INW` stops the stream, so this is not streaming): the next timed op starts at `D+2` (`Rd≤2`). A non-timed op after `INW` hides only if its word arrives by `D`: with `D ≥ S+2`, `Rd=3` hides it; with `D = S+1`, `Rd≥4` is needed.
 
 `Rs` is read at issue and written at the sample. Do not write `Rs` with a hidden op between. If a hidden op writes the RF on the sample clock, the sample lands one clock later (`IN` with `Rd` 2–3 and a hidden op after it).
 
@@ -293,7 +297,7 @@ Hardware checks only the rules in `HCFG` and `HRDY`. The other rules in this tab
 - Turning the path off returns the strobe and mask pins to core values. This can make a strobe edge that the host must ignore.
 - Throughput: per chunk = `op · ceil((T_host + 5) / op)`, worst case plus one `op`. `T_host` starts at the strobe toggle and includes the 2-clock latch rule. No overflow if `(8/n) · per chunk ≤` RX byte time on average; the FIFO absorbs a burst of up to 256 bytes. Example: `n=1`, 16 clk/bit, `T_host=2`: 128 clocks per byte ≤ 160.
 
-Listings: `uart_duplex.asm`, `spi_duplex.asm`, `i2c_read.asm`, `i2c_target_rt.asm`, `i2c_target_burst.asm` (I2C target write of N bytes into the FIFO) in `asm/examples`.
+Listings: `uart_duplex.asm`, `spi_duplex.asm`, `i2c_read.asm`, `i2c_target_rt.asm`, `i2c_target_burst.asm` (I2C target write of N bytes into the FIFO), `spi_target_rx.asm` (SPI mode 0 target, MOSI bytes into the FIFO) in `asm/examples`.
 
 ## Unused opcodes — `1110` and `1111`
 

@@ -727,7 +727,7 @@ class Spy:
     def __init__(self, dut, **conds):
         self.dp = rtl(dut)
         self.hits = {k: [] for k in conds}
-        self.dut = dut
+        self.dut, self.c = dut, 0
         self.task = cocotb.start_soon(self._run(conds)) if self.dp is not None else None
 
     async def _run(self, conds):
@@ -736,6 +736,7 @@ class Spy:
             await RisingEdge(self.dut.clk)
             await ReadOnly()
             c += 1
+            self.c = c
             for k, f in conds.items():
                 if f(self.dp):
                     self.hits[k].append(c)
@@ -3030,3 +3031,939 @@ async def test_ready_pin_core_before_hrdy(dut):
     assert await host.byte(latency=SERVE_LAT) == 0x5A
     assert pin(dut, RDY) == 1, "ready pin followed the FIFO without HRDY"
     pads.stop()
+
+
+# ------------------------------------------------------------------ SPI target RX
+
+SPI_SRC = (ASM / "spi_target_rx.asm").read_text(encoding="utf-8")
+CS_B, SCK_B, MOSI_B = 2, 3, 4  # uio bits: CS pin 10, SCK pin 11, MOSI pin 12
+SPI_PINS = (1 << CS_B) | (1 << SCK_B) | (1 << MOSI_B)
+# Limits in clocks seen by the sync, zero skew (the asm header and docs use the same numbers).
+# bnd: last SCK fall of a byte to the next first rise. lead: CS fall to the first SCK rise (negative:
+# the rise comes first), MOSI changing with the CS fall. With MOSI set 2 clocks before the rise the lead
+# limit is SPI_LEAD_EARLY. The CS high time and the last fall -> CS rise have no limit.
+SPI_LIMITS = dict(high=2, low=2, bnd=2, lead=-1)
+SPI_LEAD_EARLY = -2
+SPI_MIN = dict(high=2, low=2, bnd=2, lead=-1, lag=0, gap=4)
+SPI_SLOW = dict(high=12, low=12, bnd=12, lead=12, lag=1, gap=12)
+SPI_ADV = dict(high={"rise"}, low={"fall"}, bnd={"bfall"}, lead={"mosi"})  # the late edge that shrinks it
+SPI_CHAIN = 5  # fall chain: 4 JL SCK + the back jump (the one clock it does not poll SCK)
+SPI_IDLE = 5  # idle: a fall chain like f7 (4 JL SCK + JL Z), entered when CS is high at a bit 7 rise
+
+
+def wire_bits(data):
+    """MSB first, as on the wire."""
+    return [(b >> i) & 1 for b in data for i in range(7, -1, -1)]
+
+
+def spi_frame(data=None, bits=None, cs=True, gap=None, high=None):
+    """One CS frame (cs=False: foreign traffic, CS stays high). gap: CS high time before it.
+    high: SCK high of every bit of this frame (else the schedule's)."""
+    return dict(bits=wire_bits(data) if bits is None else bits, cs=cs, gap=gap, high=high)
+
+
+class SpiSchedule:
+    """Open-loop mode 0 controller schedule in clocks (CPOL=0, CPHA=0, MSB first).
+
+    MOSI changes in the clock of the SCK fall and, for bit 7, of the CS fall (or mosi_setup clocks
+    before the first rise). After the last fall of a frame MOSI goes to ~bit0. skew: kinds whose edge
+    the sync sees 1 clock late ({"rise", "fall", "bfall", "lastfall", "cs0", "cs1", "mosi"}),
+    a random.Random for a seeded random 0/1 skew per edge, or a function (kind, frame, bit) -> bool."""
+
+    def __init__(self, frames, high, low, bnd, lead, lag, gap, bnd_at=None, high_at=None, pre=6, skew=(),
+                 mosi_setup=None):
+        self.ev, self.widths = [], {k: [] for k in ("high", "low", "bnd", "lead", "lag", "gap", "end", "h0", "h7", "gp")}
+        self.skew = skew  # gp: last SCK fall of the frame before -> first rise of this one
+        k, ref, cs1, lastfall, fall = pre, None, None, None, None
+        for fi, f in enumerate(frames):
+            if ref is not None:
+                k = ref + (gap if f["gap"] is None else f["gap"])
+            bits = f["bits"]
+            t0 = self._e(k, CS_B, 0, "cs0", fi) if f["cs"] else None
+            if t0 is not None and cs1 is not None:
+                self.widths["gap"].append(t0 - cs1)
+                self.widths["end"].append(t0 - lastfall)  # last SCK fall -> CS fall
+            # lead < 0: the first rise comes before the CS fall. mosi_setup: bit 7 is on MOSI that many
+            # clocks before the first rise (else it changes with the CS fall).
+            self._e(k if mosi_setup is None else k + lead - mosi_setup, MOSI_B, bits[0], "mosi", fi)
+            k += lead
+            for i, b in enumerate(bits):
+                r = self._e(k, SCK_B, 1, "rise", fi, i)
+                if i == 0 and t0 is not None:
+                    self.widths["lead"].append(r - t0)
+                if i == 0 and fall is not None:
+                    self.widths["gp"].append(r - fall[0])
+                elif fall is not None:
+                    self.widths[fall[1]].append(r - fall[0])
+                k += (high_at or {}).get(i, f["high"] or high)
+                last = i == len(bits) - 1
+                kind = "lastfall" if last else "bfall" if i % 8 == 7 else "fall"
+                fall = (self._e(k, SCK_B, 0, kind, fi, i), "bnd" if kind == "bfall" else "low")
+                self.widths["high"].append(fall[0] - r)
+                if i % 8 in (0, 7):
+                    self.widths["h7" if i % 8 == 0 else "h0"].append(fall[0] - r)
+                self._e(k, MOSI_B, 1 - b if last else bits[i + 1], "mosi", fi)
+                if not last:
+                    k += (bnd_at or {}).get(i // 8, bnd) if kind == "bfall" else low
+            k += lag
+            if f["cs"]:
+                cs1, lastfall = self._e(k, CS_B, 1, "cs1", fi), fall[0]
+                self.widths["lag"].append(cs1 - fall[0])
+            ref = k  # nominal: a skewed edge does not move the next frame
+        self.end = k + gap
+
+    def _e(self, k, b, level, kind, frame, bit=None):
+        if callable(self.skew):  # skew(kind, frame, bit) -> late by 1 clock?
+            s = self.skew(kind, frame, bit)
+        else:
+            s = self.skew.random() < 0.5 if hasattr(self.skew, "random") else kind in self.skew
+        self.ev.append((k + int(s), len(self.ev), b, level))
+        return k + int(s)
+
+    def wire(self, pads):
+        """Pad changes [(clock, bit, level)] from the pad levels now. Events in one clock: the last wins."""
+        lv, out, evs = {b: pads >> b & 1 for b in (CS_B, SCK_B, MOSI_B)}, [], sorted(self.ev)
+        for t in sorted({e[0] for e in evs}):
+            new = dict(lv)
+            for _, _, b, level in (e for e in evs if e[0] == t):
+                new[b] = level
+            out += [(t, b, new[b]) for b in (CS_B, SCK_B, MOSI_B) if new[b] != lv[b]]
+            lv = new
+        return out
+
+    def mins(self):
+        return {k: min(v) for k, v in self.widths.items() if v}
+
+
+async def spi_play(dut, pads, sched, guard=True):
+    """Drive the schedule 1 ns after each clk rise; a wire monitor samples uio_in at each rise.
+
+    Asserts that the pads changed exactly as scheduled (V2: the widths on the wire are the requested ones).
+    Stream guard (RTL): the listing needs one op per clock, so on every clock of the case `issue` is
+    high and one op executes. A fetch change that breaks streaming fails here, not as a slower SPI."""
+    rows, lost = [int(dut.uio_in.value) & SPI_PINS], []  # row 0: the pads before the first event
+    dp = rtl(dut)
+
+    async def monitor():
+        while True:
+            await RisingEdge(dut.clk)
+            await ReadOnly()
+            rows.append(int(dut.uio_in.value) & SPI_PINS)
+            if guard and dp is not None and not (sig(dp, "issue") and (sig(dp, "do_one") or sig(dp, "do_start"))):
+                lost.append(len(rows))
+    mon = cocotb.start_soon(monitor())
+    want = sched.wire(pads.host_val)
+    evs, c, i = sorted(sched.ev), 0, 0
+    assert evs[0][0] >= 0, "fixture: an event before clock 0 (raise pre)"
+    while c <= sched.end:
+        val = pads.host_val
+        while i < len(evs) and evs[i][0] == c:
+            _, _, b, level = evs[i]
+            val = (val & ~(1 << b)) | (level << b)
+            i += 1
+        pads.drive(host_val=val)
+        await clock_edge(dut)
+        c += 1
+    mon.cancel()
+    assert not lost, f"stream guard: no issue or no op on clocks {lost[:8]} of {len(rows)}"
+    seen, prev = [], rows[0]
+    for t, v in enumerate(rows[1:], 1):
+        for b in (CS_B, SCK_B, MOSI_B):
+            if (v ^ prev) >> b & 1:
+                seen.append((t, b, v >> b & 1))
+        prev = v
+    assert len(seen) == len(want) and all(
+        (s[1], s[2], s[0] - seen[0][0]) == (w[1], w[2], w[0] - want[0][0]) for s, w in zip(seen, want)
+    ), "wire monitor: the pads did not change as scheduled"
+
+
+def spi_expect(frames):
+    """FIFO bytes: each whole wire byte of a CS frame, bit-reversed (IN shifts LSB first)."""
+    out = []
+    for f in frames:
+        if f["cs"]:
+            assert len(f["bits"]) % 8 == 0, "spi_expect: whole bytes only"
+            for j in range(0, len(f["bits"]), 8):
+                out.append(bitrev(int("".join(map(str, f["bits"][j:j + 8])), 2)))
+    return out
+
+
+async def spi_start(dut, src=SPI_SRC, during=None):
+    """Reset, load, wait until the config is live. CS=1, SCK=0, MOSI=0 before the load.
+
+    during: async fn(pads) started right after the load (pins driven while the setup runs); it ends
+    before the check that the program waits in w7 (SCK low, the bit 7 rise wait).
+    V11: from the load to the end of the case, uio_oe is 0x00, then 0x80 (strobe uio7) only."""
+    oe = []
+
+    async def oe_watch():
+        while True:
+            await RisingEdge(dut.clk)
+            await ReadOnly()
+            oe.append(int(dut.uio_oe.value))
+    pads = await start(dut, src, host_oe=SPI_PINS, host_val=1 << CS_B)
+    w = cocotb.start_soon(oe_watch())
+    early = cocotb.start_soon(during(pads)) if during else None
+    host = Host(dut, pads, 0x00FF, 15, 6)
+    await host.wait_live()
+    for _ in range(30):  # the setup LDIs after HCFG, the primer, idle, then w7
+        await clock_edge(dut)
+    if early is not None:
+        await early
+        for _ in range(8):
+            await clock_edge(dut)
+    dp = rtl(dut)
+    if dp is not None:
+        w7 = asm_label(src, "w7")
+        assert sig(dp, "count") == 0 or during, "FIFO not empty before the case"
+        assert sig(dp, "asked_addr") in (w7, w7 + 1), "program not in w7 before the case"
+
+    def check_oe():
+        w.cancel()
+        assert set(oe) <= {0x00, 0x80} and oe[-1] == 0x80 and 0x00 not in oe[oe.index(0x80):], \
+            f"uio_oe not 0x00 then 0x80: {sorted(set(oe))}"
+    return pads, host, check_oe
+
+
+def asm_label(src, name):
+    """Word address of `name:` in a listing (one word per instruction line)."""
+    n = 0
+    for ln in (strip_comment(x) for x in src.splitlines()):
+        if ln == f"{name}:":
+            return n
+        if ln and not ln.endswith(":") and not ln.lower().startswith(".equ"):
+            n += 1
+    raise KeyError(name)
+
+
+def fifo_count(dut):
+    dp = rtl(dut)
+    return None if dp is None else int(dp.count.value)
+
+
+async def spi_collect(dut, host, got, done=None):
+    """Read bytes until the FIFO is empty (RTL count). done: a list; keep reading until done[0]."""
+    while True:
+        n = fifo_count(dut)
+        if n is None:  # GL: no count, stop at the first missing strobe
+            try:
+                got.append(await host.byte(timeout=60))
+            except AssertionError as e:
+                if "no strobe" not in str(e):
+                    raise
+                return got
+        elif n:
+            got.append(await host.byte(timeout=200))
+        elif done is None or done[0]:
+            return got
+        else:
+            await clock_edge(dut)
+
+
+def spi_classify(got, want):
+    """('pass'|'value'|'missing'|'extra', first bad index)."""
+    for i, (g, w) in enumerate(zip(got, want)):
+        if g != w:
+            return "value", i
+    if len(got) == len(want):
+        return "pass", None
+    return ("missing" if len(got) < len(want) else "extra"), min(len(got), len(want))
+
+
+async def spi_case(dut, frames, t, skew=(), want=None, src=SPI_SRC, drain="after", bnd_at=None, high_at=None,
+                   seed=None, during=None):
+    """One case from reset: play, drain, no_strobe. Does not assert the data; returns the result."""
+    pads, host, check_oe = await spi_start(dut, src, during)
+    sched = SpiSchedule(frames, bnd_at=bnd_at, high_at=high_at, skew=skew, **t)
+    want = spi_expect(frames) if want is None else want
+    got, done = [], [False]
+    reader = cocotb.start_soon(spi_collect(dut, host, got, done)) if drain == "during" else None
+    await spi_play(dut, pads, sched)
+    for _ in range(40):  # the program is back in a wait loop
+        await clock_edge(dut)
+    if reader is not None:
+        done[0] = True
+        await reader
+    else:
+        await spi_collect(dut, host, got)
+    await host.no_strobe()
+    dp = rtl(dut)
+    ovf = None if dp is None else int(dp.rx_ovf.value)
+    check_oe()
+    pads.stop()
+    cls, idx = spi_classify(got, want)
+    return dict(cls=cls, idx=idx, got=got, want=want, ovf=ovf, widths=sched.mins(), seed=seed)
+
+
+SPI_SEED = int(os.environ.get("SPI_SEED", "20261218"))
+# Not palindromes under bit reversal; 0xAA next to 0x55; 0x01 and 0x80.
+SPI_SWEEP = [spi_frame([0xB1, 0x01, 0xAA, 0x55]), spi_frame([0x80, 0x0F, 0x37, 0xC8, 0x6B])]
+
+
+def spi_data(n, seed, head=(0x01, 0xB1, 0x0F, 0xAA, 0x55, 0x80, 0x00, 0xFF)):
+    import random
+    rng = random.Random(seed)
+    return (list(head) + [rng.randrange(256) for _ in range(n)])[:n]
+
+
+def spi_functional_frames():
+    return [spi_frame([0x01]), spi_frame([0xB1, 0x0F]), spi_frame(spi_data(16, SPI_SEED)),
+            spi_frame(spi_data(200, SPI_SEED + 1))]
+
+
+@cocotb.test(timeout_time=60000, timeout_unit="ms")
+async def test_spi_target_rx(dut):
+    """spi_target_rx.asm: frames of 1, 2, 16 and 200 bytes back to back, at the limits and slow.
+
+    FIFO byte = bit-reversed wire byte. Drain after the burst and during it give the same bytes."""
+    assert [bitrev(b) for b in (0x01, 0xB1, 0x0F)] == [0x80, 0x8D, 0xF0]
+    r = await spi_case(dut, [spi_frame([0x01, 0xB1, 0x0F])], SPI_SLOW)
+    assert r["got"] == [0x80, 0x8D, 0xF0], f"hard-coded bytes: {r['got']}"
+    frames = spi_functional_frames()
+    runs = {}
+    for name, t, drain in (("slow", SPI_SLOW, "after"), ("min", SPI_MIN, "after"), ("min", SPI_MIN, "during")):
+        r = await spi_case(dut, frames, t, drain=drain)
+        dut._log.info(f"SPI {name}/{drain}: {r['cls']} {len(r['got'])} bytes, rx_ovf={r['ovf']}, wire {r['widths']}")
+        assert r["cls"] == "pass", f"{name}/{drain}: {r['cls']} at byte {r['idx']}"
+        assert r["ovf"] in (0, None), f"{name}/{drain}: rx_ovf set"
+        runs[(name, drain)] = r["got"]
+    assert runs[("min", "after")] == runs[("min", "during")]
+    # 300 bytes at the limits with a concurrent drain: no byte lost, no overflow.
+    r = await spi_case(dut, [spi_frame(spi_data(300, SPI_SEED + 2))], SPI_MIN, drain="during")
+    assert r["cls"] == "pass" and r["ovf"] in (0, None), f"300 bytes, drain during: {r['cls']} {r['idx']} ovf={r['ovf']}"
+
+
+@cocotb.test(timeout_time=30000, timeout_unit="ms")
+async def test_spi_target_overflow(dut):
+    """257 bytes at the limits, no drain: 256 kept in order, the 257th dropped, rx_ovf=1. A later frame lands."""
+    pads, host, check_oe = await spi_start(dut)
+    data = spi_data(257, SPI_SEED + 3)
+    await spi_play(dut, pads, SpiSchedule([spi_frame(data)], **SPI_MIN))
+    for _ in range(40):
+        await clock_edge(dut)
+    dp = rtl(dut)
+    if dp is not None:
+        assert int(dp.rx_ovf.value) == 1 and int(dp.count.value) == 256, "257th byte not dropped"
+    got = await spi_collect(dut, host, [])
+    assert got == [bitrev(b) for b in data[:256]], f"first bad byte {spi_classify(got, [bitrev(b) for b in data[:256]])}"
+    await host.no_strobe()
+    host.toggle()  # take back the unanswered request, or it takes the next byte
+    for _ in range(8):
+        await clock_edge(dut)
+    await spi_play(dut, pads, SpiSchedule([spi_frame([0x01, 0xB1])], **SPI_MIN))
+    for _ in range(40):
+        await clock_edge(dut)
+    assert await spi_collect(dut, host, []) == [0x80, 0x8D], "frame after the overflow lost"
+    await host.no_strobe()
+    if dp is not None:
+        assert int(dp.rx_ovf.value) == 1, "rx_ovf is not sticky"
+    check_oe()
+    pads.stop()
+
+
+SPI_PATS = ["-", "rise", "falls", "rise+falls", "mosi", "cs0", "rnd1", "rnd2", "rnd3"]
+SPI_PULSES = ("high", "low", "bnd")
+
+
+def spi_skew(name, seed=SPI_SEED):
+    import random
+    falls = {"fall", "bfall", "lastfall"}
+    if name.startswith("rnd"):
+        return random.Random(seed + int(name[3:]))
+    if name.startswith("rise@b"):  # only the rise of wire bit N of each byte is late (bit 7 is sent first)
+        n = 7 - int(name[6:])
+        return lambda kind, frame, bit: kind == "rise" and bit % 8 == n
+    return {"-": (), "falls": falls, "rise+falls": falls | {"rise"}}.get(name, {name})
+
+
+def spi_chain_len(src):
+    """Words from the f6 label to its back jump, and the idle loop length (the poll periods P)."""
+    lines = [strip_comment(x) for x in src.splitlines()]
+    lines = [x for x in lines if x and not x.lower().startswith(".equ")]
+
+    def loop(label):
+        i = lines.index(f"{label}:") + 1
+        n = 0
+        while not lines[i].endswith(f", {label}"):
+            n += 1 if not lines[i].endswith(":") else 0
+            i += 1
+        return n + 1
+    return loop("f6"), loop("idle")
+
+
+class SpiSweep:
+    """PASS/FAIL points. A point runs each skew pattern x residue (relaxed widths >= 12 get +r: the
+    chain phase follows the detected rise, so every phase of the 5-clock chain is hit).
+
+    PASS: every run passes, and with zero skew the seen widths are the requested ones (VR-6).
+    FAIL: some run fails with a class in `classes` and every seen SCK pulse >= 1 clock (VR-5, VR-7);
+    runs that fail only with a 0-clock seen pulse do not count. `seen`: widths the failing run must show."""
+
+    def __init__(self, dut):
+        self.dut, self.rows = dut, []
+
+    async def point(self, name, t, pats, want_pass, residues=1, high_at=None, classes=None, idx=None,
+                    seen=None, frames=SPI_SWEEP):
+        bad, zero = None, 0
+        for pat in pats:
+            for r in range(residues):
+                tt = {k: v + r if isinstance(v, int) and v >= 12 else v for k, v in t.items()}
+                tt["pre"] = 6 + r
+                res = await spi_case(self.dut, frames, tt, skew=spi_skew(pat), high_at=high_at)
+                w = res["widths"]
+                if pat == "-":
+                    req = {k: tt[k] for k in ("high", "low", "bnd", "lead")}
+                    if high_at:
+                        req["high"] = min([req["high"]] + list(high_at.values()))
+                    assert all(w[k] == v for k, v in req.items()), f"{name}: seen {w} not requested {req}"
+                if res["cls"] == "pass":
+                    assert res["ovf"] in (0, None), f"{name}: rx_ovf"
+                    continue
+                if min(w[k] for k in SPI_PULSES) < 1:
+                    zero += 1
+                    continue
+                bad = (pat, r, res)
+                break
+            if bad and not want_pass:
+                break
+        if bad:
+            pat, r, res = bad
+            what = f"FAIL {res['cls']} idx {res['idx']} (skew {pat}, residue {r}, seen {res['widths']})"
+        else:
+            what = "PASS" + (f" ({zero} run(s) failed only with a 0-clock seen pulse)" if zero else "")
+        self.rows.append(f"{name:44} skews {'/'.join(pats):34} -> {what}")
+        self.dut._log.info("SPI SWEEP " + self.rows[-1])
+        if want_pass:
+            assert bad is None and not zero, self.rows[-1]
+            return
+        assert bad is not None, self.rows[-1]
+        res = bad[2]
+        assert classes is None or res["cls"] in classes, f"VR-7 class: {self.rows[-1]}"
+        assert idx is None or res["cls"] != "value" or res["idx"] in idx, f"VR-7 index: {self.rows[-1]}"
+        assert all(res["widths"][k] == v for k, v in (seen or {}).items()), f"VR-6 seen: {self.rows[-1]}"
+
+
+SPI_MV = ("missing", "value")  # low / bnd at limit - 1: a fall is missed (a bit too few) or a bit is wrong
+SPI_FIRST = {0, 4}  # first byte of each SPI_SWEEP frame
+
+
+@cocotb.test(timeout_time=900000, timeout_unit="ms")
+async def test_spi_target_ceiling(dut):
+    """Measured limits: PASS at the limit, FAIL at limit - 1 (class and seen widths checked).
+
+    Each run starts from reset. Widths are the clocks seen by the sync; the wire monitor checks the
+    pads and the stream guard checks one op per clock. Skew: an edge is seen 1 clock late."""
+    assert spi_chain_len(SPI_SRC) == (SPI_CHAIN, SPI_IDLE)
+    sw = SpiSweep(dut)
+    slow = dict(SPI_SLOW, lag=1)
+    cls = dict(high=("value",), low=SPI_MV, bnd=SPI_MV)
+    # Zero skew, one width at a time, the others relaxed, every chain residue.
+    for p in SPI_PULSES:
+        m = SPI_LIMITS[p]
+        await sw.point(f"{p}={m}, others relaxed", dict(slow, **{p: m}), ["-"], True, residues=SPI_CHAIN)
+        await sw.point(f"{p}={m - 1}, others relaxed", dict(slow, **{p: m - 1}), ["-"], False,
+                       residues=SPI_CHAIN, classes=cls[p], idx={0} if p == "high" else None)
+    # VR-1: +-1 skew. limit + 1 passes every pattern; at the limit the late start edge shrinks it to m - 1.
+    for p in SPI_PULSES:
+        m = SPI_LIMITS[p]
+        await sw.point(f"skew: {p}={m + 1}, others relaxed", dict(slow, **{p: m + 1}), SPI_PATS, True,
+                       residues=SPI_CHAIN)
+        await sw.point(f"skew: {p}={m}, others relaxed", dict(slow, **{p: m}), sorted(SPI_ADV[p]), False,
+                       residues=SPI_CHAIN, classes=cls[p], idx={0} if p == "high" else None, seen={p: m - 1})
+    # Lead (CS fall -> first rise; negative = rise first). CS is read once, at the bit 7 rise: CS must be
+    # low by the clock after the IN. MOSI tied to the CS fall: bit 7 must be on MOSI for the IN.
+    lcls = dict(classes=SPI_MV, idx=SPI_FIRST)
+    for ms, m, late in ((None, SPI_LIMITS["lead"], "mosi"), (2, SPI_LEAD_EARLY, "cs0")):
+        tag = "MOSI with CS" if ms is None else "MOSI 2 early"
+        t = dict(slow, mosi_setup=ms)
+        await sw.point(f"lead={m} ({tag})", dict(t, lead=m), ["-"], True)
+        await sw.point(f"lead={m - 1} ({tag})", dict(t, lead=m - 1), ["-"], False, **lcls)
+        await sw.point(f"skew: lead={m + 1} ({tag})", dict(t, lead=m + 1), SPI_PATS, True)
+        # MOSI late leaves the CS lead as it is; CS fall late makes it 1 clock shorter.
+        await sw.point(f"skew: lead={m} ({tag})", dict(t, lead=m), [late], False,
+                       seen=dict(lead=m - (late == "cs0")), **lcls)
+    # All at the limits together (zero skew), and each one at limit - 1 with the others at the limits.
+    await sw.point("all limits (2,2,2, lead -1)", SPI_MIN, ["-"], True, residues=SPI_IDLE)
+    for p in SPI_LIMITS:
+        await sw.point(f"all limits, {p}-1", dict(SPI_MIN, **{p: SPI_MIN[p] - 1}), ["-"], False,
+                       residues=SPI_IDLE, **(lcls if p == "lead" else dict(classes=cls[p])))
+    # VR-2: low = 1 (L = G = 1). A fall first seen on the back-jump clock of the chain is missed.
+    # Bits 1..6: back jump at H mod 5 = 1. Bits 7 and 0 (one more op after the IN): H mod 5 = 2.
+    l1 = dict(slow, low=1, bnd=1)
+    b70 = [i for i in range(64) if i % 8 in (0, 7)]
+    for h, ok in ((2, False), (3, True), (4, True), (5, True), (6, False)):
+        await sw.point(f"L=G=1, H={h} on every bit", dict(l1, high=h), ["-"], ok, classes=("value",))
+    for h, h70, ok in ((7, 3, True), (11, 3, False), (5, 6, True), (5, 7, False), (5, 8, True)):
+        await sw.point(f"L=G=1, H={h} on bits 1..6, {h70} on bits 7, 0", dict(l1, high=h), ["-"], ok,
+                       high_at={i: h70 for i in b70}, classes=("value",))
+    # Byte period 26 = 6 x (2+1) + 2 x (3+1): bits 7 and 0 high 3, the others 2, every low 1.
+    hi = {i: 3 for i in b70}
+    await sw.point("byte period 26 (H=2, H7=H0=3, L=G=1)", dict(SPI_MIN, low=1, bnd=1), ["-"], True, high_at=hi)
+    await sw.point("byte period 25 (H0=2)", dict(SPI_MIN, low=1, bnd=1), ["-"], False, classes=SPI_MV,
+                   high_at={i: v for i, v in hi.items() if i % 8 == 0})
+    # Boundary sums (zero skew), H0 = bit 0 high, G = boundary low, H7 = next bit 7 high.
+    for h0, g, h7, ok in ((2, 2, 2, True), (2, 2, 3, True), (3, 1, 3, True), (3, 1, 2, True), (2, 1, 3, False)):
+        await sw.point(f"(H0,G,H7)=({h0},{g},{h7})", dict(slow, bnd=g), ["-"], ok, residues=SPI_CHAIN,
+                       high_at={i: (h0 if i % 8 == 7 else h7) for i in b70}, classes=SPI_MV)
+    # Architect points under +-1 skew per edge (lead 1 with MOSI tied: the skew lead limit is 0).
+    sk = dict(SPI_MIN, lead=1)
+    await sw.point("skew: (H,L,G)=(3,2,2)", dict(sk, high=3), SPI_PATS, True)
+    # (3,2,1): the uniform patterns fail only with a 0-clock seen pulse; a late bit-0 rise alone gives
+    # seen (H0, G) = (2, 1), the zero-skew (2,1,3) failure.
+    await sw.point("skew: (H,L,G)=(3,2,1)", dict(sk, high=3, bnd=1), SPI_PATS + ["rise@b0"], False,
+                   classes=SPI_MV, seen=dict(h0=2, bnd=1))
+    # (3,1,2): likewise; a late bit-7 rise alone gives seen (H7, L) = (2, 1).
+    await sw.point("skew: (H,L,G)=(3,1,2)", dict(sk, high=3, low=1), SPI_PATS + ["rise@b7"], False,
+                   classes=SPI_MV, seen=dict(h7=2, low=1))
+    await sw.point("skew: H=2 (L,G relaxed)", dict(slow, high=2), SPI_PATS, False, classes=("value",))
+    await sw.point("skew: 50% duty (3,3,3), f/6", dict(sk, high=3, low=3, bnd=3), SPI_PATS, True)
+    await sw.point("skew: relaxed (H,L,G)=(3,3,3)", dict(slow, high=3, low=3, bnd=3, lead=1), SPI_PATS, True,
+                   residues=SPI_CHAIN)
+
+
+def spi_local(pos, combo):
+    """VR-8 skew: frame f gets combo f (bits: previous fall, rise, fall) at bit `pos`, nothing else."""
+    def f(kind, frame, bit):
+        c = combo(frame)
+        if bit is None or c is None:
+            return False
+        if kind == "rise":
+            return bit == pos and bool(c & 2)
+        if kind in ("fall", "bfall", "lastfall"):
+            return (bit == pos and bool(c & 1)) or (bit == pos - 1 and bool(c & 4))
+        return False
+    return f
+
+
+@cocotb.test(timeout_time=600000, timeout_unit="ms")
+async def test_spi_target_skew_local(dut):
+    """VR-8: every one of the 8 skews of (previous fall, rise, fall) at every bit of a 2-byte frame,
+    at (H, L, G) = (3, 2, 2) and (3, 3, 3). One run per bit position: 8 frames, frame c gets skew c."""
+    data = [0xB1, 0x6B]
+    frames = [spi_frame(data) for _ in range(8)]
+    for t in (dict(SPI_MIN, high=3, lead=1), dict(SPI_MIN, high=3, low=3, bnd=3, lead=1)):
+        for pos in range(16):
+            r = await spi_case(dut, frames, dict(t, gap=12, lag=2), skew=spi_local(pos, lambda c: c))
+            assert r["cls"] == "pass", f"VR-8 {t} bit {pos}: {r['cls']} idx {r['idx']} (frame {r['idx'] // 2})"
+        dut._log.info(f"SPI LOCAL SKEW (H,L,G)=({t['high']},{t['low']},{t['bnd']}): 16 bits x 8 skews PASS")
+
+
+@cocotb.test(timeout_time=120000, timeout_unit="ms")
+async def test_spi_target_cs(dut):
+    """CS is read once per byte, at the bit 7 rise (the pad 2 clocks after the rise is seen). SCK traffic
+    while CS is high adds no byte: before the first frame, between frames, and from the load on.
+
+    d = foreign first SCK rise - our CS rise. Zero skew: -2 passes, -3 is received. CS rise seen late:
+    -1 passes, -2 is received. The CS high time between our frames has no limit (1 clock passes)."""
+    junk = wire_bits([0x6B])[:5] + wire_bits([0xC8])[:7]  # 12 bits: not whole bytes
+    a, b = [0x01, 0xB1, 0x0F], [0xAA, 0x55, 0x80]
+
+    def foreign(t, d):
+        return [spi_frame(bits=junk, cs=False), spi_frame(a, gap=12),
+                spi_frame(bits=junk, cs=False, gap=d - t["lead"]), spi_frame(b, gap=40)]
+    for base_name, base in (("min", SPI_MIN), ("slow", SPI_SLOW)):
+        t = dict(base, lag=20, gap=12)  # lag 20: the foreign frame starts after our last fall
+        for d, ok in ((12, True), (4, True), (0, True), (-1, True), (-2, True), (-3, False)):
+            r = await spi_case(dut, foreign(t, d), t)
+            dut._log.info(f"SPI CS {base_name} foreign rise {d:+} after the CS rise: "
+                          f"{r['cls'].upper()} idx {r['idx']} got {len(r['got'])} bytes")
+            assert (r["cls"] == "pass") == ok, f"{base_name} d={d}: {r['cls']} {r['got']}"
+            assert ok or (r["cls"], r["idx"]) == ("value", 3), f"d={d}: the foreign byte is not the one taken"
+    # VR-3: skew. d=-1 passes every pattern; d=-2 fails when the CS rise is seen late.
+    t = dict(SPI_SLOW, lag=20, gap=12)
+    for pat in ["-", "cs1", "rise", "rnd1", "rnd2", "rnd3"]:
+        r = await spi_case(dut, foreign(t, -1), t, skew=spi_skew(pat))
+        assert r["cls"] == "pass", f"skew {pat} d=-1: {r['cls']} {r['idx']}"
+    r = await spi_case(dut, foreign(t, -2), t, skew=spi_skew("cs1"))
+    dut._log.info(f"SPI CS skew cs1 d=-2: {r['cls'].upper()} idx {r['idx']}")
+    assert (r["cls"], r["idx"]) == ("value", 3), f"skew cs1 d=-2: {r['cls']} {r['idx']}"
+    for g in (1, 2):
+        r = await spi_case(dut, [spi_frame(a), spi_frame(b), spi_frame([0x37])], dict(SPI_MIN, lead=0, lag=2, gap=g))
+        dut._log.info(f"SPI CS high {g} clock(s) between frames: {r['cls'].upper()}")
+        assert r["cls"] == "pass", f"CS gap {g}: {r['cls']} {r['idx']}"
+    for pat in ("cs0", "cs1", "rnd1", "rnd2", "rnd3"):  # NW-2: CS high 1 clock under skew, (3,3,3)
+        r = await spi_case(dut, [spi_frame(a), spi_frame(b), spi_frame([0x37])],
+                           dict(SPI_MIN, high=3, low=3, bnd=3, lead=1, lag=2, gap=1), skew=spi_skew(pat))
+        assert r["cls"] == "pass", f"CS gap 1, skew {pat}: {r['cls']} {r['idx']}"
+    # Foreign traffic from the load on (setup, primer, idle, w7 all see it), every phase of a 4-clock SCK.
+    for pre in range(4):
+        sched = SpiSchedule([spi_frame(bits=junk * 3, cs=False)], **dict(SPI_MIN, pre=pre + 1))
+
+        async def during(pads, sched=sched):
+            await spi_play(dut, pads, sched, guard=False)
+        r = await spi_case(dut, [spi_frame(a)], SPI_MIN, during=during)
+        assert r["cls"] == "pass", f"foreign traffic from the load, phase {pre}: {r['cls']} got {r['got']}"
+    dut._log.info("SPI CS foreign traffic from the load (4 phases): PASS, 0 extra bytes")
+
+
+def spi_old_idle():
+    """Round 2 idle (2-op loop JL SCK / JL Z, entered by a JL Z after the CS check): misses our first rise
+    after another target's byte unless an idle poll (every 2nd clock) lands in the gap."""
+    new = """    JL   R7, idle           # after the load: wait for SCK low first
+w7:
+    JL   R2, w7             # bit 7: wait for the SCK rise
+    IN   R5, R0, R4
+    JL   R1, f7             # CS low at the bit 7 rise: our byte
+idle:                       # CS high: not for this target. Same chain and phase as f7
+    JL   R2, w7
+    JL   R2, w7
+    JL   R2, w7
+    JL   R2, w7
+    JL   R7, idle
+"""
+    old = "idle:\n    JL   R2, w7\n    JL   R7, idle\nw7:\n    JL   R2, w7\n    IN   R5, R0, R4\n" \
+          "    JL   R1, f7\n    JL   R7, idle\n"
+    assert new in SPI_SRC
+    return SPI_SRC.replace(new, old)
+
+
+def spi_after_foreign(hf, g):
+    """Another target's 2 bits (CS high, last SCK high hf), then our frame: first rise g clocks after
+    the foreign last fall (lag 0, lead 0: our CS falls with our first rise)."""
+    return [spi_frame(bits=[1, 0], cs=False, high=hf), spi_frame([0xB1, 0x6B], gap=g)]
+
+
+@cocotb.test(timeout_time=600000, timeout_unit="ms")
+async def test_spi_target_foreign_gap(dut):
+    """RTL-7: G' = another target's last SCK fall -> our first rise, H_f = its last SCK high (seen clocks).
+
+    CS high at the bit 7 rise falls into idle, a fall chain with the phase of f7, so our first rise is
+    caught as after our own bit 7: it is missed when the foreign last fall is first seen on the chain's
+    back-jump clock. The chain starts at that target's last rise, so zero skew: G' >= 2; G' = 1 unless
+    H_f mod 5 = 2. +-1 skew: G' >= 3; 2 unless H_f mod 5 = 1. H_f sets the idle phase; two periods are
+    tested. The r loop (relaxed widths + r) moves only the absolute start. A miss takes our bit 6 as
+    bit 7: value at byte 0. The round 2 idle (a 2-op loop) misses (2,1), (2,2), (3,1)."""
+    def t(r):
+        return dict(SPI_SLOW, lag=0, lead=0, low=12 + r, bnd=12 + r, pre=6 + r)
+
+    async def run(hf, g, src=SPI_SRC, pats=("-",), residues=SPI_IDLE):
+        for pat in pats:
+            for r in range(residues):
+                res = await spi_case(dut, spi_after_foreign(hf, g), t(r), skew=spi_skew(pat), src=src)
+                if pat == "-":
+                    assert res["widths"]["gp"] == g and res["widths"]["high"] == hf, f"VR-6: {res['widths']}"
+                if res["cls"] != "pass":
+                    return f"FAIL {res['cls']} idx {res['idx']} (skew {pat}, residue {r}, seen G' " \
+                           f"{res['widths']['gp']}, H {res['widths']['high']})", res
+        return "PASS", None
+    rows = []
+    for hf in range(2, 7):
+        for g in (1, 2, 3):
+            what, res = await run(hf, g)
+            rows.append(f"H_f={hf} G'={g} zero skew -> {what}")
+            assert (res is None) == (g >= 2 or hf % 5 != 2), rows[-1]
+            assert res is None or (res["cls"], res["idx"]) == ("value", 0), rows[-1]
+    skew_pats = ("rise", "falls", "cs0", "cs1", "rnd1", "rnd2", "rnd3")
+    for hf in range(2, 7):
+        for g in (2, 3):
+            what, res = await run(hf, g, pats=skew_pats)
+            rows.append(f"H_f={hf} G'={g} skew {'/'.join(skew_pats)} -> {what}")
+            assert (res is None) == (g >= 3 or hf % 5 != 1), rows[-1]
+            assert res is None or ((res["cls"], res["idx"]) == ("value", 0) and res["widths"]["gp"] == 1
+                                   and min(res["widths"][k] for k in SPI_PULSES) >= 1), rows[-1]
+    # Second period of the 5-clock chain: (H_f, G', skew, pass?) and a passing neighbour of each.
+    for hf, g, pat, ok in ((7, 1, "-", False), (8, 1, "-", True), (11, 2, "falls", False), (12, 2, "falls", True)):
+        what, res = await run(hf, g, pats=(pat,))
+        rows.append(f"H_f={hf} G'={g} skew {pat} -> {what}")
+        assert (res is None) == ok, rows[-1]
+        assert res is None or (res["cls"], res["idx"]) == ("value", 0), rows[-1]
+    old = spi_old_idle()
+    for hf, g, ok in ((2, 1, False), (2, 2, False), (2, 3, True), (3, 1, False), (3, 2, True), (4, 1, True)):
+        what, res = await run(hf, g, src=old, residues=2)
+        rows.append(f"round 2 idle: H_f={hf} G'={g} -> {what}")
+        assert (res is None) == ok, rows[-1]
+        assert res is None or (res["cls"], res["idx"]) == ("value", 0), rows[-1]
+    for row in rows:
+        dut._log.info("SPI FOREIGN GAP " + row)
+
+
+SPI_W7_AFTER_LOAD = 30  # measured: clocks from the end of the load to the first w7 (strobe pad on: 12)
+
+
+@cocotb.test(timeout_time=30000, timeout_unit="ms")
+async def test_spi_target_start_slip(dut):
+    """RTL-2: a frame with CS low while the setup runs. The target counts bits from the first SCK rise
+    after it reaches w7, so it slips by the rises before that. 8 SCK pulses with CS high realign it (the
+    first ones complete the junk byte, the rest start bytes with CS high and are dropped); then a frame
+    is received. The clean frame starts >= 14 clocks after the last pulse (G' rule not binding)."""
+    wire, pulses = [0xB1, 0x6B, 0x0F], [1, 0, 1, 0, 1, 0, 1, 0]
+    w7, t0 = asm_label(SPI_SRC, "w7"), SPI_W7_AFTER_LOAD
+    for lost, t in ((1, dict(SPI_SLOW, lead=10, lag=4, pre=0)),  # rises 10, 34, ...
+                    (3, dict(SPI_SLOW, high=2, low=9, bnd=9, lead=1, lag=4, pre=0))):  # rises 1, 12, 23, 34
+        sched = SpiSchedule([spi_frame(wire), spi_frame(bits=pulses, cs=False)], **t)
+        rises = sorted(e[0] for e in sched.ev if e[2] == SCK_B and e[3] == 1)
+        falls = sorted(e[0] for e in sched.ev if e[2] == SCK_B and e[3] == 0)
+        # fixture: exactly `lost` rises (and their falls) well before w7, the next rise well after it
+        assert sum(x < t0 - 4 for x in rises) == lost and rises[lost] > t0 + 2, rises[:5]
+        assert falls[lost - 1] < t0 - 3, falls[:5]
+        first_w7 = []
+
+        async def during(pads, sched=sched, first_w7=first_w7):
+            spy = Spy(dut, w7=lambda dp: sig(dp, "asked_addr") == w7)
+            await spi_play(dut, pads, sched, guard=False)
+            spy.stop()
+            first_w7.extend(spy.hits["w7"][:1])
+        # Model, independent of the RTL: wire bits from `lost` on, then the first `lost` pulses.
+        seen = wire_bits(wire)[lost:] + pulses[:lost]
+        want = [bitrev(int("".join(map(str, seen[j:j + 8])), 2)) for j in range(0, 24, 8)]
+        want += [bitrev(x) for x in (0x01, 0x80)]
+        r = await spi_case(dut, [spi_frame([0x01, 0x80])], SPI_SLOW, want=want, during=during)
+        if rtl(dut) is not None:
+            assert first_w7 == [t0], f"first w7 at {first_w7}: the fixture timing moved"
+        assert r["cls"] == "pass", f"slip {lost}: {r['cls']} {r['idx']}: got {[hex(x) for x in r['got']]}"
+        assert r["got"][:3] != [bitrev(x) for x in wire], "fixture: no slip"
+        dut._log.info(f"SPI START SLIP {lost} bit(s): PASS, junk {[hex(x) for x in r['got'][:3]]}")
+
+
+@cocotb.test(timeout_time=20000, timeout_unit="ms")
+async def test_spi_target_mid_byte_cs(dut):
+    """Host rule violation: CS rises after 11 bits. The target does not see it; the next frame's
+    bits complete the byte. A frame that ends on the target's byte boundary realigns it."""
+    f1 = wire_bits([0xB1]) + [1, 0, 1]
+    f2 = wire_bits([0x6B, 0x0F]) + [0, 1, 1, 0, 1]
+    stream = f1 + f2  # 32 bits: the target's 4 bytes
+    want = [bitrev(int("".join(map(str, stream[j:j + 8])), 2)) for j in range(0, 32, 8)]
+    want += [bitrev(x) for x in (0x01, 0x80)]
+    frames = [spi_frame(bits=f1), spi_frame(bits=f2), spi_frame([0x01, 0x80])]
+    r = await spi_case(dut, frames, SPI_SLOW, want=want)
+    assert r["cls"] == "pass", f"{r['cls']} {r['idx']}: got {r['got']} want {want}"
+    assert r["got"][:4] != [bitrev(x) for x in (0xB1, 0x6B, 0x0F)][:4], "fixture: the case is not a slip"
+
+
+def spi_mutant(kind="ldi"):
+    """ldi: one clock added to the receive loop (an LDI between the bit 4 rise wait and its IN).
+    chain3: the bit 3 fall chain has 3 JL SCK + the back jump (period 4, not 5)."""
+    lines = SPI_SRC.splitlines()
+    if kind == "ldi":
+        i = next(n for n, ln in enumerate(lines) if "# bit 4" in ln)
+        assert lines[i + 1].strip() == "IN   R5, R0, R4"
+        lines.insert(i + 1, "    LDI  R6, 0")
+    else:
+        i = lines.index("f3:")
+        assert lines[i + 1].strip() == "JL   R2, w2"
+        del lines[i + 1]
+    return "\n".join(lines)
+
+
+@cocotb.test(timeout_time=30000, timeout_unit="ms")
+async def test_spi_target_mutation(dut):
+    """The sweep points must catch one clock: an LDI in the loop fails at SCK high 2 (passes at 3); a
+    4-clock fall chain on one bit fails at L=G=1, H=5 (the listing passes both)."""
+    res = {}
+    l1 = dict(SPI_SLOW, lag=1, low=1, bnd=1, high=5)
+    for name, src, t in (("listing", SPI_SRC, SPI_MIN), ("ldi", spi_mutant("ldi"), SPI_MIN),
+                         ("ldi", spi_mutant("ldi"), dict(SPI_MIN, high=3)),
+                         ("listing", SPI_SRC, l1), ("chain3", spi_mutant("chain3"), l1)):
+        assert name == "listing" or src != SPI_SRC
+        r = await spi_case(dut, SPI_SWEEP, t, src=src)
+        res[(name, t["high"], t["low"])] = r["cls"]
+        dut._log.info(f"SPI MUTATION {name} H={t['high']} L={t['low']}: {r['cls'].upper()} idx {r['idx']}")
+    assert res[("listing", 2, 2)] == "pass" and res[("ldi", 3, 2)] == "pass", res
+    assert res[("ldi", 2, 2)] != "pass", "LDI mutant passed at the limit: the test cannot see one clock"
+    assert res[("listing", 5, 1)] == "pass" and res[("chain3", 5, 1)] == "value", res
+
+
+@cocotb.test(skip=GL)  # the stream guard is RTL only
+async def test_spi_target_no_primer(dut):
+    """VR-10: the listing without the Rd=2 primer runs 1 op per 2 clocks; the stream guard catches it."""
+    src = SPI_SRC.replace("    IN   R6, R6, R3         # primer", "    # no primer")
+    assert src != SPI_SRC
+    try:
+        await spi_case(dut, SPI_SWEEP, SPI_SLOW, src=src)
+    except AssertionError as e:
+        assert "stream guard" in str(e), e
+    else:
+        raise AssertionError("no stream guard failure without the primer")
+
+
+# ------------------------------------------------------------------ issue timing (isa.md fetch, LD, IN, INW)
+
+TIMING_SRC = """
+    LDI  R3, {rd}
+    LDI  R2, 0x11
+    LDI  R5, 0x00
+    PSET R2, 0, R3
+    {op}
+    PSET R2, 1, R3
+    HALT
+"""
+
+
+def is_start(op):
+    return lambda dp: sig(dp, "do_start") and (sig(dp, "op_word") >> 12) == op
+
+
+@cocotb.test(skip=GL)  # do_start / in_fire are RTL signals
+async def test_issue_timing(dut):
+    """isa.md claims: a non-timed op after a timed op of Rd costs {1:3, 2:1, 3:0, 4:1, 5:2, 6+:0}
+    clocks; LD costs 2 for Rd >= 3, 3 for Rd=2, 4 for Rd=1 (never hidden); IN samples ceil(Rd/2) clocks after issue
+    (Rd=1: at issue); INW Rd=1 and Rd=2 are the same; a hidden op after INW Rd=3 is free only
+    if the edge is seen 2 or more clocks after the issue."""
+    async def gap(op, rd):
+        pads = await start(dut, TIMING_SRC.format(rd=rd, op=op))
+        spy = Spy(dut, pset=is_start(0x1))
+        await trace(dut, 40)
+        spy.stop()
+        pads.stop()
+        a, b = spy.hits["pset"]
+        return b - a - rd
+    hidden = {rd: await gap("LDI  R4, 7", rd) for rd in range(1, 9)}
+    assert hidden == {1: 3, 2: 1, 3: 0, 4: 1, 5: 2, 6: 0, 7: 0, 8: 0}, f"LDI after PSET Rd: {hidden}"
+    ld = {rd: await gap("LD   R4, [R5]", rd) for rd in range(1, 7)}
+    assert ld == {1: 4, 2: 3, 3: 2, 4: 2, 5: 2, 6: 2}, f"LD after PSET Rd: {ld}"
+    for rd in range(1, 8):
+        pads = await start(dut, f"    LDI  R3, {rd}\n    LDI  R2, 0xBB\n    IN   R2, R0, R3\n    HALT\n")
+        spy = Spy(dut, start=is_start(0x8), fire=lambda dp: sig(dp, "in_fire"))
+        await trace(dut, 30)
+        spy.stop()
+        pads.stop()
+        assert spy.hits["fire"][0] - spy.hits["start"][0] == (rd + 1) // 2 * (rd > 1), f"IN Rd={rd}: {spy.hits}"
+    # INW on uio3: the pad rises k clocks after the marker PSET starts (the INW issues 2 clocks
+    # after it). k=0: the new level is visible at the issue and becomes the reference: no fire.
+    res = {}
+    for rd in (1, 2, 3, 4):
+        for k in (0, 1, 2):
+            pads = await start(dut, f"""
+    LDI  R3, {rd}
+    LDI  R1, 1
+    LDI  R2, 0xBB
+    LDI  R6, 0x11
+    PSET R6, 0, R1
+    INW  R2, R7, R3
+    LDI  R4, 7
+    PSET R6, 1, R1
+    HALT
+""", host_oe=1 << 3, host_val=0)
+            spy = Spy(dut, pset=is_start(0x1), inw=is_start(0x8), fire=lambda dp: sig(dp, "in_fire"))
+            for _ in range(80):
+                await clock_edge(dut)
+                if spy.hits["pset"] and len(spy.hits["pset"]) == 1 and spy.hits["pset"][0] + k == spy.c:
+                    pads.drive(host_val=1 << 3)
+            spy.stop()
+            pads.stop()
+            s_, ps = spy.hits["inw"][0], spy.hits["pset"]
+            res[(rd, k)] = None if len(ps) < 2 else (spy.hits["fire"][0] - s_, ps[1] - spy.hits["fire"][0])
+    # (edge seen D - issue S, next timed op - D)
+    assert res[(1, 0)] is None and res[(2, 0)] is None, f"INW caught a level already visible at issue: {res}"
+    assert all(res[(1, k)] == res[(2, k)] for k in (1, 2)), f"INW Rd=1 and Rd=2 differ: {res}"
+    assert res[(3, 1)] == (1, 5) and res[(3, 2)] == (2, 3) and res[(4, 1)] == (1, 4), f"INW hide: {res}"
+
+
+TIMING_PRIMER = "    LDI  R1, 2\n    LDI  R6, 0\n    IN   R6, R6, R1\n"  # Rd=2 primer: the stream runs into the PSET
+
+
+@cocotb.test(skip=GL)  # do_start / issue are RTL signals
+async def test_issue_timing_streamed(dut):
+    """The cost tables of test_issue_timing with the stream running into the first PSET (measured):
+    a non-timed op after a timed op of Rd costs {1:1, 2:0, 3:1, 4:2, 5:0, 6+:0}; LD costs 3 for Rd=1, else 2."""
+    async def gap(op, rd):
+        pads = await start(dut, TIMING_PRIMER + TIMING_SRC.format(rd=rd, op=op))
+        spy = Spy(dut, pset=is_start(0x1), st=lambda dp: sig(dp, "issue") and (sig(dp, "do_one") or sig(dp, "do_start")))
+        await trace(dut, 40)
+        spy.stop()
+        pads.stop()
+        a, b = spy.hits["pset"]
+        assert a - 1 in spy.hits["st"], f"Rd={rd}: not streaming in the clock before the PSET"
+        return b - a - rd
+    hidden = {rd: await gap("LDI  R4, 7", rd) for rd in range(1, 9)}
+    ld = {rd: await gap("LD   R4, [R5]", rd) for rd in range(1, 7)}
+    dut._log.info(f"STREAMED cost: non-timed {hidden}, LD {ld}")
+    assert hidden == {1: 1, 2: 0, 3: 1, 4: 2, 5: 0, 6: 0, 7: 0, 8: 0}, f"streamed LDI after PSET Rd: {hidden}"
+    assert ld == {1: 3, 2: 2, 3: 2, 4: 2, 5: 2, 6: 2}, f"streamed LD after PSET Rd: {ld}"
+
+
+FETCH_STREAM_SRC = """
+    LDI  R1, 3
+    LDI  R2, 0x11
+    LDI  R3, 2
+    LDI  R4, 1
+    LDI  R5, 200
+    LDI  R7, 0x88
+    LDI  R0, 0
+    LDI  R6, 0
+{primer}
+l:
+{op}
+    JL   R7, l
+"""
+STREAM_KEEP = {  # op in a JL loop after the primer: one op per clock
+    "JL taken": "    JL   R7, n\nn:", "JL not taken": "    JL   R4, l", "LDI": "    LDI  R6, 9",
+    "DJNZ taken": "    DJNZ R5, n\nn:", "CAP": "    CAP  R6", "HCFG": "    HCFG R0, R0, R0",
+    "IN Rd=1": "    IN   R0, R6, R4", "timed Rd=2 then non-timed": "    IN   R0, R6, R3",
+    "PSET Rd=1": "    PSET R2, 0, R4", "OUT Rd=1": "    OUT  R2, R6, R4", "REL Rd=1": "    REL  R2, R4",
+    "ODO Rd=1": "    ODO  R2, R4", "SMP": "    SMP  R0, R0", "LDH": "    LDH",
+}
+STREAM_START = {  # primers before the LDI loop: each starts the stream
+    "IN Rd=2 after LDI": "    IN   R6, R6, R3",
+    "IN Rd=2 after PSET Rd=1": "    PSET R2, 0, R4\n    IN   R6, R6, R3",
+    "IN Rd=2 deferred after PSET Rd=3": "    PSET R2, 0, R1\n    IN   R6, R6, R3",
+    "PSET Rd=2": "    PSET R2, 0, R3",
+    # Rd=3 outside a stream also starts it: the primer's stream stops at the first PSET Rd=3, the second
+    # PSET Rd=3 runs outside it and starts it again.
+    "PSET Rd=3 after a stopped stream": "    IN   R6, R6, R3\n    PSET R2, 0, R1\n    LDI  R6, 9\n    LDI  R6, 9\n"
+                                        "    PSET R2, 0, R1",
+    "PSET Rd=3, no stream before": "    PSET R2, 0, R1",
+}
+STREAM_NO_START = {  # a timed op of this Rd outside a stream, then the LDI loop: no stream (1 op per 2 clocks)
+    f"PSET Rd={rd}": f"    LDI  R6, {rd}\n    PSET R2, 0, R6" for rd in (1, 4, 5, 6)
+}
+
+
+def in_1x(ws):
+    """IN mode 1x (reserved, a no-op): set bit 1 of the loop op (word 9 of FETCH_STREAM_SRC)."""
+    assert ws[9] >> 12 == 0x8 and ws[9] & 3 == 0
+    return ws[:9] + [ws[9] | 2] + ws[10:]
+STREAM_STOP = {
+    "LD": "    LD   R6, [R0]", "INW": "    INW  R2, R6, R4", "HALT": "    HALT",
+    "timed Rd=2 then timed (deferred)": "    PSET R2, 0, R3\n    PSET R2, 1, R4",
+    "timed Rd=3 (hold 2, word buffered)": "    PSET R2, 0, R1",
+    "timed Rd=4": "    LDI  R6, 4\n    PSET R2, 0, R6", "timed Rd=6": "    LDI  R6, 6\n    PSET R2, 0, R6",
+}
+STREAM_AFTER = {  # the primer, then ONE timed op with Rd >= 3, then the LDI loop: does the stream come back?
+    f"one PSET Rd={rd}": f"    IN   R6, R6, R3\n    LDI  R6, {rd}\n    PSET R2, 0, R6" for rd in (3, 4, 6)
+}
+
+
+@cocotb.test(skip=GL)  # issue / do_one / do_start are RTL signals
+async def test_fetch_stream(dut):
+    """isa.md Fetch, streaming: after a timed op with Rd=2 and nothing buffered, every op that issues
+    in its own clock keeps one op per clock (JL taken or not, LDI, DJNZ, CAP, HCFG, SMP, LDH, IN Rd=1,
+    PSET/OUT/REL/ODO Rd=1, IN mode 1x). INW, LD, HALT, a deferred timed op and a hold >= 2 on a buffered
+    word or any timed op with Rd >= 3 stop it, and it does not come back after the hold (a new Rd=2
+    primer is needed). No primer: 1 op per 2 clocks. Each STREAM_START primer starts the stream."""
+    async def rate(op, primer="    IN   R6, R6, R3", extra=None, spy=None):
+        pads = await start(dut, FETCH_STREAM_SRC.format(primer=primer, op=op), host_oe=1 << 3, host_val=0,
+                           extra=extra)
+        dp = rtl(dut)
+        sp = Spy(dut, **spy) if spy else None
+        for _ in range(40):
+            await clock_edge(dut)
+        n = 0
+        for _ in range(40):
+            await clock_edge(dut)
+            n += bool(sig(dp, "issue") and (sig(dp, "do_one") or sig(dp, "do_start")))
+        pads.stop()
+        if sp:
+            sp.stop()
+            spy.update(sp.hits)
+        return n
+    got = {k: await rate(v) for k, v in {**STREAM_KEEP, **STREAM_STOP}.items()}
+    got["no primer"] = await rate(STREAM_KEEP["LDI"], primer="")
+    got["IN mode 1x"] = await rate("    IN   R0, R6, R4", extra=in_1x)
+    start_ = {k: await rate(STREAM_KEEP["LDI"], primer=v) for k, v in STREAM_START.items()}
+    after = {k: await rate(STREAM_KEEP["LDI"], primer=v) for k, v in STREAM_AFTER.items()}
+    no_start = {k: await rate(STREAM_KEEP["LDI"], primer=v) for k, v in STREAM_NO_START.items()}
+    dut._log.info(f"STREAM no start: {no_start}")
+    assert all(v == 20 for v in no_start.values()), f"RTL-9: a timed op of Rd 1, 4, 5 or 6 started the stream: {no_start}"
+    dut._log.info(f"STREAM ops with issue per 40 clocks: {got}; start: {start_}; after one hold: {after}")
+    # NW-4: in the deferred case the IN Rd=2 really starts by do_defer (at the PSET's hold == 1).
+    hits = dict(defer_in=lambda dp: sig(dp, "do_defer") and sig(dp, "op_word") >> 12 == 0x8, start_in=is_start(0x8))
+    n = await rate(STREAM_KEEP["LDI"], primer=STREAM_START["IN Rd=2 deferred after PSET Rd=3"], spy=hits)
+    dut._log.info(f"STREAM deferred primer: {n}/40, IN do_defer at {hits['defer_in']}, IN do_start at {hits['start_in']}")
+    assert n == 40 and len(hits["defer_in"]) == 1, f"deferred primer: {n}/40, {hits}"
+    assert all(got[k] == 40 for k in list(STREAM_KEEP) + ["IN mode 1x"]), f"stream broken by a keeper: {got}"
+    assert all(v == 40 for v in start_.values()), f"a primer did not start the stream: {start_}"
+    assert all(got[k] < 40 for k in STREAM_STOP), f"a stopper kept the stream: {got}"
+    assert got["no primer"] == 20, f"no primer: {got['no primer']}/40"
+    # RTL-8: one timed op with Rd >= 3 stops the stream for good: the loop after it is 1 op per 2 clocks.
+    assert all(v == 20 for v in after.values()), f"after one Rd >= 3 hold: {after}"
