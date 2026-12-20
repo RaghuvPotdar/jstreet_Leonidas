@@ -18,7 +18,7 @@ Clock: 60 MHz, T = 16.67 ns. "Host" = RP2350 on the board. "Peripheral" = the de
 4. Then both reviewers, then a full rerun by the coordinator. Loop limit 4 rounds. Report open items; do not claim a pass.
 5. Later, in order: UART on channels, I2C on channels, GDS build, then the faster MISO path (section 8).
 
-Nothing is committed. No agent is running.
+This checkpoint is on branch `rxphase1`, first commit 078e6bb. No agent is running.
 
 ## 2. Goal and principles (AGREED)
 
@@ -220,7 +220,7 @@ Other channel decisions that stay valid (AGREED): 8 channels; units of 1 to 32 b
 
 ## 9. State of the working tree
 
-HEAD f62fab3. Everything for channels is uncommitted.
+Branch `rxphase1`, commit 078e6bb. `main` (f62fab3) does not have the channel work.
 
 - **Round 2:** 125 of 125 cocotb tests and 41 of 41 assembler tests passed. Both reviewers still failed it.
 - **Round 3:** stopped halfway by the coordinator. **Unreviewed, and not run by the coordinator.** Run everything before you trust it, and confirm that no mutation is left in the source.
