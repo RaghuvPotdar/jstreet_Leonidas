@@ -19,7 +19,7 @@ The first byte stored for a word is bits 7 through 0. The second byte is bits 15
 | `0011` | `DJNZ` | `0` ‖ `Rn`(3) ‖ target(8) |
 | `0100` | `HALT` | ignored |
 | `0101` | `REL` | `Rp`(3) ‖ `Rd`(3) ‖ 0 |
-| `0110` | `JL` | `Rp`(3) ‖ `0` ‖ target(8) |
+| `0110` | `JL` / `JC` | `Rp`(3) ‖ `C` ‖ target(8). `C` = 1 is `JC` ([channels.md](channels.md) section 4). |
 | `0111` | `LD` | `Rn`(3) ‖ `Rm`(3) ‖ 0 |
 | `1000` | `IN` | `Rp`(3) ‖ `Rs`(3) ‖ `Rd`(3) ‖ 0 ‖ `W` ‖ `M` |
 | `1001` | `CAP` | `0` ‖ `Rs`(3) ‖ 0 |
@@ -27,7 +27,8 @@ The first byte stored for a word is bits 7 through 0. The second byte is bits 15
 | `1011` | `HCFG` / `HRDY` | `Rp`(3) ‖ `Rs`(3) ‖ `Rd`(3) ‖ 0(2) ‖ `H` |
 | `1100` | `LDH` | ignored |
 | `1101` | `ODO` | `Rp`(3) ‖ `Rd`(3) ‖ 0 |
-| `1110`–`1111` | unused | ignored |
+| `1110` | unused | ignored |
+| `1111` | `CH` | channel ops, see [channels.md](channels.md) section 4 |
 
 ## Register file
 
@@ -38,6 +39,27 @@ A timed op (`PSET` / `OUT` / `REL`) issues in **one cycle** and needs those thre
 `LDI` writes a register (descriptors, counts, **dmem addresses**). Payload bytes do not live in the instruction stream. They live in a second SRAM (`256x8` dmem). The compiler emits `LDI Rn, addr`; `LD Rn, [Rm]` reads `dmem[Rm]` and post-increments `Rm`. Loading either SRAM is the host strobe path in [info.md](info.md).
 
 A register is read only when an op **issues**. Pin levels live in `uo` / `uio` / `oe` flops after that. `LDI` into a register does not change a pin that already holds a level. Overwriting a descriptor does not release the old pin — `PSET` / `REL` that pin first.
+
+**Interlock (owner decision 2026-12-20).** No op uses a stale register. Two ops write a register after their start clock `S`:
+
+| Write | Lands in clock |
+|---|---|
+| `IN` sample into `Rs` | `S + ceil(Rd/2)` (`Rd=1`: `S`; `INW`: the clock that sees the edge). If another op writes a register in that clock: the first later clock with no register write. |
+| `OUTM` stream refill into `Rs` | `S + 2`, `S` = start of the 8th `OUTM` |
+| `OUTM` stream pointer write-back into `Rm` | `S + 3`, or the first later clock with no register write |
+
+If an op reads (`Rp`, `Rs` or `Rd`) a register with such a write still to land, it waits. It commits in the clock after the write lands, with the new value. Only fields that the op really reads count: for example not the channel number of `PUSH`. `CAP` and the channel ops forward `Rs`: they do not wait for an `IN` sample, and they wait for a refill only until `S + 2`. A `JL` that waits samples the pin in its real commit clock.
+
+Cost = the wait. The op and all ops after it move later by the same number of clocks, and a stream continues. Nothing else changes: an op with no register in flight costs 0 extra. For the op directly after `IN Rp, Rs, Rd` that reads `Rs` (not forwarded):
+
+| | `Rd=1` | `Rd=2` | `Rd=3` | `Rd≥4` |
+|---|---|---|---|---|
+| In a stream | 0 | 1 (timed op: 0) | 1 (timed op: 0) | 0 |
+| Not in a stream | 0 | 0 | 1 (timed op: 0) | 0 |
+
+With `Rd≥4` the write lands before a hidden op commits (`hold==1`), so the wait is 0. A hidden register write in the sample clock (`Rd` 2 or 3) delays the `IN` write by 1 clock; the next op pays 1 clock if it reads `Rs`. A buffered `DJNZ` or `JL` that prefetches at `hold==2` while its register is in flight issues its target again at the commit: cost 0. The stream can then go on after it, so the ops after the next one can start earlier than without the `IN` hazard, never later. After the 8th `OUTM` with `Rd≥4`, the refilled `Rs` costs 0; the pointer `Rm` costs 1 for a hidden non-timed op at `Rd=4`, else 0.
+
+The interlock does not order two writes: see the write rule in `IN`, and the `Rd≥4` rule of the stream in `OUT`.
 
 ## Pin descriptor
 
@@ -160,7 +182,7 @@ Release every distinct pin in `Rp`. Wait `Rd` clocks.
 ```
 
 If `pin1` of `Rp` reads 0 on `uio`, jump; else fall through. `uo_out` reads as 1, except the status pins 6 and 7 (RX Stage 1). Sample is **two flops** behind the pad.
-When a buffered `JL` prefetches its destination at `hold == 2`, that sample determines the branch.
+When a buffered `JL` prefetches its destination at `hold == 2`, that sample determines the branch. Exception: if `Rp` is in flight at that clock (Interlock), the `JL` samples at its commit.
 
 ## LD — `0111`
 
@@ -188,7 +210,7 @@ Listen on `pin1` of `Rp`. Never drives, never sets `oe`. Shift `Rs ← {bit, Rs[
 
 `INW` issued at `S`, edge seen at `D` (`INW` stops the stream, so this is not streaming): the next timed op starts at `D+2` (`Rd≤2`). A non-timed op after `INW` hides only if its word arrives by `D`: with `D ≥ S+2`, `Rd=3` hides it; with `D = S+1`, `Rd≥4` is needed.
 
-`Rs` is read at issue and written at the sample. Do not write `Rs` with a hidden op between. If a hidden op writes the RF on the sample clock, the sample lands one clock later (`IN` with `Rd` 2–3 and a hidden op after it).
+`Rs` is read at issue and written at the sample. An op that reads `Rs` before that waits (Interlock). Do not write `Rs` with a hidden op between (`LDI`, `LD`, `RCV`): the sample lands later and wins. If a hidden op writes the RF on the sample clock, the sample lands one clock later (`IN` with `Rd` 2–3 and a hidden op after it).
 
 UART RX: `INW` on the start edge with `Rd = bit`, then eight `IN …, bit` (`asm/examples/uart_rx_echo.asm`). Manchester RX: `INW` with `Rd` ≈ ¾ bit, looped. Each mid-bit edge re-locks, so sender clock error does not accumulate (`asm/examples/eth_10t_rx_echo.asm`).
 
@@ -299,9 +321,9 @@ Hardware checks only the rules in `HCFG` and `HRDY`. The other rules in this tab
 
 Listings: `uart_duplex.asm`, `spi_duplex.asm`, `i2c_read.asm`, `i2c_target_rt.asm`, `i2c_target_burst.asm` (I2C target write of N bytes into the FIFO), `spi_target_rx.asm` (SPI mode 0 target, MOSI bytes into the FIFO) in `asm/examples`.
 
-## Unused opcodes — `1110` and `1111`
+## Unused opcode — `1110`
 
-Two free opcodes. No-op: next word. RX Stage 1 spent `1001`–`1101`; the `EXT` draft in [future.md](future.md) is superseded. Do not spend these for foresight. `JL` stays until a listing proves it is not enough.
+One free opcode. No-op: next word. `1111` is `CH` and `JL` bit 8 is `JC` ([channels.md](channels.md)). RX Stage 1 spent `1001`–`1101`; the `EXT` draft in [future.md](future.md) is superseded. Do not spend it for foresight. `JL` stays until a listing proves it is not enough.
 
 ## Scope notes
 

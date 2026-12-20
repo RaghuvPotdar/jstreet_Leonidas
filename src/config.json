@@ -31,6 +31,7 @@
   "//": "https://tinytapeout.com/faq/#how-can-i-map-an-additional-external-clock-to-one-of-the-gpios",
   "CLOCK_PORT": "clk",
 
+  "//": "chstore.lo/hi/meta (channel RX store) are placed on the same 113.07 um grid (k = 6 and 9). Their fit in the die is not checked yet: confirm with the first GDS build.",
   "//": "CMOS5L SRAM views are linked from the shared IHP SRAM library. Both macro types (imem; dmem and rxmem) have identical Metal4 supply-column x coordinates. Each instance is at x = 5.815 + k*113.07, so the grid aligns with the columns at macro-local x=39.385 and 152.455 um.",
   "RUN_MAGIC_DRC": 0,
   "//": "Magic DEF/LEF extraction reports eight obsm4 overlaps at the SRAM VDD stitches with two macros (imem, dmem). Record the new count from the first CI run with rxmem. Keep the feedback as warnings and check the actual GDS in Tiny Tapeout precheck.",
@@ -43,7 +44,13 @@
     "dmem\\.sram VPWR VGND VDD! VSS!",
     "dmem\\.sram VPWR VGND VDDARRAY! VSS!",
     "rxmem\\.sram VPWR VGND VDD! VSS!",
-    "rxmem\\.sram VPWR VGND VDDARRAY! VSS!"
+    "rxmem\\.sram VPWR VGND VDDARRAY! VSS!",
+    "chstore\\.lo VPWR VGND VDD! VSS!",
+    "chstore\\.lo VPWR VGND VDDARRAY! VSS!",
+    "chstore\\.hi VPWR VGND VDD! VSS!",
+    "chstore\\.hi VPWR VGND VDDARRAY! VSS!",
+    "chstore\\.meta VPWR VGND VDD! VSS!",
+    "chstore\\.meta VPWR VGND VDDARRAY! VSS!"
   ],
   "MACROS": {
     "RM_IHPSG13_1P_256x16_c2_bm_bist": {
@@ -58,7 +65,9 @@
         "nom_slow_1p08V_125C": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x16_c2_bm_bist_slow_1p08V_125C.lib"]
       },
       "instances": {
-        "imem.sram": { "location": [5.815, 200], "orientation": "N" }
+        "imem.sram": { "location": [5.815, 200], "orientation": "N" },
+        "chstore.lo": { "location": [684.235, 20], "orientation": "N" },
+        "chstore.hi": { "location": [684.235, 200], "orientation": "N" }
       }
     },
     "RM_IHPSG13_1P_256x8_c3_bm_bist": {
@@ -74,7 +83,8 @@
       },
       "instances": {
         "dmem.sram": { "location": [5.815, 20], "orientation": "N" },
-        "rxmem.sram": { "location": [345.025, 20], "orientation": "N" }
+        "rxmem.sram": { "location": [345.025, 20], "orientation": "N" },
+        "chstore.meta": { "location": [1023.445, 20], "orientation": "N" }
       }
     }
   },

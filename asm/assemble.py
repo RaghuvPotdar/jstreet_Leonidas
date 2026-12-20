@@ -25,6 +25,10 @@ OP_SMP = 0xA
 OP_HCFG = 0xB
 OP_LDH = 0xC
 OP_ODO = 0xD
+OP_CH = 0xF  # docs/channels.md section 4
+
+# CH fn ([2:0]) by mnemonic. Register forms: [11:9] Rp, [8:6] Rs, [5:3] Rd.
+CH_REG3 = {"CFGA": 0, "CFGB": 1, "WAIT": 4, "HLNK": 6}
 
 
 def parse_number(token: str, symbols: dict[str, int]) -> int:
@@ -143,6 +147,22 @@ def encode_hcfg(rp: int, rs: int, rd: int) -> int:
 def encode_odo(rp: int, rd: int) -> int:
     # [11:9]=Rp, [8:6]=Rd (REL layout)
     return (OP_ODO << 12) | ((rp & 7) << 9) | ((rd & 7) << 6)
+
+
+def field(value: int, hi: int, what: str) -> int:
+    if not 0 <= value <= hi:
+        raise ValueError(f"{what} must be 0..{hi}, got {value}")
+    return value
+
+
+def encode_ch(fn: int, a: int, b: int, c: int) -> int:
+    # [11:9]=a, [8:6]=b, [5:3]=c, [2:0]=fn
+    return (OP_CH << 12) | ((a & 7) << 9) | ((b & 7) << 6) | ((c & 7) << 3) | fn
+
+
+def encode_jc(rp: int, target: int) -> int:
+    # JL with bit 8 = 1: [11:9]=Rp (c, index), [7:0]=target
+    return encode_jl(rp, target) | (1 << 8)
 
 
 def parse_mem_reg(token: str, symbols: dict[str, int]) -> int:
@@ -272,6 +292,31 @@ def assemble(text: str) -> list[int]:
             if len(args) != 2:
                 raise ValueError(f"ODO needs Rp, Rd: {raw}")
             words.append(encode_odo(parse_reg(args[0], symbols), parse_reg(args[1], symbols)))
+        elif mnemonic in CH_REG3:
+            if len(args) != 3:
+                raise ValueError(f"{mnemonic} needs Rp, Rs, Rd: {raw}")
+            words.append(encode_ch(CH_REG3[mnemonic], *(parse_reg(a, symbols) for a in args)))
+        elif mnemonic == "CTL":
+            if len(args) != 2:
+                raise ValueError(f"CTL needs Rp, Rs: {raw}")
+            words.append(encode_ch(3, parse_reg(args[0], symbols), parse_reg(args[1], symbols), 0))
+        elif mnemonic == "PUSH":
+            if len(args) != 4:
+                raise ValueError(f"PUSH needs c, Rs, b, l: {raw}")
+            ch = field(parse_number(args[0], symbols), 7, "PUSH channel")
+            b = field(parse_number(args[2], symbols), 3, "PUSH byte")
+            last = field(parse_number(args[3], symbols), 1, "PUSH l")
+            words.append(encode_ch(2, ch, parse_reg(args[1], symbols), (b << 1) | last))
+        elif mnemonic == "RCV":
+            if len(args) != 3:
+                raise ValueError(f"RCV needs Rn, c, b: {raw}")
+            ch = field(parse_number(args[1], symbols), 7, "RCV channel")
+            b = field(parse_number(args[2], symbols), 3, "RCV byte")
+            words.append(encode_ch(5, parse_reg(args[0], symbols), ch, b << 1))
+        elif mnemonic == "JC":
+            if len(args) != 2:
+                raise ValueError(f"JC needs Rp, target: {raw}")
+            words.append(encode_jc(parse_reg(args[0], symbols), parse_number(args[1], symbols)))
         elif mnemonic == "DJNZ":
             if len(args) != 2:
                 raise ValueError(f"DJNZ needs Rn, target: {raw}")

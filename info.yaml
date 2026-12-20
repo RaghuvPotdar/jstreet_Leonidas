@@ -22,7 +22,10 @@ project:
     - "imem.sv"
     - "dmem.sv"
     - "rxmem.sv"
+    - "chstore.sv"
     - "rf.sv"
+    - "chan.sv"
+    - "chans.sv"
     - "datapath.sv"
     - "leonidas.sv"
 

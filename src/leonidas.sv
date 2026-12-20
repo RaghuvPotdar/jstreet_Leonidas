@@ -24,6 +24,9 @@ module tt_um_RaghuvPotdar_Leonidas (
     logic [7:0]  dmem_dout;
     logic [7:0]  rx_addr, rx_din, rx_dout;
     logic        rx_men, rx_wen, rx_ren;
+    logic        st_men, st_wen, st_ren;
+    logic [7:0]  st_addr;
+    logic [39:0] st_din, st_dout;
 
     // The host bus is asynchronous to clk. Strobe goes through 3 flops, the
     // byte through 2. A strobe that leaves 00 is reported as the OR of the two
@@ -90,7 +93,13 @@ module tt_um_RaghuvPotdar_Leonidas (
         .rx_wen    (rx_wen),
         .rx_ren    (rx_ren),
         .rx_din    (rx_din),
-        .rx_dout   (rx_dout)
+        .rx_dout   (rx_dout),
+        .st_men    (st_men),
+        .st_wen    (st_wen),
+        .st_ren    (st_ren),
+        .st_addr   (st_addr),
+        .st_din    (st_din),
+        .st_dout   (st_dout)
     );
 
     // RX FIFO storage behind the head byte (instance path rxmem.sram).
@@ -102,6 +111,17 @@ module tt_um_RaghuvPotdar_Leonidas (
         .addr(rx_addr),
         .din (rx_din),
         .dout(rx_dout)
+    );
+
+    // Shared RX store of the channels (instances chstore.lo, .hi, .meta).
+    chstore chstore (
+        .clk (clk),
+        .men (st_men),
+        .wen (st_wen),
+        .ren (st_ren),
+        .addr(st_addr),
+        .din (st_din),
+        .dout(st_dout)
     );
 
     wire _unused = &{1'b0, ena, 1'b0};

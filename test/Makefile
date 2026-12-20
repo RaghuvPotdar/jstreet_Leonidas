@@ -6,7 +6,7 @@ SIM ?= icarus
 FST ?= -fst # Use more efficient FST format
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../src
-PROJECT_SOURCES = sram_256x16.sv sram_256x8.sv imem.sv dmem.sv rxmem.sv rf.sv datapath.sv leonidas.sv
+PROJECT_SOURCES = sram_256x16.sv sram_256x8.sv imem.sv dmem.sv rxmem.sv chstore.sv rf.sv chan.sv chans.sv datapath.sv leonidas.sv
 
 ifneq ($(GATES),yes)
 
@@ -59,7 +59,7 @@ VERILOG_SOURCES += $(PWD)/tb.sv
 TOPLEVEL = tb
 
 # List test modules to run, separated by commas and without the .py suffix:
-COCOTB_TEST_MODULES = test,test_rx
+COCOTB_TEST_MODULES = test,test_rx,test_chan,test_hlink,test_spi_ch
 
 # include cocotb's make rules to take care of the simulator setup
 include $(shell cocotb-config --makefiles)/Makefile.sim
