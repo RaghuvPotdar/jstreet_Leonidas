@@ -31,8 +31,8 @@
   "//": "https://tinytapeout.com/faq/#how-can-i-map-an-additional-external-clock-to-one-of-the-gpios",
   "CLOCK_PORT": "clk",
 
-  "//": "chstore.lo/hi (channel RX store) are both in the k = 6 column of the 113.07 um grid (x = 684.235), at y = 20 and y = 200. Their fit in the die is not checked yet: confirm with the first GDS build.",
-  "//": "txstore (TX queue, 256x32, 416.64 x 118.78 um) is stacked above chstore.hi in the k = 6 column: x 684.235..1100.875, y 380..498.78 (die 1724.16 x 710.64). Its Metal4 supply columns against the 113.07 um grid are not checked: confirm with the first GDS build.",
+  "//": "SRAMs sit on the die edges so the middle stays free for routing (a macro column in the middle caused Metal3 overflow). All x on the 113.07 um grid (x = 5.815 + k*113.07). Bottom row y = 20: dmem k=0, rxmem k=3, imem k=6. Top row y = 572: txstore k=5, chstore.lo k=9, chstore.hi k=12.",
+  "//": "txstore (256x32, 416.64 x 118.78 um): its two right supply column pairs sit 0.3 and 1.0 um off the pin centres but overlap the pins. Confirm with DRC and LVS.",
   "//": "CMOS5L SRAM views are linked from the shared IHP SRAM library. Both macro types (imem; dmem and rxmem) have identical Metal4 supply-column x coordinates. Each instance is at x = 5.815 + k*113.07, so the grid aligns with the columns at macro-local x=39.385 and 152.455 um.",
   "RUN_MAGIC_DRC": 0,
   "//": "Magic DEF/LEF extraction reports eight obsm4 overlaps at the SRAM VDD stitches with two macros (imem, dmem). Record the new count from the first CI run with rxmem. Keep the feedback as warnings and check the actual GDS in Tiny Tapeout precheck.",
@@ -66,9 +66,9 @@
         "nom_slow_1p08V_125C": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x16_c2_bm_bist_slow_1p08V_125C.lib"]
       },
       "instances": {
-        "imem.sram": { "location": [5.815, 200], "orientation": "N" },
-        "chstore.lo": { "location": [684.235, 20], "orientation": "N" },
-        "chstore.hi": { "location": [684.235, 200], "orientation": "N" }
+        "imem.sram": { "location": [684.235, 20], "orientation": "N" },
+        "chstore.lo": { "location": [1023.445, 572], "orientation": "N" },
+        "chstore.hi": { "location": [1362.655, 572], "orientation": "N" }
       }
     },
     "RM_IHPSG13_1P_256x32_c2_bm_bist": {
@@ -83,7 +83,7 @@
         "nom_slow_1p08V_125C": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x32_c2_bm_bist_slow_1p08V_125C.lib"]
       },
       "instances": {
-        "datapath.chans.txstore": { "location": [684.235, 380], "orientation": "N" }
+        "datapath.chans.txstore": { "location": [571.165, 572], "orientation": "N" }
       }
     },
     "RM_IHPSG13_1P_256x8_c3_bm_bist": {
