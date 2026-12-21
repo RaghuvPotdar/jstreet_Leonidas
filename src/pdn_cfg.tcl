@@ -1,5 +1,5 @@
 # LibreLane's PDN script adapted for CMOS5L same-layer SRAM supplies.
-# Rejoin the four Metal4 stripes that pdngen clips at each SRAM.
+# Rejoin the Metal4 stripes that pdngen clips at each SRAM (all six).
 # Copyright 2025 LibreLane Contributors
 #
 # Adapted from OpenLane
@@ -268,7 +268,9 @@ proc stitch_sram_stripes {command code result op} {
     set tolerance [$block getDbUnitsPerMicron]
     dump_sram_power $block $tolerance
     set stitched_columns [dict create]
-    foreach name {imem.sram dmem.sram rxmem.sram} {
+    # Every SRAM gets its supply only through the Metal4 stripes that cross
+    # it, so every SRAM must be listed here.
+    foreach name {imem.sram dmem.sram rxmem.sram chstore.lo chstore.hi datapath.chans.txstore} {
         set bounds [[$block findInst $name] getBBox]
         set macro_bottom [$bounds yMin]
         set macro_top [$bounds yMax]
@@ -291,7 +293,7 @@ proc stitch_sram_stripes {command code result op} {
                     set y2 [$shape yMax]
                     set column [list $x1 $x2]
                     if {$y2 <= $macro_bottom && $macro_bottom - $y2 <= $tolerance} {
-                        dict set below $column $y2
+                        dict set below $column [list $wire $layer $y2]
                     }
                     if {$y1 >= $macro_top && $y1 - $macro_top <= $tolerance} {
                         dict set above $column [list $wire $layer $y1]
@@ -299,17 +301,30 @@ proc stitch_sram_stripes {command code result op} {
                 }
             }
 
-            # Touch the existing ends at their exact edges. The pitch and
-            # phase in config.json place these rectangles on the LEF rails.
-            if {[dict size $below] != 2 || [dict size $above] != 2} {
-                puts "SRAMDIAG $name $net_name below={$below} above_cols={[dict keys $above]}"
-                error "Expected two aligned $net_name stripes across $name"
+            # Join the stripe ends across the macro. A column with no end on
+            # one side (a bottom-row macro has no stripe below it) runs to
+            # that macro edge, so it still covers the LEF supply pin. The
+            # pitch and phase in config.json place the columns on the pins.
+            set columns [lsort -unique [concat [dict keys $below] [dict keys $above]]]
+            if {[llength $columns] == 0} {
+                puts "SRAMDIAG $name $net_name below={$below} above={$above}"
+                error "No $net_name stripe crosses $name: the macro has no supply"
             }
-            dict for {column y1} $below {
+            foreach column $columns {
                 lassign $column x1 x2
-                lassign [dict get $above $column] wire layer y2
+                set y1 $macro_bottom
+                set y2 $macro_top
+                if {[dict exists $below $column]} {
+                    lassign [dict get $below $column] wire layer y1
+                }
+                if {[dict exists $above $column]} {
+                    lassign [dict get $above $column] wire layer y2
+                }
                 odb::dbSBox_create $wire $layer $x1 $y1 $x2 $y2 STRIPE
                 dict set stitched_columns $net_name $column $layer
+                puts [format "SRAMDIAG stitch %s %s x %.3f..%.3f y %.3f..%.3f" $name $net_name \
+                    [expr {$x1 / double($tolerance)}] [expr {$x2 / double($tolerance)}] \
+                    [expr {$y1 / double($tolerance)}] [expr {$y2 / double($tolerance)}]]
             }
         }
     }
