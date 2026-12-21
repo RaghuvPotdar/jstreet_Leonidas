@@ -297,9 +297,10 @@ def assemble(text: str) -> list[int]:
                 raise ValueError(f"{mnemonic} needs Rp, Rs, Rd: {raw}")
             words.append(encode_ch(CH_REG3[mnemonic], *(parse_reg(a, symbols) for a in args)))
         elif mnemonic == "CTL":
-            if len(args) != 2:
-                raise ValueError(f"CTL needs Rp, Rs: {raw}")
-            words.append(encode_ch(3, parse_reg(args[0], symbols), parse_reg(args[1], symbols), 0))
+            if len(args) not in (2, 3):
+                raise ValueError(f"CTL needs Rp, Rs[, Rd]: {raw}")
+            rd = parse_reg(args[2], symbols) if len(args) == 3 else 0
+            words.append(encode_ch(3, parse_reg(args[0], symbols), parse_reg(args[1], symbols), rd))
         elif mnemonic == "PUSH":
             if len(args) != 4:
                 raise ValueError(f"PUSH needs c, Rs, b, l: {raw}")

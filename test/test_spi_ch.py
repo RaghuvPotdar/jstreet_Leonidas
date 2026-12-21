@@ -16,7 +16,7 @@ from pathlib import Path
 
 import cocotb
 
-from chtb import (CHSTAT, READ, STATUS, WRITE, Link, Mon, boot, chan, is_ch, set_uio, sig, store_entry,
+from chtb import (CHSTAT, READ, STATUS, WRITE, Link, Mon, boot, chan, is_ch, set_uio, sig,
                   tick, until_commit)
 from test_rx import Pads, asm, load, load_dmem_pads, reset
 
@@ -171,9 +171,9 @@ async def test_spi_target_cs_lead(dut):
 
 @cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
 async def test_spi_target_partial_and_foreign(dut):
-    """CS rise mid-byte: a partial entry (P = 1, bits-1 = k-1) and MISO released at S + 1.
+    """CS rise mid-byte: cause 2 loss (lp at S + 1, no entry) and MISO released at S + 1.
     SCK and MOSI traffic with CS high (another target): no entry, MISO not driven."""
-    pads, mon = await boot(dut, target_src(0), {"pv": lambda: sig(chan(dut, 0), "pv")},
+    pads, mon = await boot(dut, target_src(0), {"pv": lambda: sig(chan(dut, 0), "pv"), "lp": lambda: sig(chan(dut, 0), "lp")},
                            host_oe=0x1C, host_val=1 << 2)
     link = Link(dut, pads, mon, 0x00FF, 15, 6)
     await until_commit(dut, mon, is_ch(3), settle=6)
@@ -198,11 +198,11 @@ async def test_spi_target_partial_and_foreign(dut):
     e_up = mon.e
     await tick(dut, 8)
     assert mon.oe(e_up + 2, MISO) == 1 and mon.oe(e_up + 3, MISO) == 0, "MISO not released at S + 1"
-    assert mon.rises("pv", e_a) == [e_up + 3], f"partial entry at {mon.rises('pv', e_a)}, want X = {e_up + 3}"
-    data, meta = store_entry(dut, 0, 0)
-    assert (data, meta) == (0b10110, 0x24), f"partial entry {data:#x}/{meta:#x}, want 0x16/0x24"
+    # U3: partial units are removed (section 2); CS rise mid-byte is a cause 2 loss (3.1).
+    assert not mon.rises("pv", e_a) and mon.rises("lp", e_a) == [e_up + 3], \
+        f"pv {mon.rises('pv', e_a)} lp {mon.rises('lp', e_a)}: want no entry, loss at X_L = {e_up + 3}"
     v, _ = await link.reply(1, cmd=(CHSTAT << 6) | 0)
-    assert v == 0x60 | 4, f"CHSTAT {v:#x}: want P = 1, head valid, bits-1 = 4"
+    assert v == 0x80, f"CHSTAT {v:#x}: want 0x80 (lp = 1, queue empty)"
     mon.stop()
     pads.stop()
 

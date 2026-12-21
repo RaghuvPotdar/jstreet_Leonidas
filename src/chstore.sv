@@ -6,9 +6,8 @@
 `default_nettype none
 
 // Shared RX store of the channels (docs/channels.md section 3), one bank:
-// data [31:0] in two 256x16 macros, meta [7:0] in one 256x8 macro.
-// Pass-through only, so the macro instances are chstore.lo, chstore.hi and
-// chstore.meta. One port. Read: address+REN this edge, dout the next edge.
+// data [31:0] in two 256x16 macros. [39:32] are unused (no meta macro).
+// Pass-through only, so the macro instances are chstore.lo and chstore.hi. One port. Read: address+REN this edge, dout the next edge.
 module chstore (
     input  wire        clk,
     input  wire        men,
@@ -33,11 +32,8 @@ module chstore (
       .A_BIST_REN(1'b0), .A_BIST_ADDR(8'h00), .A_BIST_DIN(16'h0000), .A_BIST_BM(16'h0000)
   );
 
-  RM_IHPSG13_1P_256x8_c3_bm_bist meta (
-      .A_CLK(clk), .A_MEN(men), .A_WEN(wen), .A_REN(ren), .A_ADDR(addr),
-      .A_DIN(din[39:32]), .A_DLY(1'b1), .A_DOUT(dout[39:32]), .A_BM(8'hFF),
-      .A_BIST_CLK(1'b0), .A_BIST_EN(1'b0), .A_BIST_MEN(1'b0), .A_BIST_WEN(1'b0),
-      .A_BIST_REN(1'b0), .A_BIST_ADDR(8'h00), .A_BIST_DIN(8'h00), .A_BIST_BM(8'h00)
-  );
+  // chstore.meta is removed (section 3): every stored unit has the channel's current N.
+  assign dout[39:32] = 8'h00;
+  wire _unused = &{1'b0, din[39:32], 1'b0};
 
 endmodule

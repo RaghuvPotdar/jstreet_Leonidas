@@ -113,7 +113,7 @@ module tt_um_RaghuvPotdar_Leonidas (
         .dout(rx_dout)
     );
 
-    // Shared RX store of the channels (instances chstore.lo, .hi, .meta).
+    // Shared RX store of the channels (instances chstore.lo, .hi).
     chstore chstore (
         .clk (clk),
         .men (st_men),

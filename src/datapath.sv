@@ -371,9 +371,8 @@ module datapath (
       OP_CAP:          reads = 4'b1010;
       OP_HCFG:         reads = w[0] ? 4'b0100 : 4'b0111;
       OP_CH: case (w[2:0])
-        3'b000, 3'b001, 3'b100, 3'b110: reads = 4'b1111;   // CFGA CFGB WAIT HLNK
+        3'b000, 3'b001, 3'b011, 3'b100, 3'b110: reads = 4'b1111;   // CFGA CFGB CTL WAIT HLNK
         3'b010:  reads = 4'b1010;                          // PUSH
-        3'b011:  reads = 4'b1110;                          // CTL
         default: reads = 4'b0000;                          // RCV, reserved
       endcase
       default: reads = 4'b0000;                            // LDI HALT LDH unused

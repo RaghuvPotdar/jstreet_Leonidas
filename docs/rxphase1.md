@@ -12,6 +12,7 @@ Clock: 60 MHz, T = 16.67 ns. "Host" = RP2350 on the board. "Peripheral" = the de
 
 ## 1. Pick up from here
 
+0. The current spec is [channels.md](channels.md) (RXPHASE1, 2026-12-20). Where this file and channels.md disagree, channels.md wins.
 1. The owner says "start" when work may begin. Until then: design talk only, no edits to RTL, spec or tests. Do not keep asking for permission.
 2. First step after "start": leonidas-architect rewrites channels.md from this file (all corner cases, section 7). The owner reads it before any RTL change.
 3. Then leonidas-implementer builds: new host link, TX queue with stall, stop-on-loss, automatic restart, stop-bit check, and the round 3 items that still apply (section 9).
@@ -138,7 +139,7 @@ PIO waits for a change of `uio[7]`, reads 4 pins, counts transfers and drives th
 
 Causes:
 1. The store part of the channel is full when a unit finishes.
-2. The unit is cut off: the gate (CS) goes inactive with 0 < k < N bits in the shifter. k = 0 is a normal end, not a loss.
+2. The unit is cut off: the gate (CS) goes inactive with 0 < k < N bits in the shifter, or with a unit waiting for its stop sample (SE = 1). k = 0 is a normal end, not a loss.
 3. Bad stop bit on a channel with start bits (PROPOSED). Today the hardware never checks the stop bit, so a broken UART byte is delivered as good.
 4. The slot still waits for the store when the next unit finishes. Cannot happen if each unit takes at least 9 clocks (section 8).
 

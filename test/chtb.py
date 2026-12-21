@@ -227,3 +227,118 @@ async def until_commit(dut, mon, pred, n=1, timeout=2000, settle=4):
             return got
         await clock_edge(dut)
     raise AssertionError(f"fixture: op not committed within {timeout} clocks")
+
+
+class HostLink:
+    """Host side of the push link (docs/channels.md sections 5, 6). Pure Python core: `step`.
+
+    Row e = pins after edge e. A uio[7] change seen in row e is the toggle edge; uo[3:0]
+    is sampled in row e + k. `step` returns the uio[6] level the host drives at e + 1 ns,
+    so an ACK rise returned at row e0 gives K = e0 + 3 at the chip (section 5).
+    Busy (section 5): s1 after edge e is the level driven at row e - 2, so the chip does not
+    take a message if the host drove high on a row in [M - 2, T - 1]. A rise at row T or later
+    is an ACK. M = first toggle - 1 - R/2, so the model needs the rate R.
+    Records: xfers (toggle edge, sample edge, nibble), nib_changes (edges where uo[3:0]
+    changes), msgs (one dict per framed or dropped message, status taken/dup/busy/silence).
+    """
+
+    def __init__(self, r, k=0, s_h=64, ack_delay=0, ack_high=4, ack_low=4):
+        assert r >= 2 and r % 2 == 0, f"HostLink: R must be even and >= 2, got {r}"
+        assert k <= r // 2 - 1, f"HostLink: k={k} is past the hold time R/2 - 1 = {r // 2 - 1}"
+        assert 0 <= k <= ack_delay, f"HostLink: need 0 <= k <= ack_delay, got k={k} ack_delay={ack_delay}"
+        assert ack_high >= 4 and ack_low >= 4, "HostLink: ACK pulse high >= 4, low >= 4 (6.4)"
+        self.r, self.k, self.s_h, self.ack_delay, self.ack_high, self.ack_low = r, k, s_h, ack_delay, ack_high, ack_low
+        self.e = self.tog = self.nib = None
+        self.last_tog = 0
+        self.pend = []  # (toggle edge, sample edge)
+        self.cur = []  # xfers of the message in progress
+        self.last_seq = None
+        self.hold = "off"  # off, on, release
+        self.rise = None  # pending ACK rise edge
+        self.low_ok = 0  # first edge the next ACK may rise
+        self.xfers, self.nib_changes, self.msgs, self.acks = [], [], [], []
+        self.pin = {}  # row -> level driven after that row (rows start where step starts)
+
+    def busy(self):
+        self.hold = "on"
+
+    def release(self, rule=True):
+        """rule: the 6.4 host rule (stay high until S_h with no toggle, reset position, lower).
+        rule=False lowers at once (a bench that forces the pin)."""
+        self.hold = "release" if rule else "off"
+
+    def _drop(self, e, status):
+        self.msgs.append(dict(status=status, at=e, xfers=self.cur))
+        self.cur = []
+
+    def step(self, e, tog, nib):
+        assert self.e is None or e == self.e + 1, f"HostLink: row {e} after {self.e}"
+        if self.e is not None:
+            if tog != self.tog:
+                self.last_tog = e
+                self.pend.append((e, e + self.k))
+            if nib != self.nib:
+                self.nib_changes.append(e)
+        self.e, self.tog, self.nib = e, tog, nib
+        while self.pend and self.pend[0][1] == e:
+            self.cur.append((self.pend.pop(0)[0], e, nib))
+            self.xfers.append(self.cur[-1])
+            self._frame(e)
+        if self.cur and e - self.last_tog >= self.s_h:
+            self._drop(e, "busy" if self.hold != "off" else "silence")
+        if self.hold == "release" and e - self.last_tog >= self.s_h:
+            self.cur and self._drop(e, "busy")
+            self.hold = "off"
+        ack = self.rise is not None and self.rise <= e < self.rise + self.ack_high
+        if self.rise is not None and e == self.rise + self.ack_high - 1:
+            self.low_ok, self.rise = e + 1 + self.ack_low, None
+        self.pin[e] = int(ack or self.hold != "off")
+        return self.pin[e]
+
+    def _frame(self, e):
+        n = [x[2] for x in self.cur]
+        if len(n) < 3:
+            return
+        assert n[1] & 4 == 0, f"HostLink: transfer 2 bit 2 must be 0, got {n[1]:04b}"
+        count = (n[1] & 3) << 4 | n[2]
+        assert count <= 32, f"HostLink: count {count} > 32"
+        if len(n) < 3 + 2 * count:
+            return
+        m = dict(ch=n[0] & 7, loss=n[0] >> 3, seq=n[1] >> 3, count=count, at=e, xfers=self.cur,
+                 bytes=bytes(n[3 + 2 * j] | n[4 + 2 * j] << 4 for j in range(count)))
+        self.cur = []
+        self.msgs.append(m)
+        t = m["xfers"][-1][0]
+        mm = m["xfers"][0][0] - 1 - self.r // 2
+        if any(self.pin.get(x, 0) for x in range(mm - 2, t)):
+            m["status"] = "busy"  # the chip does not take it either (section 5, Busy)
+            return
+        m["status"] = "dup" if m["seq"] == self.last_seq else "taken"
+        self.last_seq = m["seq"]
+        self.rise = max(t + self.ack_delay, self.low_ok)
+        # a busy level already high on a row in [T, e] is the ACK rise (row e: the hold level)
+        self.pin[e] = int(self.hold != "off")
+        m["ack"] = next((x for x in range(t, e + 1) if self.pin[x]), self.rise)
+        self.acks.append(m["ack"])
+
+    def taken(self):
+        return [m for m in self.msgs if m["status"] == "taken"]
+
+    @staticmethod
+    def units(m, n):
+        """Units of N bits from message m (6.2: whole units, low byte first, upper bits 0)."""
+        bpu = (n + 7) // 8
+        b = m["bytes"]
+        assert len(b) % bpu == 0, f"HostLink: count {len(b)} is not whole {bpu}-byte units"
+        u = [int.from_bytes(b[i:i + bpu], "little") for i in range(0, len(b), bpu)]
+        assert all(x >> n == 0 for x in u), f"HostLink: unit above {n} bits in {u}"
+        return u
+
+    async def run(self, dut, pads, mon, pre=0):
+        """Thin cocotb adapter: feed row e, drive uio[6] at e + 1 ns. pre = uio[6] level before
+        the first row (6.1: the host drives it from reset). Start with cocotb.start_soon."""
+        set_uio(pads, 14, pre)
+        while True:
+            await clock_edge(dut)
+            e = mon.e
+            set_uio(pads, 14, self.step(e, mon.pad(e, 15), mon.rows[e]["uo"] & 0xF))

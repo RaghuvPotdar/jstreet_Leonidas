@@ -58,6 +58,7 @@ def test_rx_opcodes_reject_bad_arity(src):
         ("PUSH 5, R3, 2, 1", 0xFAEA),        # 1111 101 011 10 1 010
         ("PUSH 0, R4, 3, 0", 0xF132),        # 1111 000 100 11 0 010
         ("CTL R6, R1", 0xFC43),              # 1111 110 001 000 011
+        ("CTL R6, R1, R5", 0xFC6B),          # 1111 110 001 101 011 (Rd = link settings)
         ("WAIT R1, R2, R4", 0xF2A4),         # 1111 001 010 100 100
         ("RCV R3, 6, 1", 0xF795),            # 1111 011 110 01 0 101
         ("HLNK R0, R1, R2", 0xF056),         # 1111 000 001 010 110
@@ -75,7 +76,7 @@ def test_jc_is_jl_with_bit8():
 
 @pytest.mark.parametrize(
     "src",
-    ["CFGA R1, R2", "CTL R1", "WAIT R1, R2", "HLNK R1", "PUSH 1, R2, 0", "RCV R1, 2",
+    ["CFGA R1, R2", "CTL R1", "CTL R1, R2, R3, R4", "WAIT R1, R2", "HLNK R1", "PUSH 1, R2, 0", "RCV R1, 2",
      "JC R1", "PUSH 8, R1, 0, 0", "PUSH 0, R1, 4, 0", "PUSH 0, R1, 0, 2", "RCV R1, 8, 0",
      "RCV R1, 0, 4", "JC R0, 256"],
 )

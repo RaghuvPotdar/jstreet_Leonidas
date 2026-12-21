@@ -28,7 +28,7 @@ The first byte stored for a word is bits 7 through 0. The second byte is bits 15
 | `1100` | `LDH` | ignored |
 | `1101` | `ODO` | `Rp`(3) ‖ `Rd`(3) ‖ 0 |
 | `1110` | unused | ignored |
-| `1111` | `CH` | channel ops, see [channels.md](channels.md) section 4 |
+| `1111` | `CH` | `a`(3) ‖ `b`(3) ‖ `c`(3) ‖ `fn`(3). fn: 000 `CFGA`, 001 `CFGB`, 010 `PUSH`, 011 `CTL Rp,Rs,Rd` (Rs[6] = 1 loads the host link settings from Rd), 100 `WAIT`, 101 `RCV`, 110 reserved (no-op, was `HLNK`), 111 reserved (no-op). See [channels.md](channels.md) section 4. Status: `CTL` Rd and fn 110 reserved are RXPHASE1 spec, not built yet (units U5, U6, U9). |
 
 ## Register file
 
@@ -58,6 +58,8 @@ Cost = the wait. The op and all ops after it move later by the same number of cl
 | Not in a stream | 0 | 0 | 1 (timed op: 0) | 0 |
 
 With `Rd≥4` the write lands before a hidden op commits (`hold==1`), so the wait is 0. A hidden register write in the sample clock (`Rd` 2 or 3) delays the `IN` write by 1 clock; the next op pays 1 clock if it reads `Rs`. A buffered `DJNZ` or `JL` that prefetches at `hold==2` while its register is in flight issues its target again at the commit: cost 0. The stream can then go on after it, so the ops after the next one can start earlier than without the `IN` hazard, never later. After the 8th `OUTM` with `Rd≥4`, the refilled `Rs` costs 0; the pointer `Rm` costs 1 for a hidden non-timed op at `Rd=4`, else 0.
+
+`CTL` always reads `Rd`, also when Rs[6] = 0 and the link is not loaded. So a `CTL` whose `Rd` field names a register with a write still to land waits one bubble, even if it does not use `Rd`. Status: RXPHASE1 spec, not built yet (unit U9).
 
 The interlock does not order two writes: see the write rule in `IN`, and the `Rd≥4` rule of the stream in `OUT`.
 
@@ -323,7 +325,7 @@ Listings: `uart_duplex.asm`, `spi_duplex.asm`, `i2c_read.asm`, `i2c_target_rt.as
 
 ## Unused opcode — `1110`
 
-One free opcode. No-op: next word. `1111` is `CH` and `JL` bit 8 is `JC` ([channels.md](channels.md)). RX Stage 1 spent `1001`–`1101`; the `EXT` draft in [future.md](future.md) is superseded. Do not spend it for foresight. `JL` stays until a listing proves it is not enough.
+One free opcode. No-op: next word. `CH` fn 110 and 111 are also reserved no-ops. `1111` is `CH` and `JL` bit 8 is `JC` ([channels.md](channels.md)). RX Stage 1 spent `1001`–`1101`; the `EXT` draft in [future.md](future.md) is superseded. Do not spend it for foresight. `JL` stays until a listing proves it is not enough.
 
 ## Scope notes
 

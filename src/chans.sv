@@ -75,11 +75,21 @@ module chans #(
 
   // Per-channel wires.
   logic [NCH-1:0] c_pv, c_dir, c_lflag, c_ur, c_own, c_pval, c_poe, c_push, c_qwr;
-  logic [NCH-1:0] c_qne, c_qfull, c_rdclr, c_lnext;
+  logic [NCH-1:0] c_qne, c_qfull, c_rdclr, c_lp, c_nb, c_ackf, c_cut, c_rdy, c_ml;
   logic [32*NCH-1:0] c_slot0;
-  logic [8*NCH-1:0] c_meta;
+  logic [6*NCH-1:0] c_mu, c_au, c_f;
+  wire  [NCH-1:0] c_lpclr;
   logic [5*NCH-1:0] c_nm1;
-  logic [3*NCH-1:0] c_fc;
+  logic [6*NCH-1:0] c_fc;
+  // TX queue (2.1): refill requests, txstore routing, read grant.
+  logic [NCH-1:0] c_rreq, c_tsw, c_twr, c_stl;
+  logic [5*NCH-1:0] c_ta;
+  logic [32*NCH-1:0] c_pd;
+  logic        tg_v, tw_v, hl_hold, core_pl;
+  logic [2:0]  tg, tw;
+  wire  [31:0] tx_dout;
+  // stall_c (2.1): one bit per channel, from flops only. Unused until U8 (datapath do_wait).
+  wire  [NCH-1:0] stall_c = c_stl;
   logic [6*NCH-1:0] c_ty;
   logic [30*NCH-1:0] c_jst;
   logic [4*NCH-1:0] c_dpin;
@@ -87,6 +97,20 @@ module chans #(
   // Queue pointers.
   logic [QW*NCH-1:0] qw, qr;
   logic [(QW+1)*NCH-1:0] qc;
+
+  // Push link side (section 6), driven by hlink. Nets, so that the U4 tests can still force them.
+  // lk_st: the clock before M, start a message of channel lk_stc (latched at M from the flops
+  // after M - 1). lk_ack: the clock before K, the in-flight message is ACKed at K.
+  // lk_rd: read unit lk_ri of the in-flight message, entry {mf_c, qr + lk_ri}, data in the next clock.
+  wire         lk_st, lk_ack, lk_rd, lk_en, lk_tg;
+  wire  [2:0]  lk_stc;
+  wire  [4:0]  lk_ri;
+  wire  [3:0]  lk_nib;
+  // In-flight message (sent, not ACKed): channel, units, loss, bpu - 1. Fixed until the ACK.
+  logic        mf_v, mf_l, mf_lk;  // mf_lk: the loss of the message is still pending (lp = 1 since M)
+  logic [2:0]  mf_c;
+  logic [5:0]  mf_u;
+  logic [1:0]  mf_b;
 
   // PUSH staging.
   logic [31:0] pstg, pstg_n, push_d;
@@ -143,7 +167,8 @@ module chans #(
   for (genvar i = 0; i < NCH; i++) begin : g_ch
     wire core_push = ch_cmt && ch_fn == F_PUSH && ch_a == i && ch_l;
     // Same clock as a core PUSH to the same channel: core first, host one clock later.
-    assign c_push[i]  = core_push || (hl_push && hl_pch == i);
+    assign c_push[i]  = core_push || (hl_push && !hl_hold && hl_pch == i);
+    assign c_pd[32*i +: 32] = core_push ? push_d : hl_word;
     assign c_qne[i]   = qc[(QW+1)*(i) +: (QW+1)] != '0;
     assign c_qfull[i] = qc[(QW+1)*i + QW];        // count == QD
     assign c_qwr[i]   = gnt_v && gnt == i;
@@ -161,21 +186,31 @@ module chans #(
         .ctl    (ch_cmt && ch_fn == F_CTL && vp[i]),
         .ctl_v  (vs),
         .push   (c_push[i]),
-        .push_d (core_push ? push_d : hl_word),
+        .push_d (c_pd[32*i +: 32]),
         .rcv    (ch_cmt && ch_fn == F_RCV && ch_b == i),
         .rd_clr (c_rdclr[i]),
         .qwr    (c_qwr[i]),
         .qne    (c_qne[i]),
-        .qfull  (c_qfull[i]),
+        .qfull  (c_qfull[i] && !c_ackf[i]),  // an ACK at this edge frees entries: keep pv (3, Store full)
+        .qcut   (c_cut[i]),
+        .lp_clr (c_lpclr[i]),
+        .rgnt   (tg_v && tg == i),
+        .pbusy  (tg_v),
+        .rdat   (tx_dout),
+        .rreq   (c_rreq[i]),
+        .tsw    (c_tsw[i]),
+        .twr    (c_twr[i]),
+        .stl    (c_stl[i]),
+        .ta     (c_ta[5*i +: 5]),
         .pv     (c_pv[i]),
         .slot0  (c_slot0[32*(i) +: 32]),
-        .meta   (c_meta[8*(i) +: 8]),
         .dir    (c_dir[i]),
+        .nb     (c_nb[i]),
         .nm1    (c_nm1[5*(i) +: 5]),
         .lflag  (c_lflag[i]),
-        .lnext  (c_lnext[i]),
+        .lp     (c_lp[i]),
         .ur     (c_ur[i]),
-        .fc     (c_fc[3*(i) +: 3]),
+        .fc     (c_fc[6*(i) +: 6]),
         .ty     (c_ty[6*(i) +: 6]),
         .jst    (c_jst[30*(i) +: 30]),
         .own    (c_own[i]),
@@ -196,7 +231,7 @@ module chans #(
         ty[8 * t + i] = c_ty[6 * i + t];
     status   = '0;
     for (int i = 0; i < NCH; i++)
-      status[i] = c_dir[i] ? (c_fc[3*(i) +: 3] != 3'd4) : c_qne[i];
+      status[i] = c_dir[i] ? (c_fc[6*(i) +: 6] != 6'd34) : c_qne[i];
   end
 
   // PUSH staging. Rs forwarding is done by datapath (vs).
@@ -211,8 +246,30 @@ module chans #(
     end
   end
 
+  // ------------------------------------------------------- txstore (2.1)
+  // Refill reads: ch0 > ... > ch7 > PUSH write. A write never shares the port with a read:
+  // chan drops a core PUSH then (U8: stall), the host push waits (hl_hold).
+  always_comb begin
+    tg_v = 1'b0; tg = 3'd0; tw_v = 1'b0; tw = 3'd0;
+    for (int i = NCH - 1; i >= 0; i--) begin
+      if (c_rreq[i]) begin
+        tg_v = 1'b1; tg = i[2:0];
+      end
+      if (c_twr[i]) begin
+        tw_v = 1'b1; tw = i[2:0];
+      end
+    end
+  end
+  RM_IHPSG13_1P_256x32_c2_bm_bist txstore (
+      .A_CLK(clk), .A_MEN(tg_v || tw_v), .A_WEN(!tg_v && tw_v), .A_REN(tg_v),
+      .A_ADDR(tg_v ? {tg, c_ta[5*tg +: 5]} : {tw, c_ta[5*tw +: 5]}),
+      .A_DIN(c_pd[32*tw +: 32]), .A_DLY(1'b1), .A_DOUT(tx_dout), .A_BM(32'hFFFF_FFFF),
+      .A_BIST_CLK(1'b0), .A_BIST_EN(1'b0), .A_BIST_MEN(1'b0), .A_BIST_WEN(1'b0),
+      .A_BIST_REN(1'b0), .A_BIST_ADDR(8'h00), .A_BIST_DIN(32'h0), .A_BIST_BM(32'h0)
+  );
+
   // ------------------------------------------------- store port and queues
-  // Host-link read > ch0 write > ch1 > ... A full queue does not request.
+  // Link read > ch0 write > ch1 > ... A full queue does not request.
   always_comb begin
     gnt_v = 1'b0;
     gnt   = 3'd0;
@@ -221,16 +278,65 @@ module chans #(
         gnt_v = 1'b1;
         gnt   = i[2:0];
       end
-    if (hl_rd)
+    if (lk_rd || hl_rd)
       gnt_v = 1'b0;
-    st_men  = hl_rd || gnt_v;
-    st_wen  = !hl_rd && gnt_v;
-    st_ren  = hl_rd;
-    st_addr = hl_rd ? {hl_c, qr[QW*(hl_c) +: QW]} : {gnt, qw[QW*(gnt) +: QW]};
-    st_din  = {c_meta[8*(gnt) +: 8], c_slot0[32*(gnt) +: 32]};
+    st_men  = lk_rd || hl_rd || gnt_v;
+    st_wen  = !lk_rd && !hl_rd && gnt_v;
+    st_ren  = lk_rd || hl_rd;
+    st_addr = lk_rd ? {mf_c, qr[QW*(mf_c) +: QW] + lk_ri}
+            : hl_rd ? {hl_c, qr[QW*(hl_c) +: QW]} : {gnt, qw[QW*(gnt) +: QW]};
+    st_din  = {8'h00, c_slot0[32*(gnt) +: 32]};  // [39:32] unused: chstore.meta is removed
   end
 
-  // ---------------------------------------------------------------- host link
+  // Ready (6.3). Its own assign: in the block below, lint sees a false loop (UNOPTFLAT).
+  for (genvar i = 0; i < NCH; i++) begin : g_rdy
+    assign c_rdy[i] = !c_dir[i] && !c_nb[i] && (qc[(QW+1)*i +: (QW+1)] != '0 || (c_lp[i] && !c_pv[i]));
+  end
+
+  // Per channel: message units and loss from the flops (6.2, 3.3), ACK units,
+  // CFG keep count f (3.5). The ACK applies first: f = 0 if the message is ACKed at this edge.
+  always_comb begin
+    logic [5:0] q, lim;
+    for (int i = 0; i < NCH; i++) begin
+      q   = qc[(QW+1)*i +: (QW+1)];
+      lim = 6'(32'd32 / (32'(c_nm1[5*i + 3 +: 2]) + 1));       // 32, 16, 10, 8
+      c_mu[6*i +: 6] = q > lim ? lim : q;
+      c_ml[i]  = c_lp[i] && !c_pv[i] && q <= lim;
+      // shortcut: the old READ pop is an ACK of 1 unit with loss 0 at the READ edge; U9 deletes it.
+      c_au[6*i +: 6] = (lk_ack && mf_v && 32'(mf_c) == i) ? mf_u : {5'd0, hl_pop && 32'(hl_c) == i};
+      c_ackf[i]  = c_au[6*i +: 6] != 6'd0;
+      c_f[6*i +: 6] = (mf_v && !lk_ack && 32'(mf_c) == i) ? mf_u
+                    : (lk_st && 32'(lk_stc) == i) ? c_mu[6*i +: 6] : 6'd0;
+      c_cut[i] = q - c_au[6*i +: 6] != c_f[6*i +: 6];
+    end
+  end
+
+  // ------------------------------------------------------------ push host link
+  hlink hlink (
+      .clk    (clk),
+      .rst_n  (rst_n && running),
+      .s6     (uio_s1[6]),
+      .ld     (ch_cmt && ch_fn == F_CTL && vs[6]),
+      .ld_v   (vd),
+      .c_rdy  (8'(c_rdy)),
+      .c_ml   (8'(c_ml)),
+      .mf_v   (mf_v),
+      .mf_c   (mf_c),
+      .mf_u   (mf_u),
+      .mf_l   (mf_l),
+      .mf_b   (mf_b),
+      .st_dout(st_dout[31:0]),
+      .lk_st  (lk_st),
+      .lk_stc (lk_stc),
+      .lk_ack (lk_ack),
+      .lk_rd  (lk_rd),
+      .lk_ri  (lk_ri),
+      .en     (lk_en),
+      .nib    (lk_nib),
+      .tg     (lk_tg)
+  );
+
+  // ------------------------------------------------------- old host link (HLNK)
   always_comb begin
     hl_m_n = hl_m; hl_stb_n = hl_stb; hl_tog_n = hl_tog; hl_lg_n = hl_lg;
     hl_on_n = hl_on; hl_ref_n = hl_ref; hl_stbq_n = hl_stbq; hl_rdv_n = hl_rdv;
@@ -241,8 +347,12 @@ module chans #(
     hl_rword = hl_word;
     hl_ev_n = 1'b0;
 
-    // A host push waits one clock for a core PUSH to the same channel.
-    if (hl_push && !(ch_cmt && ch_fn == F_PUSH && ch_a == hl_pch && ch_l))
+    // Old link shim (U9 removes): a host push waits for a core PUSH to the same channel, and
+    // while its entry must go to txstore and the port is taken (a refill read or a core write).
+    core_pl = ch_cmt && ch_fn == F_PUSH && ch_l;
+    hl_hold = (core_pl && ch_a == hl_pch)
+              || (c_tsw[hl_pch] && c_fc[6*hl_pch +: 6] != 6'd34 && (tg_v || (core_pl && c_tsw[ch_a])));
+    if (hl_push && !hl_hold)
       hl_push_n = 1'b0;
 
     // Toggle seen: 2-flop sync, compare, then the event flop hl_ev.
@@ -291,11 +401,13 @@ module chans #(
           default: begin                                            // CHSTAT
             c_rdclr[hl_c] = c_dir[hl_c];                            // TX: clear L and UR
             if (c_dir[hl_c])
-              hl_word_n = {24'd0, c_lflag[hl_c], c_ur[hl_c], c_fc[3*(hl_c) +: 3] != 3'd4, 2'b00, c_fc[3*(hl_c) +: 3]};
+              // [4:0] count, 31 for 31..34 (U7; U9 removes CHSTAT).
+              hl_word_n = {24'd0, c_lflag[hl_c], c_ur[hl_c], c_fc[6*(hl_c) +: 6] != 6'd34,
+                           c_fc[6*(hl_c) + 5] ? 5'd31 : c_fc[6*(hl_c) +: 5]};
             else begin
-              // RX: [7] L, [6] P, [4:0] bits-1 all come from the meta of the head entry.
-              // Queue empty: [7] = Lnext, also while the next entry (meta L) waits in pv.
-              hl_word_n = {24'd0, c_lnext[hl_c] || (c_pv[hl_c] && c_meta[8*(hl_c) + 6]), 1'b0, c_qne[hl_c], 5'd0};
+              // RX: [4:0] bits-1 = the channel's current N (every stored unit has it, section 3).
+              // Queue empty: [7] = lp with pv = 0 (the loss is after the stored units, 3.3). U9 removes CHSTAT.
+              hl_word_n = {24'd0, c_lp[hl_c] && !c_pv[hl_c], 1'b0, c_qne[hl_c], 5'd0};
               hl_rd     = c_qne[hl_c];
               hl_rdv_n  = c_qne[hl_c];
             end
@@ -305,7 +417,7 @@ module chans #(
       H_RD: begin
         if (hl_rdv)
           hl_rword = (hl_cmd[7:6] == 2'b00) ? st_dout[31:0]
-                   : {hl_word[31:8], st_dout[38], st_dout[37], hl_word[5], st_dout[36:32]};
+                   : {hl_word[31:8], 2'b00, hl_word[5], c_nm1[5*(hl_c) +: 5]};  // N of the channel (no meta)
         hl_word_n = hl_rword;
         hl_dout_n = chunk(hl_rword, 5'd0, hl_lg);
         hl_st_n   = H_STB;
@@ -359,23 +471,47 @@ module chans #(
   // Queue pointers.
   always_ff @(posedge clk) begin
     for (int i = 0; i < NCH; i++) begin
-      if (!rst_n || !running
-          || (ch_cmt && (ch_fn == F_CFGA || ch_fn == F_CFGB) && 32'(vs[7:5]) == i)) begin
+      if (!rst_n || !running) begin
         qw[QW*(i) +: QW] <= '0;
         qr[QW*(i) +: QW] <= '0;
         qc[(QW+1)*(i) +: (QW+1)] <= '0;
       end else begin
-        if (c_qwr[i])
-          qw[QW*(i) +: QW] <= qw[QW*(i) +: QW] + 1'b1;
-        if (hl_pop && 32'(hl_c) == i)
-          qr[QW*(i) +: QW] <= qr[QW*(i) +: QW] + 1'b1;
-        qc[(QW+1)*(i) +: (QW+1)] <= qc[(QW+1)*(i) +: (QW+1)] + {{QW{1'b0}}, c_qwr[i]} - {{QW{1'b0}}, hl_pop && 32'(hl_c) == i};
+        // The store is freed only by an ACK (6.4).
+        qr[QW*(i) +: QW] <= qr[QW*(i) +: QW] + c_au[6*i +: QW];
+        if (ch_cmt && (ch_fn == F_CFGA || ch_fn == F_CFGB) && 32'(vs[7:5]) == i) begin
+          // 3.5: unsent units are dropped, the in-flight message is kept.
+          qw[QW*(i) +: QW] <= qr[QW*(i) +: QW] + c_au[6*i +: QW] + c_f[6*i +: QW];
+          qc[(QW+1)*(i) +: (QW+1)] <= c_f[6*i +: 6];
+        end else begin
+          if (c_qwr[i])
+            qw[QW*(i) +: QW] <= qw[QW*(i) +: QW] + 1'b1;
+          qc[(QW+1)*(i) +: (QW+1)] <= qc[(QW+1)*(i) +: (QW+1)] + {{QW{1'b0}}, c_qwr[i]} - c_au[6*i +: 6];
+        end
       end
     end
   end
 
+  // In-flight message latch.
+  always_ff @(posedge clk) begin
+    if (!rst_n || !running) begin
+      mf_v <= 1'b0; mf_c <= 3'd0; mf_u <= 6'd0; mf_l <= 1'b0; mf_b <= 2'd0;
+    end else if (lk_st) begin
+      mf_v <= 1'b1;
+      mf_c <= lk_stc;
+      mf_u <= c_mu[6*lk_stc +: 6];
+      mf_l <= c_ml[lk_stc];
+      mf_b <= c_nm1[5*lk_stc + 3 +: 2];
+    end else if (lk_ack)
+      mf_v <= 1'b0;
+    // 3.3, 6.4: the ACK clears lp only if lp has stayed 1 since M. Any other clear of lp (a CFG) ends it.
+    mf_lk <= rst_n && running && (lk_st ? c_ml[lk_stc] : mf_lk && c_lp[mf_c]);
+  end
+  // A net, so that a test Force on it is fully released.
+  assign c_lpclr = {NCH{lk_ack && mf_v && mf_lk}} & (NCH'(1) << mf_c);
+
   // -------------------------------------------------------------- pad overlay
-  // ch0 > ... > ch7 > core; the link wins over the channels. Flops only.
+  // old HLNK > push link > ch0 > ... > ch7 > core. Flops only. Old HLNK and the push link
+  // are not on together (program rule, 6.1); old HLNK wins so that its tests do not change.
   always_comb begin
     logic [3:0] j;
     pad_uo  = core_uo;
@@ -389,6 +525,11 @@ module chans #(
         end else
           pad_uo[c_dpin[4 * i +: 3]] = c_pval[i];
       end
+    if (lk_en) begin                    // 6.1: uo[3:0] data, uio[7] toggle out, uio[6] in
+      pad_uo[3:0] = lk_nib;
+      pad_uio[7]  = lk_tg;
+      pad_oe[7:6] = 2'b10;
+    end
     j = 4'd0;
     for (int p = 0; p < 16; p++) begin
       if (hl_on && (hl_m[p] || 32'(hl_stb) == p)) begin
@@ -424,6 +565,6 @@ module chans #(
     end
   end
 
-  wire _unused = &{1'b0, st_dout[39], 1'b0};
+  wire _unused = &{1'b0, st_dout[39:32], stall_c, 1'b0};
 
 endmodule

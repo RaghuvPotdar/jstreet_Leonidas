@@ -197,7 +197,7 @@ async def test_link_core_host_same_clock(dut):
 async def test_link_chstat_tx_and_rules(dut):
     """Section 6. TX CHSTAT: [7] L, [6] UR, [5] not full, [2:0] count; it clears L and UR.
     State: ch1 period TX (B = 256, N = 32) started with an empty FIFO (UR = 1 at the start),
-    five host WRITEs: four entries, the fifth is dropped (L = 1). CHSTAT = 0xC4, then 0x04.
+    five host WRITEs: all five are kept (U7: TX queue 34, section 2.1). CHSTAT = 0x65, then 0x25.
     A command byte with [5:3] != 0 is ignored (no strobe edge); the next command works."""
     ctx = 1
     mask = MASKS[8]
@@ -209,15 +209,38 @@ async def test_link_chstat_tx_and_rules(dut):
     for i in range(5):
         await link.write((WRITE << 6) | ctx, [(0x1F2E3D4C >> (8 * k)) & 0xFF ^ i for k in range(4)])
     v, _ = await link.reply(1, cmd=(CHSTAT << 6) | ctx)
-    assert v == 0xC4, f"TX CHSTAT {v:#x}: want L = 1, UR = 1, full, count 4"
+    assert v == 0x65, f"TX CHSTAT {v:#x}: want L = 0, UR = 1, not full, count 5"  # U7: was 0xC4 (FIFO 4)
     v, _ = await link.reply(1, cmd=(CHSTAT << 6) | ctx)
-    assert v == 0x04, f"TX CHSTAT after read {v:#x}: L and UR not cleared"
+    assert v == 0x25, f"TX CHSTAT after read {v:#x}: UR not cleared"  # U7: was 0x04 (FIFO 4)
     s0 = link.strobe(mon.e)
     link.toggle((CHSTAT << 6) | (1 << 3) | ctx)
     await tick(dut, 20)
     assert link.strobe(mon.e) == s0, "a command with [5:3] != 0 replied"
     v, _ = await link.reply(1, cmd=STATUS << 6)
-    assert v == 0, f"STATUS after the ignored command {v:#x} (ch1 full: bit 1 = 0)"
+    assert v == 1 << ctx, f"STATUS after the ignored command {v:#x} (ch1 not full: bit 1 = 1)"  # U7: was 0 (FIFO 4 full)
+    mon.stop()
+    pads.stop()
+
+
+@cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
+async def test_link_chstat_tx_saturates(dut):
+    """TX CHSTAT [4:0] = count, 31 for 31..34 (U7). ch1 TX not started: 31 core PUSHes, then
+    3 host WRITEs. Counts 31, 32, 33: 0x3F (not full, 31). Count 34: 0x1F (full, 31)."""
+    ctx = 1
+    mask = MASKS[8]
+    body = (cfg_src(ctx, 2, b=0, nm1=31, mode=0, dir=1, il=1)
+            + "    LDI  R6, 31\nfill:\n    PUSH 1, R6, 0, 1\n    DJNZ R6, fill\n")
+    pads, mon = await boot(dut, link_src(mask, body), {"fc": lambda: sig(chan(dut, ctx), "fc")})
+    link = Link(dut, pads, mon, mask, STB, TOG)
+    await until_commit(dut, mon, is_ch(2), n=31, timeout=4000)
+    for n in (31, 32, 33, 34):
+        assert mon.rows[-1]["fc"] == n, f"fixture: count {mon.rows[-1]['fc']}, want {n}"
+        v, _ = await link.reply(1, cmd=(CHSTAT << 6) | ctx)
+        want = (0x20 if n < 34 else 0) | 31
+        assert v == want, f"count {n}: TX CHSTAT {v:#x}, want {want:#x}"
+        if n < 34:
+            await link.write((WRITE << 6) | ctx, [0xA5 ^ n, 0x3C, 0x96, 0x5A])
+            await tick(dut, 4)
     mon.stop()
     pads.stop()
 

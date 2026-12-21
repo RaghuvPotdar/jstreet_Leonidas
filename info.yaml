@@ -18,11 +18,13 @@ project:
   # Don't forget to also update `PROJECT_SOURCES` in test/Makefile.
   source_files:
     - "sram_256x16.sv"
+    - "sram_256x32.sv"
     - "sram_256x8.sv"
     - "imem.sv"
     - "dmem.sv"
     - "rxmem.sv"
     - "chstore.sv"
+    - "hlink.sv"
     - "rf.sv"
     - "chan.sv"
     - "chans.sv"
