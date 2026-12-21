@@ -210,6 +210,55 @@ proc merge_stitched_ports {block net_name columns} {
     }
 }
 
+# Diagnostic only (2026-12-21): print each SRAM's outline, its Metal4 supply
+# pins (macro-local), and the Metal4 VPWR/VGND shapes over its x range.
+# shortcut: remove once the SRAM stitch failure is understood.
+proc dump_sram_power {block dbu} {
+    foreach name {imem.sram dmem.sram rxmem.sram chstore.lo chstore.hi datapath.chans.txstore} {
+        set inst [$block findInst $name]
+        if {$inst == "NULL"} {
+            puts "SRAMDIAG $name missing"
+            continue
+        }
+        set b [$inst getBBox]
+        set bx1 [$b xMin]
+        set bx2 [$b xMax]
+        puts [format "SRAMDIAG %s bbox x %.3f..%.3f y %.3f..%.3f" $name \
+            [expr {$bx1 / double($dbu)}] [expr {$bx2 / double($dbu)}] \
+            [expr {[$b yMin] / double($dbu)}] [expr {[$b yMax] / double($dbu)}]]
+        foreach mterm [[$inst getMaster] getMTerms] {
+            if {[$mterm getSigType] ni {POWER GROUND}} {
+                continue
+            }
+            foreach mpin [$mterm getMPins] {
+                foreach g [$mpin getGeometry] {
+                    if {[[$g getTechLayer] getName] ne "Metal4"} {
+                        continue
+                    }
+                    puts [format "SRAMDIAG %s pin %s M4 local x %.3f..%.3f y %.3f..%.3f" $name \
+                        [$mterm getName] [expr {[$g xMin] / double($dbu)}] [expr {[$g xMax] / double($dbu)}] \
+                        [expr {[$g yMin] / double($dbu)}] [expr {[$g yMax] / double($dbu)}]]
+                }
+            }
+        }
+        foreach net_name {VPWR VGND} {
+            foreach wire [[$block findNet $net_name] getSWires] {
+                foreach s [$wire getWires] {
+                    if {[$s isVia] || [[$s getTechLayer] getName] ne "Metal4"} {
+                        continue
+                    }
+                    if {[$s xMax] < $bx1 - 10 * $dbu || [$s xMin] > $bx2 + 10 * $dbu} {
+                        continue
+                    }
+                    puts [format "SRAMDIAG %s %s M4 x %.3f..%.3f y %.3f..%.3f" $name $net_name \
+                        [expr {[$s xMin] / double($dbu)}] [expr {[$s xMax] / double($dbu)}] \
+                        [expr {[$s yMin] / double($dbu)}] [expr {[$s yMax] / double($dbu)}]]
+                }
+            }
+        }
+    }
+}
+
 proc stitch_sram_stripes {command code result op} {
     if {$code != 0} {
         return
@@ -217,6 +266,7 @@ proc stitch_sram_stripes {command code result op} {
 
     set block [ord::get_db_block]
     set tolerance [$block getDbUnitsPerMicron]
+    dump_sram_power $block $tolerance
     set stitched_columns [dict create]
     foreach name {imem.sram dmem.sram rxmem.sram} {
         set bounds [[$block findInst $name] getBBox]
@@ -252,6 +302,7 @@ proc stitch_sram_stripes {command code result op} {
             # Touch the existing ends at their exact edges. The pitch and
             # phase in config.json place these rectangles on the LEF rails.
             if {[dict size $below] != 2 || [dict size $above] != 2} {
+                puts "SRAMDIAG $name $net_name below={$below} above_cols={[dict keys $above]}"
                 error "Expected two aligned $net_name stripes across $name"
             }
             dict for {column y1} $below {
