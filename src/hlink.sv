@@ -11,7 +11,8 @@
 // The message content is in chans (mf_*): lk_st latches it at M, lk_ack frees it at K.
 module hlink (
     input  wire        clk,
-    input  wire        rst_n,       // rst_n && running
+    input  wire        rst_n,       // asynchronous
+    input  wire        running,     // 0: synchronous clear
     input  wire        s6,          // s1(uio6) after the last edge
     // CTL link load, the clock before the commit edge C (Rs[6] = 1), with Rd.
     input  wire        ld,
@@ -144,8 +145,12 @@ module hlink (
     end
   end
 
-  always_ff @(posedge clk) begin
+  always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
+      st <= S_IDLE; en <= 1'b0; tg <= 1'b0; seq <= 1'b0; bz <= 1'b0; nib <= 4'd0; hb <= 4'd0;
+      xi <= 7'd0; ph <= 5'd0; ri <= 5'd0; bi <= 2'd0; sc <= 3'd0; rl <= 2'd0; wl <= 2'd0;
+      qt <= 15'd0; p6 <= 1'b0; sn <= 2'd0; gw <= 1'b0;
+    end else if (!running) begin
       st <= S_IDLE; en <= 1'b0; tg <= 1'b0; seq <= 1'b0; bz <= 1'b0; nib <= 4'd0; hb <= 4'd0;
       xi <= 7'd0; ph <= 5'd0; ri <= 5'd0; bi <= 2'd0; sc <= 3'd0; rl <= 2'd0; wl <= 2'd0;
       qt <= 15'd0; p6 <= 1'b0; sn <= 2'd0; gw <= 1'b0;

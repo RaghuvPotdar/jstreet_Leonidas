@@ -16,8 +16,7 @@ from pathlib import Path
 
 import cocotb
 
-from chtb import (CHSTAT, READ, STATUS, WRITE, Link, Mon, boot, chan, is_ch, set_uio, sig,
-                  tick, until_commit)
+from chtb import HostLink, Mon, chan, is_ch, set_uio, sig, tick, until_commit
 from test_rx import Pads, asm, load, load_dmem_pads, reset
 
 ASM = Path(__file__).resolve().parents[1] / "asm" / "examples"
@@ -31,14 +30,55 @@ def listing(name):
     return (ASM / name).read_text(encoding="utf-8")
 
 
-def target_src(mode, pd=False, fb=False):
+def target_src(mode, pd=False, fb=False, nmiso=4):
     s = listing("ch_spi_target.asm").replace("LDI  R1, 0x67", f"LDI  R1, {EDGE[mode]:#x}")
+    s = s.replace(".equ NMISO, 4", f".equ NMISO, {nmiso}")
     if pd or fb:
         a = "    LDI  R2, 0x29        # ch1, IL = 1, TX\n    CFGB R1, R2, R3\n"
         assert a in s
         rd = (0x02 if pd else 0) | (0x10 if fb else 0)
         s = s.replace(a, f"    LDI  R2, 0x29\n    LDI  R3, {rd:#x}\n    CFGB R1, R2, R3\n    LDI  R3, 0\n")
     return s
+
+
+async def sboot(dut, src, dmem=(), probes=None, host_oe=0, host_val=0, pads_only=False):
+    """Reset, load dmem (the TX bytes) and the program, with uio6 high from reset (6.1); then the
+    monitor and the push link host model (R = 4, the listings' CTL). Returns (pads, mon, hl, task)."""
+    await reset(dut)
+    pads = Pads(dut)
+    oe, val = host_oe | 1 << 6, host_val | 1 << 6
+    pads.drive(host_oe=oe, host_val=val)
+    if dmem:
+        await load_dmem_pads(dut, pads, list(dmem))
+    await load(dut, pads, asm(src))
+    pads.drive(host_oe=oe, host_val=val)       # the dmem loader releases uio[1:0]
+    mon = Mon(dut, probes, pads_only=pads_only)
+    hl = HostLink(4)
+    task = cocotb.start_soon(hl.run(dut, pads, mon, pre=1))
+    return pads, mon, hl, task
+
+
+def host_bytes(hl, ch):
+    return [b for m in hl.taken() if m["ch"] == ch for b in m["bytes"]]
+
+
+async def host_wait(dut, hl, ch, n, timeout=3000):
+    """Host bytes of channel ch once it has n of them, or what it has after the timeout."""
+    for _ in range(timeout):
+        if len(host_bytes(hl, ch)) >= n:
+            break
+        await tick(dut)
+    return host_bytes(hl, ch)
+
+
+def no_loss(hl, tag):
+    bad = [(m["status"], m.get("ch"), m.get("loss")) for m in hl.msgs if m["status"] != "taken" or m["loss"]]
+    assert not bad, f"{tag}: link messages not taken or with a loss: {bad}"
+
+
+def stop(*xs):
+    for x in xs:
+        x.cancel() if hasattr(x, "cancel") else x.stop()
 
 
 def msb_bits(data):
@@ -108,21 +148,16 @@ def skews(name, seed=7):
 
 
 async def target_case(dut, mode, miso, mosi, h1, h2, lead, skew=None, pd=False):
-    src = target_src(mode, pd)
+    src = target_src(mode, pd, nmiso=len(miso))
     cpol = mode >> 1
-    pads, mon = await boot(dut, src, host_oe=0x1C, host_val=(1 << 2) | (cpol << 3))
-    link = Link(dut, pads, mon, 0x00FF, 15, 6)
+    pads, mon, hl, task = await sboot(dut, src, miso, host_oe=0x1C, host_val=(1 << 2) | (cpol << 3))
     await until_commit(dut, mon, is_ch(3), settle=6)
-    for b in miso:
-        await link.write((WRITE << 6) | 1, [b])
-    await tick(dut, 6)
     bits = await spi_frame(dut, pads, mon, mode, mosi, h1, h2, lead, skew=skew)
-    await tick(dut, 8)
-    got_mosi = []
-    while (await link.reply(1, cmd=STATUS << 6))[0] & 1:
-        got_mosi.append((await link.reply(1, cmd=(READ << 6) | 0))[0])
-    mon.stop()
-    pads.stop()
+    got_mosi = await host_wait(dut, hl, 0, len(mosi))
+    await tick(dut, 40)
+    got_mosi = host_bytes(hl, 0)
+    no_loss(hl, f"mode {mode}")
+    stop(task, mon, pads)
     return to_bytes(bits), got_mosi
 
 
@@ -172,12 +207,12 @@ async def test_spi_target_cs_lead(dut):
 @cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
 async def test_spi_target_partial_and_foreign(dut):
     """CS rise mid-byte: cause 2 loss (lp at S + 1, no entry) and MISO released at S + 1.
-    SCK and MOSI traffic with CS high (another target): no entry, MISO not driven."""
-    pads, mon = await boot(dut, target_src(0), {"pv": lambda: sig(chan(dut, 0), "pv"), "lp": lambda: sig(chan(dut, 0), "lp")},
-                           host_oe=0x1C, host_val=1 << 2)
-    link = Link(dut, pads, mon, 0x00FF, 15, 6)
+    SCK and MOSI traffic with CS high (another target): no entry, MISO not driven. The host
+    gets one ch0 message: loss 1, count 0 (section 6)."""
+    pads, mon, hl, task = await sboot(dut, target_src(0, nmiso=1), [0x00],
+                                      {"pv": lambda: sig(chan(dut, 0), "pv"), "lp": lambda: sig(chan(dut, 0), "lp")},
+                                      host_oe=0x1C, host_val=1 << 2)
     await until_commit(dut, mon, is_ch(3), settle=6)
-    await link.write((WRITE << 6) | 1, [0x00])
     # Foreign traffic: two bytes with CS held high.
     e_a = mon.e
     await spi_frame(dut, pads, mon, 0, [0xA7, 0x19], 3, 3, 6, cs_up=False,
@@ -201,10 +236,10 @@ async def test_spi_target_partial_and_foreign(dut):
     # U3: partial units are removed (section 2); CS rise mid-byte is a cause 2 loss (3.1).
     assert not mon.rises("pv", e_a) and mon.rises("lp", e_a) == [e_up + 3], \
         f"pv {mon.rises('pv', e_a)} lp {mon.rises('lp', e_a)}: want no entry, loss at X_L = {e_up + 3}"
-    v, _ = await link.reply(1, cmd=(CHSTAT << 6) | 0)
-    assert v == 0x80, f"CHSTAT {v:#x}: want 0x80 (lp = 1, queue empty)"
-    mon.stop()
-    pads.stop()
+    await tick(dut, 400)                     # past the link quiet time W = 256
+    got = [(m["status"], m["ch"], m["loss"], m["count"]) for m in hl.msgs]
+    assert got == [("taken", 0, 1, 0)], f"link messages {got}: want one ch0 loss message, count 0"
+    stop(task, mon, pads)
 
 
 @cocotb.test(skip=GL, timeout_time=2000, timeout_unit="sec")
@@ -293,24 +328,19 @@ async def test_spi_controller(dut):
                    .replace(".equ SCKRS, 0x41", f".equ SCKRS, {0x49 if mode >> 1 else 0x41:#x}")
                    .replace(".equ EDGE,  0x67", f".equ EDGE,  {EDGE[mode]:#x}")
                    .replace(".equ B,     3", f".equ B,     {b}"))
-            await reset(dut)
-            pads = Pads(dut)
-            await load_dmem_pads(dut, pads, mosi)
-            await load(dut, pads, asm(src))
             dp = dut.DUT.datapath
-            mon = Mon(dut, {"st": lambda: int(dp.op_word.value) if int(dp.do_start.value) or int(dp.do_defer.value) else None})
-            link = Link(dut, pads, mon, 0x00FF, 15, 6)
-            stop = [False]
-            model = cocotb.start_soon(spi_target_model(dut, pads, mon, mode, miso, stop))
+            pads, mon, hl, task = await sboot(dut, src, mosi, {"st": lambda: int(dp.op_word.value)
+                                              if int(dp.do_start.value) or int(dp.do_defer.value) else None})
+            stop_m = [False]
+            model = cocotb.start_soon(spi_target_model(dut, pads, mon, mode, miso, stop_m))
             await until_commit(dut, mon, lambda w: w == 0x4000, timeout=4000, settle=8)
-            stop[0] = True
+            stop_m[0] = True
             got_bits = await model
             got_mosi = to_bytes(got_bits)
-            got_miso = []
-            while (await link.reply(1, cmd=STATUS << 6))[0] & 1:
-                got_miso.append((await link.reply(1, cmd=(READ << 6) | 0))[0])
+            got_miso = await host_wait(dut, hl, 0, len(miso))
             tag = f"mode {mode} B={b}"
-            assert got_miso == miso, f"{tag}: MISO into the queue {[hex(x) for x in got_miso]}"
+            assert got_miso == miso, f"{tag}: MISO to the host {[hex(x) for x in got_miso]}"
+            no_loss(hl, tag)
             # CS by PSET: high, low, high; each pad change at the PSET execute edge S (the
             # core pad flop; docs/isa.md: execute of a timed op is do_start / do_defer), no other.
             ps = [e + 1 for e, r in enumerate(mon.rows) if r["st"] is not None and r["st"] >> 12 == 1
@@ -327,146 +357,147 @@ async def test_spi_controller(dut):
             bits = msb_bits(mosi)
             want = mosi if ok else to_bytes(bits[:1] + bits[:-1])
             assert got_mosi == want, f"{tag}: MOSI at the target {[hex(x) for x in got_mosi]}, want {[hex(x) for x in want]}"
-            mon.stop()
-            pads.stop()
+            stop(task, mon, pads)
+
+
+def push_of(c):
+    """PUSH to channel c with l = 1 (fn 010, a = c, [3] l)."""
+    return lambda w: w >> 12 == 0xF and w & 7 == 2 and (w >> 9) & 7 == c and (w >> 3) & 1
 
 
 @cocotb.test(skip=GL, timeout_time=3000, timeout_unit="sec")
 async def test_two_targets_and_host(dut):
-    """Two SPI targets and the host link at once. Target A = example 1 channels (ch0/ch1, CS uio2,
-    SCK uio3, MOSI uio4, MISO uio5). Target B: ch4/ch5, CS uio0, SCK uio1, MOSI uio7, MISO uo4.
-    Link: data uo0..uo3 (n = 4), strobe uo7, toggle uio6. Frames of A and B overlap in time."""
-    src = listing("ch_spi_target.asm")
-    a = "    LDI  R1, 0x03\n    LDI  R2, 0x01\n    CTL  R1, R2"
+    """Two SPI targets and the push link at once. Target A = example 1 channels (ch0/ch1, CS uio2,
+    SCK uio3, MOSI uio4, MISO uio5). Target B: ch4/ch5, CS uio0, SCK uio1, MOSI ui_in0, MISO uo4.
+    Link: uo0..uo3, toggle uio7, ready uio6. Frames of A and B overlap in time, and the host gets
+    the first A byte while both frames still run. The MISO bytes are queued before the start:
+    B gets one more (0x77). B's last load point only peeks 0x77 (D1): it stays, no UR."""
+    ma, mb = [0x35, 0xCA, 0x0E], [0x9B, 0x61, 0xF4]
+    src = target_src(0, nmiso=3)
+    a = "    LDI  R1, 0x03\n    LDI  R2, 0x41"
     assert a in src
-    src = src.replace("LDI  R1, 0xFF        # link mask uo0..uo7", "LDI  R1, 0x0F")
-    src = src.replace("LDI  R3, 0xFE        # strobe pin 15, enable, toggle uio6", "LDI  R3, 0x7E")
-    src = src.replace(a, """    LDI  R3, 0
-    LDI  R1, 0x9F
-    LDI  R2, 0x98
+    src = src.replace(a, """    LDI  R1, 0x90        # CPIN uio1 (9), DPIN ui_in0
+    LDI  R2, 0x98        # ch4, GE, GPIN uio0 (8)
     CFGA R1, R2, R3
     LDI  R1, 0x67
     LDI  R2, 0x80
     CFGB R1, R2, R3
-    LDI  R1, 0x94
-    LDI  R2, 0xB8
+    LDI  R1, 0x94        # CPIN uio1, DPIN uo4
+    LDI  R2, 0xB8        # ch5, GE, GPIN uio0
     CFGA R1, R2, R3
     LDI  R1, 0x67
     LDI  R2, 0xA9
     CFGB R1, R2, R3
+    LDI  R6, 4
+b:
+    LD   R4, [R7]
+    PUSH 5, R4, 0, 1
+    DJNZ R6, b
     LDI  R1, 0x33
-    LDI  R2, 0x01
-    CTL  R1, R2""")
-    pads, mon = await boot(dut, src, host_oe=0x9F, host_val=(1 << 2) | 1)
-    link = Link(dut, pads, mon, 0x0F, 7, 6)
-    await until_commit(dut, mon, is_ch(3), settle=6)
-    ma, mb = [0x35, 0xCA, 0x0E], [0x9B, 0x61, 0xF4]
-    for b in ma:
-        await link.write((WRITE << 6) | 1, [b])
-    for b in mb:
-        await link.write((WRITE << 6) | 5, [b])
+    LDI  R2, 0x41""")
+    probes = {"ur": lambda: sig(chan(dut, 5), "ur"), "fc": lambda: sig(chan(dut, 5), "fc")}
+    pads, mon, hl, task = await sboot(dut, src, ma + mb + [0x77], probes, host_oe=0x1F, host_val=(1 << 2) | 1)
+    c = (await until_commit(dut, mon, is_ch(3), settle=6))[0]
+    while mon.e < c + 260:                      # past the link quiet time W = 256 (section 5)
+        await tick(dut)
     da, db = [0x12, 0xEF, 0x70], [0x8C, 0x03, 0x5D]
     fa = cocotb.start_soon(spi_frame(dut, pads, mon, 0, da, 3, 3, 8))
     await tick(dut, 11)
-    fb = cocotb.start_soon(spi_frame(dut, pads, mon, 0, db, 4, 3, 7, pins=(8, 9, 15, 4)))
-    st = (await link.reply(1, cmd=STATUS << 6))[0]
-    # READ and WRITE while both frames run.
-    while not (await link.reply(1, cmd=STATUS << 6))[0] & 1:   # first A byte in the queue
-        pass
-    r0 = (await link.reply(1, cmd=(READ << 6) | 0))[0]
-    await link.write((WRITE << 6) | 5, [0x77])
-    assert not fa.done() and not fb.done(), "fixture: READ/WRITE not during the frames"
+    fb = cocotb.start_soon(spi_frame(dut, pads, mon, 0, db, 4, 3, 7, pins=(8, 9, 0, 4)))
+    while not host_bytes(hl, 0) and not fa.done():
+        await tick(dut)
+    assert host_bytes(hl, 0) and not fa.done() and not fb.done(), "first A byte not at the host during the frames"
     ra, rb = to_bytes(await fa), to_bytes(await fb)
     await tick(dut, 10)
     assert ra == ma and rb == mb, f"MISO A {[hex(x) for x in ra]} B {[hex(x) for x in rb]}"
-    # B's last load point only peeks 0x77 (D1): it stays in the FIFO, no UR.
-    v = (await link.reply(1, cmd=(CHSTAT << 6) | 5))[0]
-    assert v == 0x21, f"CHSTAT 5 after the frame {v:#x}: want not full, count 1"
-    got = {0: [r0]}
-    for c in (0, 4):
-        got.setdefault(c, [])
-        while (await link.reply(1, cmd=STATUS << 6))[0] & (1 << c):
-            got[c].append((await link.reply(1, cmd=(READ << 6) | c))[0])
-    assert got[0] == da and got[4] == db, f"MOSI A {got[0]} B {got[4]}"
-    assert st & 0x22 == 0x22, f"STATUS during the frames {st:#x}: TX FIFOs not full"
-    mon.stop()
-    pads.stop()
+    r = mon.rows[mon.e]
+    assert (r["ur"], r["fc"]) == (0, 1), f"ch5 after the frame: UR {r['ur']} count {r['fc']}, want 0, 1"
+    got = {ch: await host_wait(dut, hl, ch, 3) for ch in (0, 4)}
+    assert got == {0: da, 4: db}, f"MOSI to the host {got}"
+    no_loss(hl, "two targets")
+    stop(task, mon, pads)
 
 
 @cocotb.test(skip=GL, timeout_time=3000, timeout_unit="sec")
 async def test_spi_uart_example(dut):
-    """ch_spi_uart.asm: an SPI frame, a UART byte in (uio1) and a UART byte out (uo4) at once."""
+    """ch_spi_uart.asm: an SPI frame, a UART byte in (uio1) and a UART byte out (uo4) at once.
+    UART TX: the core pushes into the idle channel at P; start bit on the pad at P + 2 (section 7)."""
     from test_chan import send_order, uart_send
-    pads, mon = await boot(dut, listing("ch_spi_uart.asm"), host_oe=0x1E, host_val=(1 << 2) | (1 << 1))
+    pads, mon, hl, task = await sboot(dut, listing("ch_spi_uart.asm"), [0xE4, 0x2D, 0x96],
+                                      host_oe=0x1E, host_val=(1 << 2) | (1 << 1))
     dut._mon = mon
-    link = Link(dut, pads, mon, 0x0F, 15, 6)
     await until_commit(dut, mon, is_ch(3), settle=6)
-    await link.write((WRITE << 6) | 1, [0xE4])
-    await link.write((WRITE << 6) | 1, [0x2D])
-    w = await link.write((WRITE << 6) | 3, [0x96])
-    tx_from = w + 3 + 2
     spi = cocotb.start_soon(spi_frame(dut, pads, mon, 0, [0x71, 0xB8], 3, 3, 8))
     await uart_send(dut, pads, 9, [0] + send_order(0x4B, 8, 0) + [1, 1], 16)
     miso = to_bytes(await spi)
     await tick(dut, 200)
     assert miso == [0xE4, 0x2D], f"SPI MISO {miso}"
-    got = {}
-    for c in (0, 2):
-        got[c] = []
-        while (await link.reply(1, cmd=STATUS << 6))[0] & (1 << c):
-            got[c].append((await link.reply(1, cmd=(READ << 6) | c))[0])
-    assert got == {0: [0x71, 0xB8], 2: [0x4B]}, f"host reads {got}"
-    # UART TX: the entry is there at S + 2; start bit at P + 2 (push into idle).
+    got = {c: await host_wait(dut, hl, c, n) for c, n in ((0, 2), (2, 1))}
+    assert got == {0: [0x71, 0xB8], 2: [0x4B]}, f"host bytes {got}"
+    no_loss(hl, "spi uart")
+    (p,) = mon.commits(push_of(3))
     frame = [0] + send_order(0x96, 8, 0) + [1]
     for k, bit in enumerate(frame):
-        e = tx_from + 2 + 16 * k
+        e = p + 2 + 16 * k
         assert mon.pad(e, 4) == bit and mon.pad(e + 15, 4) == bit, f"UART TX bit {k} at {e}: {mon.pad(e, 4)}"
-    assert mon.pad(tx_from + 1, 4) == 1, "UART TX start bit early"
-    mon.stop()
-    pads.stop()
+    assert mon.pad(p + 1, 4) == 1, "UART TX start bit early"
+    stop(task, mon, pads)
 
 
 @cocotb.test(skip=GL, timeout_time=3000, timeout_unit="sec")
 async def test_spi_target_multiframe(dut):
-    """D1 regression (one byte per frame). Host WRITE 1 = 0xB1, 0x4E, 0x07; frames with MOSI
+    """D1 regression (one byte per frame). Queue 0xB1, 0x4E, 0x07 (dmem); frames with MOSI
     0x5A, 0xC3, 0x81, 0x3C. The load point at the end of each frame only peeks, so CS high
-    loses nothing: MISO 0xB1, 0x4E, 0x07, 0xFF; CHSTAT 1 after each frame 0x22, 0x21, 0x20,
-    0x60 (UR at the first rise of frame 4); READ 0 x 4 = the MOSI bytes. Mode 0, mode 0 with
-    FB = 1 (SCK low 5), mode 1."""
+    loses nothing: MISO 0xB1, 0x4E, 0x07, 0xFF; ch1 (UR, count) after each frame (0, 2),
+    (0, 1), (0, 0), (1, 0) (UR at the first rise of frame 4); the host gets the MOSI bytes.
+    Mode 0, mode 0 with FB = 1 (SCK low 5), mode 1."""
     for mode, fb in ((0, False), (0, True), (1, False)):
         tag = f"mode {mode} FB {int(fb)}"
-        pads, mon = await boot(dut, target_src(mode, fb=fb), host_oe=0x1C, host_val=(1 << 2) | ((mode >> 1) << 3))
-        link = Link(dut, pads, mon, 0x00FF, 15, 6)
+        probes = {"ur": lambda: sig(chan(dut, 1), "ur"), "fc": lambda: sig(chan(dut, 1), "fc")}
+        pads, mon, hl, task = await sboot(dut, target_src(mode, fb=fb, nmiso=3), [0xB1, 0x4E, 0x07], probes,
+                                          host_oe=0x1C, host_val=(1 << 2) | ((mode >> 1) << 3))
         await until_commit(dut, mon, is_ch(3), settle=6)
-        for b in (0xB1, 0x4E, 0x07):
-            await link.write((WRITE << 6) | 1, [b])
-        await tick(dut, 6)
         got, st = [], []
         for m in MOSI_DATA:
             got += to_bytes(await spi_frame(dut, pads, mon, mode, [m], 3, 5 if fb else 3, 8))
             await tick(dut, 6)
-            st.append((await link.reply(1, cmd=(CHSTAT << 6) | 1))[0])
-        reads = [(await link.reply(1, cmd=(READ << 6) | 0))[0] for _ in range(4)]
+            st.append((mon.rows[mon.e]["ur"], mon.rows[mon.e]["fc"]))
+        reads = await host_wait(dut, hl, 0, 4)
         assert got == [0xB1, 0x4E, 0x07, 0xFF], f"{tag}: MISO {[hex(b) for b in got]}"
-        assert st == [0x22, 0x21, 0x20, 0x60], f"{tag}: CHSTAT {[hex(b) for b in st]}"
-        assert reads == MOSI_DATA, f"{tag}: READ {[hex(b) for b in reads]}"
-        mon.stop()
-        pads.stop()
+        assert st == [(0, 2), (0, 1), (0, 0), (1, 0)], f"{tag}: (UR, count) {st}"
+        assert reads == MOSI_DATA, f"{tag}: host {[hex(b) for b in reads]}"
+        no_loss(hl, tag)
+        stop(task, mon, pads)
+
+
+LATE_PUSH = """    LDI  R1, 1
+    LDI  R2, 0
+    LDI  R3, 0xC0        # WAIT type D on ch0 (the first MOSI byte), timeout 65,536
+    WAIT R1, R2, R3
+    LDI  R6, 4
+d:
+    DJNZ R6, d
+    LDI  R4, 0xA3
+    PUSH 1, R4, 0, 1
+    HALT"""
 
 
 @cocotb.test(skip=GL, timeout_time=2000, timeout_unit="sec")
 async def test_spi_target_late_push(dut):
-    """D1: FIFO = 0xB1 only. A 2-byte frame; the host entry 0xA3 lands after the load point of
-    byte 2 (which peeked an empty FIFO) and before the first MODE edge of byte 2. Byte 2 = 0xFF
-    (idle unit), UR = 1, and 0xA3 stays: CHSTAT 0x61. The next frame sends 0xA3 whole.
-    Load point: sampling edge 8, or with FB = 1 the opposite edge after it. Modes 0 and 1."""
+    """D1: queue = 0xB1 only. A 2-byte frame; the core pushes 0xA3 after the first MOSI byte
+    (WAIT type D on ch0), so it lands after the load point of byte 2 (which peeked an empty
+    queue) and before the first MODE edge of byte 2. Byte 2 = 0xFF (idle unit), UR = 1, and
+    0xA3 stays: (UR, count) = (1, 1). The next frame sends 0xA3 whole; UR stays until a CTL
+    clear: (1, 0). Load point: sampling edge 8, or with FB = 1 the opposite edge after it.
+    Modes 0 and 1."""
     for mode, fb in ((0, False), (0, True), (1, False)):
         tag = f"mode {mode} FB {int(fb)}"
-        pads, mon = await boot(dut, target_src(mode, fb=fb), host_oe=0x1C, host_val=1 << 2)
-        link = Link(dut, pads, mon, 0x00FF, 15, 6)
+        src = target_src(mode, fb=fb, nmiso=1)
+        assert src.rstrip().endswith("HALT")
+        src = src.rstrip()[:-len("HALT")].rstrip(" ") + LATE_PUSH + "\n"
+        probes = {"ur": lambda: sig(chan(dut, 1), "ur"), "fc": lambda: sig(chan(dut, 1), "fc")}
+        pads, mon, hl, task = await sboot(dut, src, [0xB1], probes, host_oe=0x1C, host_val=1 << 2)
         await until_commit(dut, mon, is_ch(3), settle=6)
-        await link.write((WRITE << 6) | 1, [0xB1])
-        await tick(dut, 6)
         set_uio(pads, CS, 0)
         await tick(dut, 8)
         got, entry = [], None
@@ -488,8 +519,9 @@ async def test_spi_target_late_push(dut):
                 load_pt = mon.e if fb else r
                 await tick(dut, 4 if fb else 2)
             if j == 7:
-                last = await link.write((WRITE << 6) | 1, [0xA3])
-                entry = last + 5                    # host entry at S + 2
+                while not mon.commits(push_of(1), after=r):
+                    await tick(dut)
+                (entry,) = mon.commits(push_of(1), after=r)   # flop entry at the commit edge P (2.1)
                 assert entry > load_pt + 3, f"{tag}: fixture: entry not after the load point"
                 while mon.e < entry + 1:
                     await tick(dut)
@@ -497,41 +529,34 @@ async def test_spi_target_late_push(dut):
         set_uio(pads, CS, 1)
         await tick(dut, 8)
         assert to_bytes(got) == [0xB1, 0xFF], f"{tag}: MISO {[hex(b) for b in to_bytes(got)]}, want 0xb1, 0xff"
-        v = (await link.reply(1, cmd=(CHSTAT << 6) | 1))[0]
-        assert v == 0x61, f"{tag}: CHSTAT {v:#x}: want UR, not full, count 1"
+        v = (mon.rows[mon.e]["ur"], mon.rows[mon.e]["fc"])
+        assert v == (1, 1), f"{tag}: (UR, count) {v}: want (1, 1)"
         bits = await spi_frame(dut, pads, mon, mode, [0x5C], 3, 3, 8)
         assert to_bytes(bits) == [0xA3], f"{tag}: next frame MISO {[hex(b) for b in to_bytes(bits)]}, want 0xa3 whole"
-        v = (await link.reply(1, cmd=(CHSTAT << 6) | 1))[0]
-        assert v == 0x20, f"{tag}: CHSTAT after the next frame {v:#x}"
-        mon.stop()
-        pads.stop()
+        v = (mon.rows[mon.e]["ur"], mon.rows[mon.e]["fc"])
+        assert v == (1, 0), f"{tag}: (UR, count) after the next frame {v}: want (1, 0)"
+        reads = await host_wait(dut, hl, 0, 3)
+        assert reads == [0x96, 0x3C, 0x5C], f"{tag}: host {[hex(b) for b in reads]}"
+        no_loss(hl, tag)
+        stop(task, mon, pads)
 
 
 @cocotb.test()
 async def test_spi_target_pads_only(dut):
-    """Gate-level safe: pads only, no internal handle. ch_spi_target.asm, mode 0, 6T: host
-    WRITE 1 x 2, a 2-byte frame, STATUS, READ 0 x 2. MISO is released with CS high."""
-    await reset(dut)
-    pads = Pads(dut)
-    pads.drive(host_oe=0x1C, host_val=1 << 2)
-    await load(dut, pads, asm(listing("ch_spi_target.asm")))
-    mon = Mon(dut, pads_only=True)
-    link = Link(dut, pads, mon, 0x00FF, 15, 6)
-    await tick(dut, 120)                        # setup: fixed wait, about 25 ops
+    """Gate-level safe: pads only, no internal handle. ch_spi_target.asm, mode 0, 6T: MISO
+    bytes from dmem, a 2-byte frame, the MOSI bytes at the host by the push link. MISO is
+    released with CS high."""
     tx, rx = [0xB1, 0x4E], [0x5A, 0xC3]
-    for b in tx:
-        await link.write((WRITE << 6) | 1, [b])
-    await tick(dut, 6)
+    pads, mon, hl, task = await sboot(dut, target_src(0, nmiso=2), tx, host_oe=0x1C, host_val=1 << 2,
+                                      pads_only=True)
+    await tick(dut, 160)                        # setup: fixed wait, about 30 ops
     assert mon.oe(mon.e, MISO) == 0, "MISO driven with CS high"
     miso = to_bytes(await spi_frame(dut, pads, mon, 0, rx, 3, 3, 8))
     await tick(dut, 8)
     assert miso == tx, f"MISO {[hex(b) for b in miso]}, want {[hex(b) for b in tx]}"
     assert mon.oe(mon.e, MISO) == 0, "MISO not released after CS rose"
-    st = (await link.reply(1, cmd=STATUS << 6))[0]
-    assert st & 3 == 3, f"STATUS {st:#x}: want ch0 not empty, ch1 not full"
-    got = [(await link.reply(1, cmd=(READ << 6) | 0))[0] for _ in rx]
-    assert got == rx, f"READ {[hex(b) for b in got]}, want {[hex(b) for b in rx]}"
-    st = (await link.reply(1, cmd=STATUS << 6))[0]
-    assert st & 1 == 0, f"STATUS {st:#x}: ch0 queue not empty after the reads"
-    mon.stop()
-    pads.stop()
+    await host_wait(dut, hl, 0, 2)
+    await tick(dut, 40)
+    assert host_bytes(hl, 0) == rx, f"host {[hex(b) for b in host_bytes(hl, 0)]}, want {[hex(b) for b in rx]}"
+    no_loss(hl, "pads only")
+    stop(task, mon, pads)

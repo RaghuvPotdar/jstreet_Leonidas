@@ -22,11 +22,9 @@ module tt_um_RaghuvPotdar_Leonidas (
     logic [7:0]  dmem_addr;
     logic        dmem_ren;
     logic [7:0]  dmem_dout;
-    logic [7:0]  rx_addr, rx_din, rx_dout;
-    logic        rx_men, rx_wen, rx_ren;
     logic        st_men, st_wen, st_ren;
     logic [7:0]  st_addr;
-    logic [39:0] st_din, st_dout;
+    logic [31:0] st_din, st_dout;
 
     // The host bus is asynchronous to clk. Strobe goes through 3 flops, the
     // byte through 2. A strobe that leaves 00 is reported as the OR of the two
@@ -35,7 +33,9 @@ module tt_um_RaghuvPotdar_Leonidas (
     // the next strobe. shortcut: assumes strobe pin skew < 1 clock.
     logic [1:0] strobe_s1, strobe_s2, strobe_s3;
     logic [7:0] byte_s1, byte_s2;
-    always_ff @(posedge clk) begin
+    // Asynchronous reset straight from the pin, no synchronizer: the tests release rst_n and
+    // strobe at the next edge, a 2-flop synchronizer would hold reset 2 clocks longer.
+    always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             strobe_s1 <= 2'b00;
             strobe_s2 <= 2'b00;
@@ -45,6 +45,8 @@ module tt_um_RaghuvPotdar_Leonidas (
             strobe_s2 <= strobe_s1;
             strobe_s3 <= strobe_s2;
         end
+    end
+    always_ff @(posedge clk) begin
         byte_s1 <= ui_in;
         byte_s2 <= byte_s1;
     end
@@ -88,29 +90,12 @@ module tt_um_RaghuvPotdar_Leonidas (
         .dmem_addr (dmem_addr),
         .dmem_ren  (dmem_ren),
         .dmem_rdata(dmem_dout),
-        .rx_addr   (rx_addr),
-        .rx_men    (rx_men),
-        .rx_wen    (rx_wen),
-        .rx_ren    (rx_ren),
-        .rx_din    (rx_din),
-        .rx_dout   (rx_dout),
         .st_men    (st_men),
         .st_wen    (st_wen),
         .st_ren    (st_ren),
         .st_addr   (st_addr),
         .st_din    (st_din),
         .st_dout   (st_dout)
-    );
-
-    // RX FIFO storage behind the head byte (instance path rxmem.sram).
-    rxmem rxmem (
-        .clk (clk),
-        .men (rx_men),
-        .wen (rx_wen),
-        .ren (rx_ren),
-        .addr(rx_addr),
-        .din (rx_din),
-        .dout(rx_dout)
     );
 
     // Shared RX store of the channels (instances chstore.lo, .hi).

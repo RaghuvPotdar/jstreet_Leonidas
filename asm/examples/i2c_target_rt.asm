@@ -1,38 +1,63 @@
 # I2C target at 7-bit address 0x50 with a live host reply.
-# Write 0xA0, D: the target ACKs, receives D with IN, and CAPs it.
-# Then repeated START, read 0xA1: the target ACKs and stretches SCL. The
-# host reads D through the pull handshake, puts the reply on ui_in, and
-# pulls READY (uio5) low. LDH loads the reply. ODO drives bit 7 while SCL
-# is still low, then SCL is released. Bits 6..0: wait for SCL high (JL
-# poll, so a rise right at the release is not missed), then low, then ODO.
-# After 8 bits SDA is released for the controller ACK/NACK.
-# If READY does not come before the DJNZ timeout, the reply is 0xFF.
+# Write 0xA0, D: the target ACKs and D goes to the host by the push link
+# (docs/channels.md section 6: uo[3:0], uio7, uio6). Then repeated START,
+# read 0xA1: the target ACKs and stretches SCL until the reply is there. The
+# host sends the reply on ch2. ch1 sends it on SDA, MSB first, one bit per SCL
+# fall. After 8 bits SDA is released for the controller ACK/NACK.
+# If the reply does not come within 4,096 clocks, the reply is 0xFF.
 # Address mismatch: no ACK, back to idle. The target never drives high.
 #
-# SDA=uio2, SCL=uio3, READY=uio5. IN shifts LSB first: rxp holds D
-# bit-reversed. Host pins (HCFG): data uo0..uo7, n=8. Strobe pin 15.
-# Request uio6. Program rules: host holds ui_in stable >= 2 clocks
-# before READY falls; the controller changes SDA only while SCL is low.
+# ch0 RX on SDA, samples on the SCL rise, 8 bits MSB first: D. The core starts
+#     it in the SCL low after the address ACK and stops it in idle.
+# ch1 TX on SDA, open drain, launches on the SCL fall, MSB first, IL = 1. The
+#     core starts it with SCL held low (bit 7 on SDA), and stops it after the
+#     8th fall.
+# ch2 RX from the host, core only (NB = 1): data ui_in[0], clock ui_in[1],
+#     either edge, 8 bits MSB first. Host: put a bit on ui_in[0], then toggle
+#     ui_in[1]; each level >= 2 clocks.
+#
+# SDA = uio2, SCL = uio3. Program rules: the controller changes SDA only
+# while SCL is low, except at START, repeated START and STOP. Host rule: one
+# reply of 8 bits for each D, sent before the timeout or not at all.
 .equ SDA, 0xAA
 .equ SCL, 0xBB
-.equ RDY, 0xDD
 .equ Z, 0x88
 
-    LDI  R1, 0xFF
-    LDI  R2, 0x00
-    LDI  R3, 0xF6
-    HCFG R1, R2, R3
+    LDI  R0, 0
+    LDI  R3, 0
+    LDI  R1, 0xBA        # CPIN SCL (11), DPIN SDA (10)
+    CFGA R1, R0, R3      # ch0
+    LDI  R2, 0x20
+    CFGA R1, R2, R3      # ch1
+    LDI  R1, 0x10        # CPIN ui_in1, DPIN ui_in0
+    LDI  R2, 0x40
+    CFGA R1, R2, R3      # ch2
+    LDI  R1, 0x67        # MODE rise, MSB first, N = 8
+    CFGB R1, R0, R3      # ch0 RX
+    LDI  R1, 0xE7        # MODE either edge, MSB first, N = 8
+    LDI  R3, 0x01        # NB = 1
+    CFGB R1, R2, R3      # ch2 RX, core only
+    LDI  R1, 0xA7        # MODE fall, MSB first, N = 8
+    LDI  R2, 0x39        # ch1, OD, IL = 1, TX
+    LDI  R3, 0
+    CFGB R1, R2, R3
+    LDI  R1, 0x04        # ch2
+    LDI  R2, 0x41        # start, link load
+    LDI  R3, 0x08        # link on, R = 4, W = 256
+    CTL  R1, R2, R3
     LDI  R1, SDA
     LDI  R2, SCL
-    LDI  R3, 1
-    LDI  R5, RDY
+    LDI  R3, 1           # also: ch0 mask, CTL start
+    LDI  R5, 2           # also: ch1 mask, CTL stop
     LDI  R7, Z
 
-idle:                       # START: SDA falls while SCL is high
-    JL   R1, idle
-    JL   R2, idle
+idle:
+    CTL  R3, R5          # stop ch0
+wt:                       # START: SDA falls while SCL is high
+    JL   R1, wt
+    JL   R2, wt
 sw:
-    JL   R2, idle
+    JL   R2, wt
     JL   R1, start
     JL   R7, sw
 
@@ -78,32 +103,25 @@ b1:
     INW  R2, R6, R3
     PSET R2, 0, R3          # hold SCL low
     REL  R1, R3
-    LDI  R6, 0
-rdy:
-    JL   R5, reply
-    DJNZ R6, rdy
-    REL  R2, R3             # timeout: SDA stays released, reply 0xFF
+    LDI  R4, 0x04           # WAIT mask: ch2
+    LDI  R6, 0x80           # type D (uv), timeout 4,096 clocks
+    WAIT R4, R0, R6
+    LDI  R4, 0xFF           # timeout: reply 0xFF
+    LDI  R6, 0x1E           # JC index 30: WTO
+    JC   R6, got            # WTO = 0: the reply is there
+    JL   R7, send
+got:
+    RCV  R4, 2, 0
+send:
+    PUSH 1, R4, 0, 1
+    CTL  R5, R3             # start ch1: bit 7 on SDA while SCL is still low
     LDI  R4, 8
-tmo:
-    JL   R2, tmo            # SCL high (the controller may wait on our release)
-    INW  R2, R6, R3         # SCL falls
-    DJNZ R4, tmo
-    JL   R7, ackc
-reply:
-    LDH
-    ODO  R1, R3             # bit 7 while SCL is still low
-    REL  R2, R3
-    LDI  R4, 7
+    REL  R2, R3             # release SCL
 tb:
     JL   R2, tb             # wait for SCL high, then for the fall
-    INW  R2, R6, R3
-    ODO  R1, R3             # bits 6..0 while SCL is low
+    INW  R2, R6, R3         # ch1 sends bits 6..0; after the 8th fall it releases SDA
     DJNZ R4, tb
-tb0:
-    JL   R2, tb0
-    INW  R2, R6, R3
-    REL  R1, R3
-ackc:
+    CTL  R5, R5             # stop ch1
     INW  R2, R6, R3         # controller ACK/NACK clock
     INW  R2, R6, R3
     JL   R7, idle
@@ -114,13 +132,12 @@ write:
     INW  R2, R6, R3
     INW  R2, R6, R3
     REL  R1, R3
+    CTL  R3, R3             # start ch0: the next 8 SCL rises are D
     LDI  R4, 8
 d:
     INW  R2, R6, R3
-    IN   R1, R0, R3
     INW  R2, R6, R3
     DJNZ R4, d
-    CAP  R0
     PSET R1, 0, R3          # ACK data
     INW  R2, R6, R3
     INW  R2, R6, R3

@@ -4,8 +4,8 @@
 # LSB first) per byte, B clocks per half period. MOSI uio4 (12): TX ch1, MISO uio5 (13):
 # RX ch0, both clocked from the SCK loopback and gated by CS low. MOSI launches on the
 # sampling edge (4 clocks after it at the pin), so MOSI setup = (2B - 4) clocks - t_out.
-# Rule: B >= 3 (section 1). MOSI bytes come from dmem[0..3]. MISO bytes go to the ch0
-# queue; the host reads them with READ 0 (link: data uo0..uo7, strobe uio7, toggle uio6).
+# Rule: B >= 3 (section 1). MOSI bytes come from dmem[0..3]. MISO bytes go to the host by
+# the push link (section 6: uo[3:0], uio7, uio6).
 # Mode: SCKU = 0x55 for CPOL 0 (first SCK edge rises), 0xAA for CPOL 1. SCKRS = CFGB Rs of
 # ch2: 0x41 (TX, IL = 0) for CPOL 0, 0x49 (IL = 1) for CPOL 1.
 # EDGE = the sampling edge: mode 0 rise (0x67), mode 1 fall (0xA7), mode 2 fall (0xA7),
@@ -14,10 +14,6 @@
 .equ SCKRS, 0x41
 .equ EDGE,  0x67
 .equ B,     3
-    LDI  R1, 0xFF
-    LDI  R2, 0x00
-    LDI  R3, 0xFE        # link: strobe pin 15, enable, toggle uio6
-    HLNK R1, R2, R3
     LDI  R5, 0xAA        # CS descriptor (pin 10)
     LDI  R6, 1
     PSET R5, 1, R6       # CS high
@@ -42,8 +38,9 @@
     LDI  R2, 0x00        # ch0, RX
     CFGB R1, R2, R3
     LDI  R1, 0x07
-    LDI  R2, 0x01
-    CTL  R1, R2          # start SCK, MOSI, MISO
+    LDI  R2, 0x41        # start SCK, MOSI, MISO, link load
+    LDI  R3, 0x08        # link on, R = 4, W = 256
+    CTL  R1, R2, R3
     LDI  R7, 0
     LDI  R6, 4
 m:

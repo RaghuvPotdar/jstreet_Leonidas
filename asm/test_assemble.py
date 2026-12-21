@@ -18,32 +18,17 @@ def test_edges_still_assemble():
     assert assemble("LDI R0, 255\nJL R0, 0\nx:\nDJNZ R1, x") == [0x00FF, 0x6000, 0x3102]
 
 
-# Hand-encoded from docs/isa.md bit layouts, not from the encoder functions.
-@pytest.mark.parametrize(
-    "src, word",
-    [
-        ("CAP R5", 0x9500),                  # 1001 0 101 00000000
-        ("SMP R6, R3", 0xAC18),              # 1010 110 000 011 000
-        ("HCFG R1, R2, R3", 0xB298),         # 1011 001 010 011 000
-        ("LDH", 0xC000),                     # 1100 000000000000
-        ("ODO R4, R7", 0xD9C0),              # 1101 100 111 000000
-    ],
-)
-def test_rx_opcodes(src, word):
-    assert assemble(src) == [word]
-
-
-@pytest.mark.parametrize("word", [0xE000])
+@pytest.mark.parametrize("word", [0x9000, 0xA000, 0xB000, 0xC000, 0xD000, 0xE000])
 def test_free_opcodes_have_no_mnemonic(word):
-    # 1110 stays a free no-op. 1111 is CH (docs/channels.md section 4).
+    # 1001..1110 are reserved no-ops (1001..1101 were the old RX ops). 1111 is CH (docs/channels.md section 4).
     import assemble as asm
 
     ops = {v for k, v in vars(asm).items() if k.startswith("OP_")}
     assert word >> 12 not in ops
 
 
-@pytest.mark.parametrize("src", ["CAP", "SMP R1", "HCFG R1, R2", "LDH R0", "ODO R1"])
-def test_rx_opcodes_reject_bad_arity(src):
+@pytest.mark.parametrize("src", ["CAP R5", "SMP R6, R3", "HCFG R1, R2, R3", "LDH", "ODO R4, R7", "HLNK R0, R1, R2"])
+def test_removed_mnemonics_reject(src):
     with pytest.raises(ValueError):
         assemble(src)
 
@@ -61,7 +46,6 @@ def test_rx_opcodes_reject_bad_arity(src):
         ("CTL R6, R1, R5", 0xFC6B),          # 1111 110 001 101 011 (Rd = link settings)
         ("WAIT R1, R2, R4", 0xF2A4),         # 1111 001 010 100 100
         ("RCV R3, 6, 1", 0xF795),            # 1111 011 110 01 0 101
-        ("HLNK R0, R1, R2", 0xF056),         # 1111 000 001 010 110
         ("JC R5, 0x12", 0x6B12),             # 0110 101 1 00010010
         ("x:\nJC R0, x", 0x6100),            # 0110 000 1 00000000
     ],
@@ -76,7 +60,7 @@ def test_jc_is_jl_with_bit8():
 
 @pytest.mark.parametrize(
     "src",
-    ["CFGA R1, R2", "CTL R1", "CTL R1, R2, R3, R4", "WAIT R1, R2", "HLNK R1", "PUSH 1, R2, 0", "RCV R1, 2",
+    ["CFGA R1, R2", "CTL R1", "CTL R1, R2, R3, R4", "WAIT R1, R2", "PUSH 1, R2, 0", "RCV R1, 2",
      "JC R1", "PUSH 8, R1, 0, 0", "PUSH 0, R1, 4, 0", "PUSH 0, R1, 0, 2", "RCV R1, 8, 0",
      "RCV R1, 0, 4", "JC R0, 256"],
 )

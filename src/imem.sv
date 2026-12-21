@@ -72,7 +72,7 @@ module imem (
       .A_BIST_BM  (16'h0000)
   );
 
-  always_ff @(posedge clk) begin
+  always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       strobe_q  <= IDLE;
       half      <= 1'b0;

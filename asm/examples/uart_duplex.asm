@@ -1,28 +1,27 @@
-# Full-duplex UART. TX: 0xB1 frames on uo1 (pin 1), repeated. RX: the
-# sampler (SMP) receives 8N1 on uio2 (pin 10) and puts each byte in rxp.
-# The host reads rxp with the pull handshake (docs/isa.md, host rules).
-# The program never branches on the status pins: TX timing does not
-# depend on RX. If the host is too slow, new bytes are dropped.
-#
-# Host pins (HCFG): data uo0, uo2..uo7 and uio3 (pin 11), n=8.
-# Strobe pin 12 (uio4). Request uio5 (pin 13). The host keeps uio2 high
-# (UART idle) from before the program starts.
-.equ TX, 0x11
+# Full-duplex UART. TX: 0xB1 frames on uo4 (pin 4) by the core, repeated.
+# RX: ch0, period mode with a start bit (SE = 1), IL = 1, B = BIT clocks per
+# bit, 8 bits LSB first, on uio2 (pin 10). Each byte goes to the host by the
+# push link (docs/channels.md section 6: uo[3:0], uio7, uio6).
+# The core never reads RX: TX timing does not depend on RX. A host that is
+# too slow fills the store (32 bytes); then the link reports a loss.
+# The host keeps uio2 high (UART idle) from before the program starts.
+.equ TX, 0x44
 .equ BIT, 16
-.equ RXSRC, 0x0A      # SMP source: Rp[3]=1, uio index 2
-.equ UMASK, 0xFD
-.equ IOMASK, 0x08
-.equ SR, 0xC5         # strobe pin 12, request uio5
 .equ Z, 0x88          # uio0 is low after the load: JL Z always jumps
 
-    LDI  R2, TX
     LDI  R3, BIT
-    LDI  R5, RXSRC
-    SMP  R5, R3
-    LDI  R4, UMASK
-    LDI  R6, IOMASK
-    LDI  R7, SR
-    HCFG R4, R6, R7
+    LDI  R1, 0x0A        # DPIN uio2 (10)
+    LDI  R2, 0x00        # ch0, no gate
+    CFGA R1, R2, R3
+    LDI  R1, 0x07        # period, LSB first, N = 8
+    LDI  R2, 0x0C        # ch0, IL = 1, SE = 1, RX
+    LDI  R4, 0
+    CFGB R1, R2, R4
+    LDI  R1, 0x01        # ch0
+    LDI  R2, 0x41        # start, link load
+    LDI  R4, 0x08        # link on, R = 4, W = 256
+    CTL  R1, R2, R4
+    LDI  R2, TX
     LDI  R7, Z
 top:
     LDI  R0, 0xB1

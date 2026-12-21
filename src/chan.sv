@@ -22,10 +22,9 @@ module chan (
     input  wire [7:0]  vd,
     input  wire        ctl,       // this channel is in the CTL mask
     input  wire [7:0]  ctl_v,     // CTL Rs
-    input  wire        push,      // one push per clock (core first, host later)
+    input  wire        push,      // core PUSH with l = 1 to this channel
     input  wire [31:0] push_d,
     input  wire        rcv,       // RCV of this channel: uv <- 0
-    input  wire        rd_clr,    // host CHSTAT: clear L (and UR)
     input  wire        qwr,       // the queue write of slot 0 is in this clock
     input  wire        qne,       // RX queue not empty
     input  wire        qfull,     // RX queue full and no ACK frees entries at this edge
@@ -35,7 +34,6 @@ module chan (
     input  wire        pbusy,     // a refill read takes the txstore port in this clock
     input  wire [31:0] rdat,      // txstore dout: the read granted at the last edge
     output logic       rreq,      // refill read request, from flops
-    output logic       tsw,       // a push in this clock must go to txstore
     output logic       twr,       // the push of this clock is written to txstore
     output logic       stl,       // stall_c: from flops only (2.1, used by U8)
     output logic [4:0] ta,        // txstore entry: read pointer (rreq) or write pointer
@@ -44,10 +42,7 @@ module chan (
     output logic       dir,
     output logic       nb,        // RX: core only, never stored or sent (6.3 ready)
     output logic [4:0] nm1,
-    output logic       lflag,
     output logic       lp,        // RX: a loss not yet reported (section 3)
-    output logic       ur,
-    output logic [5:0] fc,        // TX queue count 0..34 (2.1)
     output logic [5:0] ty,        // WAIT types: [0] D [1] E [2] A [3] I [4] F [5] RB
     output logic [29:0] jst,      // JC indices 0..29
     output logic       own,
@@ -73,6 +68,9 @@ module chan (
   logic        txd;        // TX: a data unit (not an idle unit) is shifting
   logic        pk, pki;    // TX clock mode: a unit is peeked (not popped); the peek saw an empty head
   logic        uv;
+  logic        tsw;        // a push in this clock must go to txstore
+  logic        lflag, ur;  // L and UR (JC, CTL clear)
+  logic [5:0]  fc;         // TX queue count 0..34 (2.1)
   logic        ls, rq;     // stopped by a loss; CTL start seen during ls (section 3.4)
   logic        gi;         // the last gate sample was inactive and lp was 0 in its clock (3.4)
   logic [1:0][31:0] f;     // TX flop entries
@@ -108,6 +106,9 @@ module chan (
   logic        ctl_ss, rsp, lpa, loss;
   logic        wi;
   logic [31:0] unit, head, idle_u;
+  logic        hb, sb;     // the one flop-entry bit and the one sh bit q_n can take in this clock
+  logic        cm1;        // clock modes: the MODE edge that commits a peeked unit
+  logic        hsel;       // fr_n where hb is used
 
   // Bit j of the unit that is sent j-th (MSB first sends bit N-1 first).
   function automatic logic txbit(input logic [31:0] w, input logic [5:0] j,
@@ -133,6 +134,12 @@ module chan (
   assign fne   = ff != 2'd0;           // the peek, the period load and PD use the flop head only
   assign head  = f[fr];
   assign idle_u = il ? 32'hFFFF_FFFF : 32'h0000_0000;
+  // Each TX branch below reads bit 0 of f[fr_n] (inactive, peek, load) or bit 1 of head (commit, N > 1),
+  // and sh bit k or bit 0 (SE start phase): one mux each. A bit of idle_u is il.
+  assign cm1   = act && mode != 2'b00 && st && pk && medge;
+  assign hsel  = fr ^ (cm1 && n == 6'd1 && !pki && fne);
+  assign hb    = txbit(f[hsel], {5'd0, cm1 && n != 6'd1}, msb, nm1);
+  assign sb    = txbit(sh, (mode == 2'b00 && se && ph == 2'd0) ? 6'd0 : k, msb, nm1);
 
   assign slot0 = f[0];
   assign fc    = {4'd0, ff} + {5'd0, rif} + sc;
@@ -185,10 +192,6 @@ module chan (
       uv_n = 1'b0;
     if (ctl && ctl_v[2]) begin
       uv_n = 1'b0; lflag_n = 1'b0; ur_n = 1'b0;
-    end
-    if (rd_clr) begin
-      lflag_n = 1'b0;
-      if (dir) ur_n = 1'b0;
     end
 
     // RX queue write, or store full: the unit in pv is dropped (cause 1).
@@ -284,7 +287,7 @@ module chan (
         pk_n  = 1'b0;                    // a peeked unit stays in the TX queue
         k_n   = 6'd0;
         ph_n  = 2'd0;
-        q_n   = (pd && mode != 2'b00 && fne) ? txbit(head, 6'd0, msb, nm1) : il;
+        q_n   = (pd && mode != 2'b00 && fne) ? hb : il;
       end else if (mode != 2'b00) begin
         // Clock modes. A load point (activation, the N-th MODE edge, the FB opposite
         // edge) only peeks: q = bit 0 of the head, or IL if the FIFO is empty.
@@ -304,7 +307,7 @@ module chan (
               ur_n  = 1'b1;
             end
             if (n != 6'd1) begin
-              q_n = txbit(sh_n, 6'd1, msb, nm1);
+              q_n = (!pki && fne) ? hb : il;  // sh_n: head or idle_u
               k_n = 6'd2;
             end else if (fb)
               k_n = 6'd2;                // FB: this was the N-th MODE edge
@@ -314,7 +317,7 @@ module chan (
         end else if (st) begin
           if (k < n) begin
             if (medge) begin
-              q_n = txbit(sh, k, msb, nm1);
+              q_n = sb;
               k_n = k + 6'd1;
             end
           end else if (!fb) begin
@@ -330,7 +333,7 @@ module chan (
           pki_n = ff_n == 2'd0;          // a later PUSH or a refill landing here does not fill this unit
           txd_n = 1'b0;
           k_n   = 6'd1;
-          q_n   = (ff_n != 2'd0) ? txbit(f[fr_n], 6'd0, msb, nm1) : il;
+          q_n   = (ff_n != 2'd0) ? hb : il;   // hb = bit 0 of f[fr_n]
         end
       end else if (!st) begin
         load = !se || fne;               // period activation is a load point
@@ -340,17 +343,17 @@ module chan (
         t_n = bm1;
         if (!se) begin
           if (k != n) begin
-            q_n = txbit(sh, k, msb, nm1);
+            q_n = sb;
             k_n = k + 6'd1;
           end else
             load = 1'b1;
         end else if (ph == 2'd0) begin
-          q_n  = txbit(sh, 6'd0, msb, nm1);
+          q_n  = sb;
           k_n  = 6'd1;
           ph_n = 2'd1;
         end else if (ph == 2'd1) begin
           if (k != n) begin
-            q_n = txbit(sh, k, msb, nm1);
+            q_n = sb;
             k_n = k + 6'd1;
           end else begin
             q_n  = il;                   // stop bit
@@ -382,7 +385,7 @@ module chan (
           ph_n = 2'd0;
           k_n  = 6'd0;
         end else begin
-          q_n = txbit(sh_n, 6'd0, msb, nm1);
+          q_n = fne ? hb : il;           // sh_n: head or idle_u
           k_n = 6'd1;
         end
       end
@@ -456,8 +459,20 @@ module chan (
     end
   end
 
-  always_ff @(posedge clk) begin
-    if (!rst_n || !running) begin
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      // Channels are cleared while the core is not running.
+      dir <= 1'b0; dpin <= 4'd0; mode <= 2'b00; cpin <= 4'd0; b <= 8'h00; e <= 3'd0;
+      se <= 1'b0; il <= 1'b0; ge <= 1'b0; gpol <= 1'b0; gpin <= 4'd0;
+      nm1 <= 5'd0; msb <= 1'b0; od <= 1'b0; nb <= 1'b0; pd <= 1'b0;
+      rs <= 1'b0; rv <= 1'b0; fb <= 1'b0;
+      run <= 1'b0; k <= 6'd0; t <= 15'd0; ph <= 2'd0; sh <= 32'h0; q <= 1'b0;
+      cprev <= 1'b0; dprev <= 1'b0; st <= 1'b0; txd <= 1'b0; uv <= 1'b0;
+      pk <= 1'b0; pki <= 1'b0;
+      pv <= 1'b0; lp <= 1'b0; ls <= 1'b0; rq <= 1'b0; gi <= 1'b0; lflag <= 1'b0; ur <= 1'b0;
+      for (int i = 0; i < 2; i++) f[i] <= 32'h0;
+      fr <= 1'b0; ff <= 2'd0; sc <= 6'd0; tr <= 5'd0; rif <= 1'b0;
+    end else if (!running) begin
       // Channels are cleared while the core is not running.
       dir <= 1'b0; dpin <= 4'd0; mode <= 2'b00; cpin <= 4'd0; b <= 8'h00; e <= 3'd0;
       se <= 1'b0; il <= 1'b0; ge <= 1'b0; gpol <= 1'b0; gpin <= 4'd0;

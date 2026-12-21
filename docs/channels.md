@@ -2,9 +2,9 @@
 
 Generic I/O channels. A channel moves bits between a pin and a queue. The program sets the timing, the gate and the width. No op, field or name is specific to a protocol.
 
-Status: approved spec for phase 1 (channels + SPI). It becomes silicon only after the phase 1 tests pass. [isa.md](isa.md) stays the reference for the existing ops. `HCFG`/`HRDY`, `SMP`, `CAP`, `LDH`, `ODO` and the old RX FIFO do not change. Later, when channels pass, those ops are compressed (mostly deleted).
+Status: approved spec for phase 1 (channels + SPI). It becomes silicon only after the phase 1 tests pass. [isa.md](isa.md) stays the reference for the existing ops. `HCFG`/`HRDY`, `SMP`, `CAP`, `LDH`, `ODO`, the old RX FIFO (`rxmem`) and the old command link (`HLNK`, READ/WRITE/STATUS/CHSTAT) are removed (U9): opcodes `1001`–`1101` and CH fn 110 are reserved no-ops.
 
-RXPHASE1 (owner approved 2026-12-20) changes the receive path, the TX queue and the host link. This file is the current spec. The design log is [rxphase1.md](rxphase1.md). Each changed section starts with a status line that names its build unit (U1 to U10). U1 (B exponent, minimum B, relock rule) is built. The other units are not built yet.
+RXPHASE1 (owner approved 2026-12-20) changes the receive path, the TX queue and the host link. This file is the current spec. The design log is [rxphase1.md](rxphase1.md). Each changed section starts with a status line that names its build unit (U1 to U10). U1 to U7, U9 and U10 are built. U8 (the `PUSH` stall) is not built yet.
 
 Owner decisions (2026-12-19 and 2026-12-20) are in this file. Points marked **rule** are program or host rules: hardware does not check them.
 
@@ -42,7 +42,6 @@ Whose problem: **chip** = this design. **protocol** = the bus standard. **host**
 | RXPHASE1. A flipped bit between chip and host is not detected | No checksum. | chip | Accept. Wires are short. |
 | RXPHASE1. `PUSH` to a TX queue that never drains stalls the core forever | The stall has no timeout. A stopped channel, or a controller that stops clocking, never pops. | user | Do a `WAIT` type D with a timeout first. |
 | RXPHASE1. TX underrun (idle unit, UR) | Queue head empty at the load point: the program is late, or the refill is late because a TX unit took < 10 clocks. | user | Push earlier. Keep each TX unit ≥ 10 clocks. |
-| Old `HCFG` path and new link enabled together | Both drive host pins. Old wins on its pads. | user | **Rule:** enable one at a time. |
 | NCH > 8: will not work with this encoding | Channel fields are 3 bits. | chip | Revise the encoding. `CTL` Rs[7] is reserved for this. |
 | JC cannot test unit bits 23..31 | JC index space is 5 bits. | chip | Use RCV. Later: a wider JC. |
 | JC sees status one clock late | JC is registered (Plan B) for 60 MHz timing. | chip | Section 4 gives the exact visibility (approved 2026-12-19). |
@@ -127,7 +126,7 @@ A unit that is not complete is never stored or delivered. The old meta bits P an
 
 ### 2.1 TX queue
 
-Status: built (U7): txstore = 1 × `RM_IHPSG13_1P_256x32_c2_bm_bist` (`datapath.chans.txstore`), flops, refill, flush, count, `stall_c`. Not built yet: the `PUSH` stall (U8). Until U8, a `PUSH` in a `stall_c` case is dropped and sets L, and an old-link host WRITE waits for the port.
+Status: built (U7): txstore = 1 × `RM_IHPSG13_1P_256x32_c2_bm_bist` (`datapath.chans.txstore`), flops, refill, flush, count, `stall_c`. Not built yet: the `PUSH` stall (U8). Until U8, a `PUSH` in a `stall_c` case is dropped and sets L.
 
 - **Storage.** txstore = 1 × `RM_IHPSG13_1P_256x32_c2_bm_bist`. If the GDS flow rejects it, the fallback is 2 × `RM_IHPSG13_1P_256x16_c2_bm_bist`, with no change in behavior. One port, 1-clock read, address {c, ptr}, 32 entries per channel. Each TX channel has 2 flop entries in front. count (0..34) = flop entries + reads in flight + SRAM entries.
 - **Head.** The TX peek, the period load and `PD` use the flop head only. count is used only for `WAIT` types D, F, E and for the `PUSH` stall.
@@ -147,9 +146,9 @@ Status: built (U7): txstore = 1 × `RM_IHPSG13_1P_256x32_c2_bm_bist` (`datapath.
 
 ## 3. RX store, loss, restart
 
-Status: built (U3, U4) on the store side; the link that drives it is U5/U6. U4: store port priority, qw/qr/qc freed only at the ACK, store full with an ACK at the same edge, the CFG drop with f (same-edge start and ACK rules), the units and loss of a message from the flops (3.3) and ready (6.3). The link inputs (start, ACK, read) are tied inactive in chans.sv and forced by the tests until U5/U6. The old host READ is a shim (a read plus an ACK of 1 unit at the READ edge) until U9. chstore.meta is removed; chstore.lo and chstore.hi are built.
+Status: built (U3, U4) on the store side; the link that drives it is U5/U6. U4: store port priority, qw/qr/qc freed only at the ACK, store full with an ACK at the same edge, the CFG drop with f (same-edge start and ACK rules), the units and loss of a message from the flops (3.3) and ready (6.3). The link inputs (start, ACK, read) are tied inactive in chans.sv and forced by the tests until U5/U6. chstore.meta is removed; chstore.lo and chstore.hi are built.
 
-**Macros.** chstore.lo, chstore.hi = 2 × `RM_IHPSG13_1P_256x16_c2_bm_bist` (data [31:0]), src/chstore.sv. chstore.meta (256x8) is removed: every stored unit has the channel's current N, because CFGA/CFGB drop unsent units. One port, 1-clock read like `rxmem`. The old `rxmem` stays. The RTL supports NBANK = 1 only (a simulation check stops on other values). Owner decision: SRAM size is not limited; raise NBANK (or move to a larger macro once its sg13cmos5l LEF is confirmed) after the first GDS build.
+**Macros.** chstore.lo, chstore.hi = 2 × `RM_IHPSG13_1P_256x16_c2_bm_bist` (data [31:0]), src/chstore.sv. chstore.meta (256x8) is removed: every stored unit has the channel's current N, because CFGA/CFGB drop unsent units. One port, 1-clock read. The RTL supports NBANK = 1 only (a simulation check stops on other values). Owner decision: SRAM size is not limited; raise NBANK (or move to a larger macro once its sg13cmos5l LEF is confirmed) after the first GDS build.
 
 **Address.** {c, ptr}, 32 entries per channel (256·NBANK/NCH at NBANK = 1, NCH = 8).
 
@@ -188,7 +187,7 @@ A false start is not a loss. `CTL` stop or restart in the middle of a unit drops
 
 ## 4. ISA
 
-Status: `CTL Rp,Rs,Rd` link load (enable, rate, W stored) and the read set 1111 are built (U5). Not built yet: fn 110 removal (U9; fn 110 is still the old `HLNK`), the `PUSH` stall (U8). `PUSH` into the TX queue and the TX `WAIT` types D, E, F on the count are built (U7). The CFG store drop is built (U4). The CFGB B exponent (E) is built (U1).
+Status: `CTL Rp,Rs,Rd` link load (enable, rate, W stored) and the read set 1111 are built (U5). fn 110 is a reserved no-op (U9). Not built yet: the `PUSH` stall (U8). `PUSH` into the TX queue and the TX `WAIT` types D, E, F on the count are built (U7). The CFG store drop is built (U4). The CFGB B exponent (E) is built (U1).
 
 **`1111` CH.** `[11:9] a`, `[8:6] b`, `[5:3] c`, `[2:0] fn`. Non-timed (LDI path). WAIT stalls. `PUSH` with l = 1 can stall (2.1).
 
@@ -196,7 +195,7 @@ Status: `CTL Rp,Rs,Rd` link load (enable, rate, W stored) and the read set 1111 
 |---|---|---|---|---|---|
 | 000 | `CFGA Rp,Rs,Rd` | Rp | Rs | Rd | Rp[3:0] DPIN, Rp[7:4] CPIN. Rs[3:0] GPIN, Rs[4] GE, Rs[7:5] c. Rd = B mantissa (0 = 256). Channel c stops. TX queue (2.1), pv, uv, k, L, UR, RB clear. Store pointers, lp, ls and rq as in 3.5. |
 | 001 | `CFGB Rp,Rs,Rd` | Rp | Rs | Rd | Rp[4:0] N-1, Rp[5] MSB, Rp[7:6] MODE. Rs[0] DIR, Rs[1] GPOL, Rs[2] SE, Rs[3] IL, Rs[4] OD, Rs[7:5] c. Rd[0] NB, Rd[1] PD, Rd[2] RS, Rd[3] RV, Rd[4] FB, Rd[7:5] E, B exponent: B = mantissa << E. Old listings have E = 0, unchanged. Same clear as CFGA. |
-| 010 | `PUSH c,Rs,b,l` | c | Rs | [5:4] b, [3] l | Byte b of the shared staging register ← Rs. l = 1: push staging as one entry into channel c's TX queue, then clear staging. Full TX queue: the `PUSH` stalls (2.1). It never drops. Until U8: a `PUSH` in a `stall_c` case (count 34, or the entry must go to txstore and a refill read takes the port) is dropped and sets L. RX channel: ignored, no stall. Rs forwards like CAP. |
+| 010 | `PUSH c,Rs,b,l` | c | Rs | [5:4] b, [3] l | Byte b of the shared staging register ← Rs. l = 1: push staging as one entry into channel c's TX queue, then clear staging. Full TX queue: the `PUSH` stalls (2.1). It never drops. Until U8: a `PUSH` in a `stall_c` case (count 34, or the entry must go to txstore and a refill read takes the port) is dropped and sets L. RX channel: ignored, no stall. Rs is forwarded (section 4, Rs forwarding). |
 | 011 | `CTL Rp,Rs,Rd` | Rp | Rs | Rd | Rp = channel mask. Rs[0] start (start on a running channel = restart), [1] stop (stop wins), [2] clear uv, L, UR, RB, [3] flush the TX queue, [4] RV ← Rs[5], [6] link load, [7] reserved, 0. All channels in the mask act in one clock. Rs[6] = 1: load the link settings from Rd (below). Rs[6] = 0: the link does not change and Rd is ignored. The channel actions and the link load take effect at the same commit edge C. `CTL Rp,Rs` is still valid in the assembler (Rd field 000). |
 | 100 | `WAIT Rp,Rs,Rd` | Rp | Rs | Rd | Wait until any channel in Rp meets type Rd[2:0], or any channel in Rs meets type Rd[5:3], or the timeout ends. Rd[7:6] timeout: 00 none, 01 256, 10 4,096, 11 65,536 clocks. |
 | 101 | `RCV Rn,c,b` | Rn | c | [5:4] b, [3] 0 | Rn ← byte b of slot 0. uv ← 0. Writes the RF on the 1W port. |
@@ -237,11 +236,11 @@ Masks and types latch at commit. A condition already true at commit: no stall. W
 
 **JC visibility rule (phase 1, `test_jc_visibility`; approved 2026-12-19).** A JC commits at edge Y (the end of its decode clock, the same edge at which a JL would commit). In that clock the bit is selected from the status flops as they are after edge Y-1, and is registered at Y. An op or channel event that changes a status flop at edge X is visible to the JC if and only if X ≤ Y-1. So an op that commits just before the JC (at Y-1, for example `RCV` or `CTL`) is visible, and a unit done at X = Y is not. In the clock after Y the JC issues its target (bit 0) or the next address (bit 1). Cost (`test_jc_cost`): in a stream the next op commits at Y + 2 (JL: Y + 1) and the stream continues; not streaming, at Y + 3 (JL: Y + 2).
 
-**Rs forwarding.** All CH ops read Rs at [8:6] with the same forwarding as `CAP` (`IN` sample in the same clock, a deferred `IN` write, an `OUTM` refill). This includes the Rs mask of `WAIT`. Rp and Rd are not forwarded (same as other ops).
+**Rs forwarding.** All CH ops read Rs at [8:6] with forwarding (`IN` sample in the same clock, a deferred `IN` write, an `OUTM` refill). This includes the Rs mask of `WAIT`. Rp and Rd are not forwarded (same as other ops).
 
 **Registers in flight.** No op uses a stale register. If Rp, Rd or a pointer is the target of an `IN` or an `OUTM` refill that has not landed, the op waits in hardware and then uses the new value ([isa.md](isa.md), Register file, Interlock; owner decision 2026-12-20). A forwarded Rs does not wait.
 
-**Fetch.** CH ops keep the stream and hide like CAP. WAIT uses the INW stall: it buffers the next word, wakes with hold_n ← 1, and stops the stream. A `PUSH` stall uses the `do_wait` path (2.1).
+**Fetch.** CH ops keep the stream and hide like `LDI`. WAIT uses the INW stall: it buffers the next word, wakes with hold_n ← 1, and stops the stream. A `PUSH` stall uses the `do_wait` path (2.1).
 
 **Full channel config.** CFGA + CFGB + at most 6 LDI. One CTL starts any set of channels in the same clock.
 
@@ -278,7 +277,7 @@ Status: Host link start, transfers, last toggle, busy, ACK window and quiet time
 
 ## 6. Host link
 
-Status: 6.1, 6.2, 6.3 and 6.4 are built (U5, U6, `src/hlink.sv`): ACK, seq, busy resend, timeout, the 3-send give-up and a link load during a message. Host model built (U10). The old command link (fn 110) is still in the RTL until U9.
+Status: 6.1, 6.2, 6.3 and 6.4 are built (U5, U6, `src/hlink.sv`): ACK, seq, busy resend, timeout, the 3-send give-up and a link load during a message. Host model built (U10). The old command link is removed (U9).
 
 The chip pushes, the host never asks. The host commands READ, WRITE, STATUS and CHSTAT, the link mask, strobe and toggle fields, and the link valid rules are removed. The link settings come from `CTL` with Rs[6] = 1 (section 4).
 
@@ -290,7 +289,7 @@ The chip pushes, the host never asks. The host commands READ, WRITE, STATUS and 
 | uio[7] | chip -> host | Toggles once per transfer. oe = 1 only while the link is enabled. Level 0 at enable. A link load that keeps the link enabled keeps the level (no toggle). |
 | uio[6] | host -> chip, oe = 0 | Low = ready. A rise in the ACK window = ACK. High = busy. The host must drive it from reset. |
 
-The pins are dedicated while the link is enabled. Pad priority: old HCFG > link > ch0..ch7 > core. Old HCFG and the link are not on together: program rule. The first edge after enable can look like a toggle to a host with a pull-up on uio[7]; the host drops it by its silence limit (the quiet time W > S_h covers it).
+The pins are dedicated while the link is enabled. Pad priority: link > ch0..ch7 > core. The first edge after enable can look like a toggle to a host with a pull-up on uio[7]; the host drops it by its silence limit (the quiet time W > S_h covers it).
 
 **6.2 Message:**
 
@@ -335,9 +334,9 @@ The pins are dedicated while the link is enabled. Pad priority: old HCFG > link 
 
 ## 7. Pins
 
-Status: The link rows are built (U5). Old `HLNK` (fn 110, until U9) is above the push link; they are not on together.
+Status: The link rows are built (U5).
 
-**Pad priority (no checks):** old HCFG overlay > link > ch0 > ... > ch7 > core. Selects and values come from flops. Core writes to an owned pad update the core state and show again on release.
+**Pad priority (no checks):** link > ch0 > ... > ch7 > core. Selects and values come from flops. Core writes to an owned pad update the core state and show again on release.
 
 | Role | Pins | Rule |
 |---|---|---|
@@ -352,7 +351,7 @@ Channels are cleared while !running. They own nothing during the load. HALT does
 
 ## 8. Examples
 
-Status: RXPHASE1 spec, not built yet (unit U9): the examples get their TX data from dmem by `LD` + `PUSH` and send RX data to the host by the link.
+Status: built (U9): the examples get their TX data from dmem by `LD` + `PUSH` and send RX data to the host by the link (R = 4, W = 256). The RX Stage 1 listings `uart_duplex.asm`, `spi_duplex.asm`, `spi_target_rx.asm`, `i2c_read.asm`, `i2c_target_burst.asm` and `i2c_target_rt.asm` are ported the same way (`test/test_hlink.py`). `i2c_target_rt.asm` takes the live host reply on an RX channel (ui_in[0] data, ui_in[1] clock, either edge, MSB first), because the link only pushes.
 
 Phase 1 delivers assembled and simulated versions of:
 1. SPI target, mode 0, full duplex (CS uio2, SCK uio3, MOSI uio4, MISO uio5).
@@ -362,14 +361,14 @@ Phase 1 delivers assembled and simulated versions of:
 
 ## 9. Phase 1 test plan (channels + SPI)
 
-Status: RXPHASE1 spec, not built yet (units U9, U10). The RXPHASE1 checks are in section 10.
+Status: built (U9, U10). The RXPHASE1 checks are in section 10.
 
 Each test checks exact edges, uses non-reset data, and states its failure reason.
 - **Channel:** CFGA/CFGB fields and clear. Every MODE. N = 1, 7, 8, 9, 16, 31, 32. LSB/MSB first. Seen width 1 and 2 at every phase. Gate on/off, CTL stop drops the bits of a unit not done, edge in the gate-change clock. TX launch timing, PD, FB, underrun. Period lattice; one CTL starts three channels aligned. RX period B = 6, 8, 255, 0 and B = 32,768; relock with a sender ±2% off. Flush.
 - **Ops:** WAIT every type, both masks, every timeout exact, WTO, wake latency, stream stop. JC all 32 indices, Plan B visibility rule, index 31. RCV and PUSH every byte index.
 - **Pads:** every priority pair on uo and uio. OD on uio. OD on uo is push-pull. Nothing driven before start.
 - **SPI:** target modes 0 to 3, full duplex, ±1 clock skew per pin: 6T passes, 5T passes without skew and is only reported with skew (SCK 1 clock late fails), 4T expected failure (MISO one sample late). CS lead 5 passes, 3 fails (shared); PD passes. CS rise mid-byte gives a loss (cause 2) and releases MISO. Foreign CS traffic ignored. FB core reply in byte k+1 at SCK high ≥ 9. Controller modes 0 to 3: B = 3 passes, B = 2 expected setup failure. Two SPI targets and the host at once.
-- **Regression:** every existing test and listing passes unchanged, except the tests that RXPHASE1 makes obsolete: all of test_hlink.py; in test_chan.py test_rx_gate_partial (becomes a loss), test_fifo_full_flush (drop becomes a stall), test_store_queue_full, test_chstat_loss_empty_queue, test_pad_priority_link_hcfg (rewrite); in test_spi_ch.py every READ/WRITE use and test_spi_target_partial_and_foreign (becomes a loss).
+- **Regression:** every existing test and listing passes unchanged, except the tests that RXPHASE1 makes obsolete: the old link tests of test_hlink.py and the RX Stage 1 tests of test_rx.py (removed ops); in test_chan.py test_rx_gate_partial (becomes a loss), test_fifo_full_flush (drop becomes a stall), test_store_queue_full (on the push link), test_chstat_loss_empty_queue (removed), test_pad_priority_link_hcfg (now test_pad_priority_link); in test_spi_ch.py every READ/WRITE use (now dmem and the push link) and test_spi_target_partial_and_foreign (becomes a loss).
 
 Phase 1 files: `src/chan.sv` (one channel), `src/chans.sv` (channels, queues, staging, pad overlay), `src/chstore.sv`, `src/txstore.sv` (new), `src/hlink.sv` (new, host link), `src/datapath.sv` (`PUSH` stall), `test/chtb.py` (bench and host model), `test/test_chan.py` (Channel, Store, Ops, Pads), `test/test_spi_ch.py` (SPI and the section 8 listings `asm/examples/ch_spi_target.asm`, `ch_spi_fb_reply.asm`, `ch_spi_controller.asm`, `ch_spi_uart.asm`). Not built in phase 1: the response slot (RS, RV, RB; phase 3).
 

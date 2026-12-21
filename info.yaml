@@ -22,7 +22,6 @@ project:
     - "sram_256x8.sv"
     - "imem.sv"
     - "dmem.sv"
-    - "rxmem.sv"
     - "chstore.sv"
     - "hlink.sv"
     - "rf.sv"

@@ -32,8 +32,17 @@ module rf (
   assign rdata_s = mem[raddr_s];
   assign rdata_d = mem[raddr_d];
 
-  always_ff @(posedge clk) begin
-    if (!rst_n || clear) begin
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      mem[0] <= 8'h00;
+      mem[1] <= 8'h00;
+      mem[2] <= 8'h00;
+      mem[3] <= 8'h00;
+      mem[4] <= 8'h00;
+      mem[5] <= 8'h00;
+      mem[6] <= 8'h00;
+      mem[7] <= 8'h00;
+    end else if (clear) begin
       mem[0] <= 8'h00;
       mem[1] <= 8'h00;
       mem[2] <= 8'h00;

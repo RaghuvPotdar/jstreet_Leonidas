@@ -3,12 +3,10 @@
 # SPI target as example 1: CS uio2, SCK uio3, MOSI uio4 -> ch0, MISO uio5 <- ch1.
 # UART RX ch2 on uio1 (pin 9), UART TX ch3 on uo4 (pin 4): period channels, SE = 1,
 # IL = 1, B = 16 clocks per bit, 8 bits LSB first.
-# Host link: data uo0..uo3 (n = 4), strobe uio7 (15), toggle uio6.
-# Host: READ 0 (MOSI byte), READ 2 (UART byte), WRITE 1 (MISO byte), WRITE 3 (UART byte).
-    LDI  R1, 0x0F        # link mask uo0..uo3
-    LDI  R2, 0x00
-    LDI  R3, 0xFE
-    HLNK R1, R2, R3
+# MOSI (ch0) and UART RX (ch2) bytes go to the host by the push link (section 6: uo[3:0],
+# uio7, uio6). MISO bytes: dmem[0 .. NMISO - 1], pushed before the start. UART TX byte:
+# dmem[NMISO], pushed after the start (a push into idle starts the frame at once).
+.equ NMISO, 2
     LDI  R3, 0
     LDI  R1, 0xBC
     LDI  R2, 0x1A
@@ -35,7 +33,16 @@
     CFGB R1, R2, R3
     LDI  R2, 0x6D        # ch3, IL = 1, SE = 1, TX
     CFGB R1, R2, R3
+    LDI  R7, 0
+    LDI  R6, NMISO
+m:
+    LD   R4, [R7]        # MISO bytes into the ch1 queue
+    PUSH 1, R4, 0, 1
+    DJNZ R6, m
     LDI  R1, 0x0F
-    LDI  R2, 0x01
-    CTL  R1, R2
+    LDI  R2, 0x41        # start ch0..ch3, link load
+    LDI  R3, 0x08        # link on, R = 4, W = 256
+    CTL  R1, R2, R3
+    LD   R4, [R7]        # the UART TX byte
+    PUSH 3, R4, 0, 1
     HALT

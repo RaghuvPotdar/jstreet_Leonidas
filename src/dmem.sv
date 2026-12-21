@@ -58,7 +58,7 @@ module dmem (
       .A_BIST_BM  (8'h00)
   );
 
-  always_ff @(posedge clk) begin
+  always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       strobe_q <= IDLE;
       wptr     <= 8'h00;

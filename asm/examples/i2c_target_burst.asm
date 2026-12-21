@@ -1,51 +1,63 @@
 # I2C target at 7-bit address 0x50, multi-byte write.
-# Write 0xA0, D1..DN: the target ACKs the address and each data byte, and
-# CAPs each byte into the RX FIFO. The host reads the bytes with the pull
-# handshake. STOP or a repeated START ends the write. After a repeated
-# START the target decodes the next address. An address mismatch or a
-# read (0xA1) gets no ACK and the target goes back to idle. The target
+# Write 0xA0, D1..DN: the target ACKs the address and each data byte. Each
+# data byte goes to the host by the push link (docs/channels.md section 6:
+# uo[3:0], uio7, uio6). STOP or a repeated START ends the write. After a
+# repeated START the target decodes the next address. An address mismatch or
+# a read (0xA1) gets no ACK and the target goes back to idle. The target
 # never drives high and never stretches SCL.
 #
-# Bit 7 of each byte: sample SDA at the SCL rise. Then poll SCL and SDA
-# while SCL is high. SCL falls first: data bit. SDA changes and SCL is
-# still high after it: STOP (rise) or repeated START (fall). The SCL check
-# after the SDA change lets the controller change SDA on the SCL fall
-# (hold time 0). Bits 6..0: INW SCL rise, IN, INW fall.
+# ch0 RX on SDA, samples on the SCL rise, 8 bits MSB first: each byte is the
+# wire byte. The core starts (restarts) ch0 in the SCL low after each ACK
+# clock, so the ACK bit is never in a unit, and stops it in idle and at a
+# repeated START (the bits of a byte not done are dropped, not a loss).
 #
-# SDA=uio2, SCL=uio3. IN shifts LSB first: each FIFO byte is the wire byte
-# bit-reversed. Host pins (HCFG): data uo0..uo7, n=8. Strobe pin 15.
-# Request uio6. Program rules: the controller changes SDA only while SCL
-# is low, except at START, repeated START and STOP. Measured in the cocotb
-# model: SCL low >= 11 clocks, SCL high >= 10 clocks (repeated START SDA
-# fall at mid-high). 400 kHz at 60 MHz is 75/75.
+# The core decodes the address and finds START, STOP and the ACK slots.
+# Bit 7 of each byte: wait for the SCL rise, then poll SCL and SDA while SCL
+# is high. SCL falls first: data bit. SDA changes and SCL is still high
+# after it: STOP (rise) or repeated START (fall). The SCL check after the SDA
+# change lets the controller change SDA on the SCL fall (hold time 0).
+# Bits 6..0: INW SCL rise, INW fall.
 #
-# Host rule: a full FIFO does not NACK. The target ACKs every byte; a CAP
-# into a full FIFO (256 bytes) drops the byte and sets rx_ovf. Drain fast
-# enough. rx_ovf = 1 means data was lost.
+# SDA = uio2, SCL = uio3. Program rules: the controller changes SDA only while
+# SCL is low, except at START, repeated START and STOP.
+#
+# Host rule: a full store does not NACK. The target ACKs every byte; a unit
+# that finds the store full (32 bytes) is lost and the link reports the loss.
+# After the host ACK the channel restarts at the next byte (CTL start, 3.4).
 .equ SDA, 0xAA
 .equ SCL, 0xBB
 .equ Z, 0x88
 
-    LDI  R1, 0xFF
-    LDI  R2, 0x00
-    LDI  R3, 0xF6
-    HCFG R1, R2, R3
+    LDI  R0, 0
+    LDI  R3, 0
+    LDI  R1, 0xBA        # CPIN SCL (11), DPIN SDA (10)
+    CFGA R1, R0, R3      # ch0
+    LDI  R1, 0x67        # MODE rise, MSB first, N = 8
+    CFGB R1, R0, R3      # ch0 RX
+    LDI  R1, 0x40        # link load
+    LDI  R2, 0x08        # link on, R = 4, W = 256
+    CTL  R0, R1, R2
     LDI  R1, SDA
     LDI  R2, SCL
-    LDI  R3, 1
+    LDI  R3, 1           # also: ch0 mask, CTL start
+    LDI  R5, 2           # CTL stop
     LDI  R7, Z
 
-idle:                       # START: SDA falls while SCL is high
-    JL   R1, idle
-    JL   R2, idle
+idle:
+    CTL  R3, R5          # stop ch0
+wt:                       # START: SDA falls while SCL is high
+    JL   R1, wt
+    JL   R2, wt
 sw:
-    JL   R2, idle
+    JL   R2, wt
     JL   R1, start
     JL   R7, sw
 
 start:                      # SCL falls after START. Poll, not INW: SCL can be low already
+    CTL  R3, R5             # stop ch0 (repeated START)
+sl:
     JL   R2, s0
-    JL   R7, start
+    JL   R7, sl
 s0:
     INW  R2, R6, R3         # bit 7 = 1
     JL   R1, idle
@@ -89,8 +101,8 @@ ack:
     INW  R2, R6, R3
     INW  R2, R6, R3
     REL  R1, R3
+    CTL  R3, R3             # (re)start ch0: the next 8 SCL rises are a data byte
     INW  R2, R6, R3         # SCL rise: bit 7, STOP or repeated START
-    IN   R1, R0, R3
     JL   R1, lo
 hi:
     JL   R2, more           # SCL fell: data bit 1
@@ -108,9 +120,7 @@ more:
     LDI  R4, 7
 d:
     INW  R2, R6, R3
-    IN   R1, R0, R3
     INW  R2, R6, R3
     DJNZ R4, d
-    CAP  R0
     PSET R1, 0, R3          # ACK data
     JL   R7, ack
