@@ -49,8 +49,8 @@ module datapath (
     output wire        st_wen,
     output wire        st_ren,
     output wire [7:0]  st_addr,
-    output wire [31:0] st_din,
-    input  wire [31:0] st_dout
+    output wire [15:0] st_din,
+    input  wire [15:0] st_dout
 );
 
   localparam logic [3:0] OP_LDI  = 4'h0;

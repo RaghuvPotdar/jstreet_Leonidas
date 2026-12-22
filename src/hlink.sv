@@ -24,8 +24,8 @@ module hlink (
     input  wire [2:0]  mf_c,
     input  wire [5:0]  mf_u,
     input  wire        mf_l,
-    input  wire [1:0]  mf_b,        // bpu - 1
-    input  wire [31:0] st_dout,
+    input  wire        mf_b,        // bpu - 1
+    input  wire [15:0] st_dout,
     output logic       lk_st,
     output logic [2:0] lk_stc,
     output logic       lk_ack,
@@ -48,7 +48,7 @@ module hlink (
   logic [6:0]  xi;                        // transfer 1..L
   logic [4:0]  ph;                        // clocks since the transfer load
   logic [3:0]  hb;                        // high nibble of the current byte
-  logic [1:0]  bi;                        // byte in unit
+  logic        bi;                        // byte in unit
   logic [2:0]  sc;                        // scan start
   logic [4:0]  ri;                        // unit of the message
   logic        p6;                        // s6 one clock earlier (ACK = rise)
@@ -56,12 +56,12 @@ module hlink (
   logic [3:0]  nib_n, hb_n;
   logic [6:0]  xi_n;
   logic [4:0]  ph_n, ri_n;
-  logic [1:0]  bi_n;
+  logic        bi_n;
   logic [2:0]  sc_n, stc;
   logic        start;
 
   wire [5:0] r     = 6'd4 << rl;
-  wire [5:0] cnt   = 6'(mf_u * ({4'd0, mf_b} + 6'd1));
+  wire [5:0] cnt   = mf_u << mf_b;
   wire [6:0] last  = 7'd3 + {cnt, 1'b0};
   wire       go    = en && qt == 15'd0 && !s6;  // start rule: s1(uio6) = 0 after M - 1
   // Resend of the unACKed message, first (busy, link load, give-up) or at the timeout O + W + 1.
@@ -115,7 +115,7 @@ module hlink (
             default: if (!xi_n[0]) begin         // low nibble, store read done 2 clocks ago
               nib_n = dbyte[3:0];
               hb_n  = dbyte[7:4];
-              bi_n  = bi == mf_b ? 2'd0 : bi + 2'd1;
+              bi_n  = !bi && mf_b;
               ri_n  = bi == mf_b ? ri + 5'd1 : ri;
             end else
               nib_n = hb;
@@ -135,7 +135,7 @@ module hlink (
     if (start || re) begin
       st_n  = S_SEND;
       nib_n = start ? {c_ml[stc], stc} : {mf_l, mf_c};
-      xi_n = 7'd1; ph_n = 5'd0; ri_n = 5'd0; bi_n = 2'd0; bz_n = 1'b0;
+      xi_n = 7'd1; ph_n = 5'd0; ri_n = 5'd0; bi_n = 1'b0; bz_n = 1'b0;
       sn_n = (start || sn == 2'd3) ? 2'd1 : sn + 2'd1;  // a busy 3rd send is a give-up too
     end
     // CTL link load at C: wins over a start; aborts a send (the message stays unACKed, re);
@@ -148,11 +148,11 @@ module hlink (
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       st <= S_IDLE; en <= 1'b0; tg <= 1'b0; seq <= 1'b0; bz <= 1'b0; nib <= 4'd0; hb <= 4'd0;
-      xi <= 7'd0; ph <= 5'd0; ri <= 5'd0; bi <= 2'd0; sc <= 3'd0; rl <= 2'd0; wl <= 2'd0;
+      xi <= 7'd0; ph <= 5'd0; ri <= 5'd0; bi <= 1'b0; sc <= 3'd0; rl <= 2'd0; wl <= 2'd0;
       qt <= 15'd0; p6 <= 1'b0; sn <= 2'd0; gw <= 1'b0;
     end else if (!running) begin
       st <= S_IDLE; en <= 1'b0; tg <= 1'b0; seq <= 1'b0; bz <= 1'b0; nib <= 4'd0; hb <= 4'd0;
-      xi <= 7'd0; ph <= 5'd0; ri <= 5'd0; bi <= 2'd0; sc <= 3'd0; rl <= 2'd0; wl <= 2'd0;
+      xi <= 7'd0; ph <= 5'd0; ri <= 5'd0; bi <= 1'b0; sc <= 3'd0; rl <= 2'd0; wl <= 2'd0;
       qt <= 15'd0; p6 <= 1'b0; sn <= 2'd0; gw <= 1'b0;
     end else begin
       st <= st_n; en <= en_n; tg <= tg_n; seq <= seq_n; bz <= bz_n; nib <= nib_n; hb <= hb_n;

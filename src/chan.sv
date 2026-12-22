@@ -8,7 +8,7 @@
 // One generic I/O channel (docs/channels.md section 2). RX or TX.
 // The channel moves bits between one pin and a queue. Every output is a
 // flop or logic of flops. The RX queue pointers and the SRAM ports are in
-// chans.sv. TX queue (2.1): 2 flop entries + 32 txstore entries. An RX channel
+// chans.sv. TX queue (2.1): 2 flop entries + 32 txstore entries. Units are 1..16 bits. An RX channel
 // uses flop entry 0 as slot 0.
 module chan (
     input  wire        clk,
@@ -23,7 +23,7 @@ module chan (
     input  wire        ctl,       // this channel is in the CTL mask
     input  wire [7:0]  ctl_v,     // CTL Rs
     input  wire        push,      // core PUSH with l = 1 to this channel
-    input  wire [31:0] push_d,
+    input  wire [15:0] push_d,
     input  wire        rcv,       // RCV of this channel: uv <- 0
     input  wire        qwr,       // the queue write of slot 0 is in this clock
     input  wire        qne,       // RX queue not empty
@@ -32,16 +32,16 @@ module chan (
     input  wire        lp_clr,    // ACK of a message with loss = 1: lp <- 0 (section 3.3)
     input  wire        rgnt,      // txstore read of this channel granted at this edge (2.1)
     input  wire        pbusy,     // a refill read takes the txstore port in this clock
-    input  wire [31:0] rdat,      // txstore dout: the read granted at the last edge
+    input  wire [15:0] rdat,      // txstore dout: the read granted at the last edge
     output logic       rreq,      // refill read request, from flops
     output logic       twr,       // the push of this clock is written to txstore
     output logic       stl,       // stall_c: from flops only (2.1, used by U8)
     output logic [4:0] ta,        // txstore entry: read pointer (rreq) or write pointer
     output logic       pv,
-    output logic [31:0] slot0,
+    output logic [15:0] slot0,
     output logic       dir,
     output logic       nb,        // RX: core only, never stored or sent (6.3 ready)
-    output logic [4:0] nm1,
+    output logic [3:0] nm1,   // N - 1 (CFGB Rp[3:0]; Rp[4] is reserved)
     output logic       lp,        // RX: a loss not yet reported (section 3)
     output logic [5:0] ty,        // WAIT types: [0] D [1] E [2] A [3] I [4] F [5] RB
     output logic [29:0] jst,      // JC indices 0..29
@@ -59,10 +59,10 @@ module chan (
   logic        se, il, ge, gpol, msb, od, pd, rs, rv, fb;
   // State.
   logic        run;
-  logic [5:0]  k;          // RX: bits in the unit. TX: bits launched.
+  logic [4:0]  k;          // RX: bits in the unit. TX: bits launched.
   logic [14:0] t;          // period counter
   logic [1:0]  ph;         // period SE: RX 0 start, 1 data, 2 stop. TX 0 start, 1 data, 2 stop.
-  logic [31:0] sh;
+  logic [15:0] sh;
   logic        q, cprev, dprev;
   logic        st;         // RX period: locked. TX: a unit is loaded.
   logic        txd;        // TX: a data unit (not an idle unit) is shifting
@@ -73,7 +73,7 @@ module chan (
   logic [5:0]  fc;         // TX queue count 0..34 (2.1)
   logic        ls, rq;     // stopped by a loss; CTL start seen during ls (section 3.4)
   logic        gi;         // the last gate sample was inactive and lp was 0 in its clock (3.4)
-  logic [1:0][31:0] f;     // TX flop entries
+  logic [1:0][15:0] f;     // TX flop entries
   logic        fr, rif;    // head index; a txstore read is in flight (lands at the next edge)
   logic [1:0]  ff;         // flop entries 0..2
   logic [5:0]  sc;         // txstore entries 0..32
@@ -84,15 +84,15 @@ module chan (
   logic [7:0]  b_n;
   logic [2:0]  e_n;
   logic        dir_n, se_n, il_n, ge_n, gpol_n, msb_n, od_n, nb_n, pd_n, rs_n, rv_n, fb_n;
-  logic [4:0]  nm1_n;
+  logic [3:0]  nm1_n;
   logic        run_n;
-  logic [5:0]  k_n;
+  logic [4:0]  k_n;
   logic [14:0] t_n;
   logic [1:0]  ph_n;
-  logic [31:0] sh_n;
+  logic [15:0] sh_n;
   logic        pk_n, pki_n;
   logic        q_n, st_n, txd_n, uv_n, pv_n, lp_n, ls_n, rq_n, lflag_n, ur_n;
-  logic [1:0][31:0] f_n;
+  logic [1:0][15:0] f_n;
   logic        fr_n, rif_n, fl;
   logic [1:0]  ff_n;
   logic [5:0]  sc_n;
@@ -101,20 +101,20 @@ module chan (
   logic        din, cin, gin, act, rise, fall, medge, oedge, dedge;
   logic [15:0] bt;         // B, 1..32768
   logic [14:0] half, bm1;
-  logic [5:0]  n;
+  logic [4:0]  n;
   logic        take, relock, done, load, peek, fne, qdrop, bad_stop, cut;
   logic        ctl_ss, rsp, lpa, loss;
   logic        wi;
-  logic [31:0] unit, head, idle_u;
+  logic [15:0] unit, head, idle_u;
   logic        hb, sb;     // the one flop-entry bit and the one sh bit q_n can take in this clock
   logic        cm1;        // clock modes: the MODE edge that commits a peeked unit
   logic        hsel;       // fr_n where hb is used
 
   // Bit j of the unit that is sent j-th (MSB first sends bit N-1 first).
-  function automatic logic txbit(input logic [31:0] w, input logic [5:0] j,
-                                 input logic m, input logic [4:0] nm);
-    logic [4:0] i;
-    i = m ? nm - j[4:0] : j[4:0];
+  function automatic logic txbit(input logic [15:0] w, input logic [4:0] j,
+                                 input logic m, input logic [3:0] nm);
+    logic [3:0] i;
+    i = m ? nm - j[3:0] : j[3:0];
     txbit = w[i];
   endfunction
 
@@ -130,16 +130,16 @@ module chan (
   assign bt    = {7'd0, b == 8'h00, b} << e;
   assign half  = bt[15:1];
   assign bm1   = bt[14:0] - 15'd1;  // B = 32768: 0 - 1 = 32767
-  assign n     = {1'b0, nm1} + 6'd1;
+  assign n     = {1'b0, nm1} + 5'd1;
   assign fne   = ff != 2'd0;           // the peek, the period load and PD use the flop head only
   assign head  = f[fr];
-  assign idle_u = il ? 32'hFFFF_FFFF : 32'h0000_0000;
+  assign idle_u = {16{il}};
   // Each TX branch below reads bit 0 of f[fr_n] (inactive, peek, load) or bit 1 of head (commit, N > 1),
   // and sh bit k or bit 0 (SE start phase): one mux each. A bit of idle_u is il.
   assign cm1   = act && mode != 2'b00 && st && pk && medge;
-  assign hsel  = fr ^ (cm1 && n == 6'd1 && !pki && fne);
-  assign hb    = txbit(f[hsel], {5'd0, cm1 && n != 6'd1}, msb, nm1);
-  assign sb    = txbit(sh, (mode == 2'b00 && se && ph == 2'd0) ? 6'd0 : k, msb, nm1);
+  assign hsel  = fr ^ (cm1 && n == 5'd1 && !pki && fne);
+  assign hb    = txbit(f[hsel], {4'd0, cm1 && n != 5'd1}, msb, nm1);
+  assign sb    = txbit(sh, (mode == 2'b00 && se && ph == 2'd0) ? 5'd0 : k, msb, nm1);
 
   assign slot0 = f[0];
   assign fc    = {4'd0, ff} + {5'd0, rif} + sc;
@@ -158,7 +158,7 @@ module chan (
   // start edge); for GE = 1 it resets k, t, st itself and the activation starts the frame.
   assign rsp = ls && !lp && run && !(ctl && (ctl_v[1] || (ctl_v[0] && !ge))) && !(cfga || cfgb) &&
                (ge ? (gin == gpol && gi)
-                   : (mode == 2'b00 && se) ? (din != il && k == n + 6'd2)
+                   : (mode == 2'b00 && se) ? (din != il && k == n + 5'd2)
                    : rq);
   // TX owns DPIN while active, or while PD drives the head (clock modes).
   assign own   = dir && run && (act || (pd && mode != 2'b00));
@@ -169,9 +169,9 @@ module chan (
                 dir ? (fc != 6'd0) : qne,                // F
                 !act,                                    // I
                 act,                                     // A
-                dir ? (fc == 6'd0 && !txd) : ((ls || k == 6'd0) && !pv), // E: k is the idle count during ls
+                dir ? (fc == 6'd0 && !txd) : ((ls || k == 5'd0) && !pv), // E: k is the idle count during ls
                 dir ? (fc != 6'd34) : uv};               // D
-  assign jst = {ur, lflag, ty[5], ty[4], ty[2], ty[1], ty[0], f[0][22:0]};
+  assign jst = {ur, lflag, ty[5], ty[4], ty[2], ty[1], ty[0], 7'd0, f[0]};  // JC 16..22 read 0
 
   always_comb begin
     mode_n = mode; dpin_n = dpin; cpin_n = cpin; gpin_n = gpin; b_n = b; e_n = e;
@@ -204,10 +204,10 @@ module chan (
       // UART restart (3.4): {k, t} counts consecutive IL samples, saturates at (N+2) x B.
       if (run && !ge && mode == 2'b00 && se) begin
         if (din != il) begin
-          k_n = 6'd0; t_n = 15'd0;
-        end else if (k != n + 6'd2) begin
+          k_n = 5'd0; t_n = 15'd0;
+        end else if (k != n + 5'd2) begin
           if (t == bm1) begin
-            t_n = 15'd0; k_n = k + 6'd1;
+            t_n = 15'd0; k_n = k + 5'd1;
           end else
             t_n = t + 15'd1;
         end
@@ -215,7 +215,7 @@ module chan (
     end else if (!dir) begin
       // ------------------------------------------------------------ RX
       if (rsp) begin                     // restart point: listen from this clock
-        ls_n = 1'b0; rq_n = 1'b0; k_n = 6'd0; t_n = 15'd0;
+        ls_n = 1'b0; rq_n = 1'b0; k_n = 5'd0; t_n = 15'd0;
       end
       if (mode != 2'b00) begin
         take = act && medge;
@@ -232,10 +232,10 @@ module chan (
       if (!act) begin
         st_n = 1'b0;
         ph_n = 2'd0;
-        if (ph == 2'd2 || k != 6'd0) begin  // gate inactive mid-unit or before the stop sample (cause 2)
+        if (ph == 2'd2 || k != 5'd0) begin  // gate inactive mid-unit or before the stop sample (cause 2)
           cut  = 1'b1;
-          k_n  = 6'd0;
-          sh_n = 32'h0;
+          k_n  = 5'd0;
+          sh_n = 16'h0;
         end
       end else if (take) begin
         if (mode == 2'b00 && se && ph == 2'd0) begin
@@ -247,15 +247,15 @@ module chan (
         end else if (mode == 2'b00 && se && ph == 2'd2) begin
           st_n = 1'b0;                   // stop sample, then wait for the next change to ~IL
           ph_n = 2'd0;
-          k_n  = 6'd0;
-          sh_n = 32'h0;
+          k_n  = 5'd0;
+          sh_n = 16'h0;
           bad_stop = din != il;
           done  = !bad_stop;
         end else begin
-          unit = msb ? {sh[30:0], din} : ((sh >> 1) | ({31'd0, din} << nm1));
+          unit = msb ? {sh[14:0], din} : ((sh >> 1) | ({15'd0, din} << nm1));
           sh_n = unit;
-          k_n  = k + 6'd1;
-          if (k + 6'd1 == n) begin
+          k_n  = k + 5'd1;
+          if (k + 5'd1 == n) begin
             if (mode == 2'b00 && se)
               ph_n = 2'd2;               // the unit waits in sh for the stop sample
             else
@@ -267,8 +267,8 @@ module chan (
       if (nb && (bad_stop || cut) && !ctl_ss)
         lflag_n = 1'b1;
       if (done) begin
-        sh_n = 32'h0;
-        k_n  = 6'd0;
+        sh_n = 16'h0;
+        k_n  = 5'd0;
         if (nb) begin
           if (uv && !rcv) lflag_n = 1'b1;  // an RCV in this clock reads the old unit: no loss
           f_n[0] = unit;
@@ -285,7 +285,7 @@ module chan (
         st_n  = 1'b0;
         txd_n = 1'b0;
         pk_n  = 1'b0;                    // a peeked unit stays in the TX queue
-        k_n   = 6'd0;
+        k_n   = 5'd0;
         ph_n  = 2'd0;
         q_n   = (pd && mode != 2'b00 && fne) ? hb : il;
       end else if (mode != 2'b00) begin
@@ -306,11 +306,11 @@ module chan (
               txd_n = 1'b0;
               ur_n  = 1'b1;
             end
-            if (n != 6'd1) begin
+            if (n != 5'd1) begin
               q_n = (!pki && fne) ? hb : il;  // sh_n: head or idle_u
-              k_n = 6'd2;
+              k_n = 5'd2;
             end else if (fb)
-              k_n = 6'd2;                // FB: this was the N-th MODE edge
+              k_n = 5'd2;                // FB: this was the N-th MODE edge
             else
               peek = 1'b1;               // N = 1: this is also the next load point
           end
@@ -318,12 +318,12 @@ module chan (
           if (k < n) begin
             if (medge) begin
               q_n = sb;
-              k_n = k + 6'd1;
+              k_n = k + 5'd1;
             end
           end else if (!fb) begin
             if (medge) peek = 1'b1;
           end else if (k == n) begin
-            if (medge) k_n = n + 6'd1;   // FB: the N-th MODE edge samples the last bit
+            if (medge) k_n = n + 5'd1;   // FB: the N-th MODE edge samples the last bit
           end else if (oedge)
             peek = 1'b1;                 // FB: bit 0 on the opposite edge after it
         end
@@ -332,7 +332,7 @@ module chan (
           pk_n  = 1'b1;
           pki_n = ff_n == 2'd0;          // a later PUSH or a refill landing here does not fill this unit
           txd_n = 1'b0;
-          k_n   = 6'd1;
+          k_n   = 5'd1;
           q_n   = (ff_n != 2'd0) ? hb : il;   // hb = bit 0 of f[fr_n]
         end
       end else if (!st) begin
@@ -344,17 +344,17 @@ module chan (
         if (!se) begin
           if (k != n) begin
             q_n = sb;
-            k_n = k + 6'd1;
+            k_n = k + 5'd1;
           end else
             load = 1'b1;
         end else if (ph == 2'd0) begin
           q_n  = sb;
-          k_n  = 6'd1;
+          k_n  = 5'd1;
           ph_n = 2'd1;
         end else if (ph == 2'd1) begin
           if (k != n) begin
             q_n = sb;
-            k_n = k + 6'd1;
+            k_n = k + 5'd1;
           end else begin
             q_n  = il;                   // stop bit
             ph_n = 2'd2;
@@ -383,10 +383,10 @@ module chan (
         if (se) begin
           q_n  = !il;                    // start bit
           ph_n = 2'd0;
-          k_n  = 6'd0;
+          k_n  = 5'd0;
         end else begin
           q_n = fne ? hb : il;           // sh_n: head or idle_u
-          k_n = 6'd1;
+          k_n = 5'd1;
         end
       end
       // Refill (2.1): a read granted at r lands at r + 1, after the peek and the load (head only).
@@ -425,14 +425,14 @@ module chan (
     loss = !nb && !dir && (qdrop || (done && pv && !qwr) || ((bad_stop || cut) && !ctl_ss));
     if (loss) begin
       lp_n = 1'b1; ls_n = 1'b1; lflag_n = 1'b1; rq_n = 1'b0;
-      k_n = 6'd0; t_n = 15'd0; ph_n = 2'd0; st_n = 1'b0; sh_n = 32'h0;
+      k_n = 5'd0; t_n = 15'd0; ph_n = 2'd0; st_n = 1'b0; sh_n = 16'h0;
     end
 
     // CTL start/stop: drop a partial unit, do not write it. Stop wins.
     if (ctl_ss) begin
       run_n = ctl_v[0] && !ctl_v[1];
       if (ctl_v[0] && !ctl_v[1] && ls && !rsp) rq_n = 1'b1;  // CTL start never clears lp or ls
-      k_n = 6'd0; t_n = 15'd0; ph_n = 2'd0; sh_n = 32'h0; st_n = 1'b0;
+      k_n = 5'd0; t_n = 15'd0; ph_n = 2'd0; sh_n = 16'h0; st_n = 1'b0;
       txd_n = 1'b0; pk_n = 1'b0; q_n = il;
     end
     if (ctl && ctl_v[4])
@@ -442,13 +442,13 @@ module chan (
       dpin_n = vp[3:0]; cpin_n = vp[7:4]; gpin_n = vs[3:0]; ge_n = vs[4]; b_n = vd;
     end
     if (cfgb) begin
-      nm1_n = vp[4:0]; msb_n = vp[5]; mode_n = vp[7:6];
+      nm1_n = vp[3:0]; msb_n = vp[5]; mode_n = vp[7:6];
       dir_n = vs[0]; gpol_n = vs[1]; se_n = vs[2]; il_n = vs[3]; od_n = vs[4];
       nb_n = vd[0]; pd_n = vd[1]; rs_n = vd[2]; rv_n = vd[3]; fb_n = vd[4]; e_n = vd[7:5];
     end
     if (cfga || cfgb) begin
       // Channel stops. TX queue, pv, uv, k and flags clear.
-      run_n = 1'b0; k_n = 6'd0; t_n = 15'd0; ph_n = 2'd0; sh_n = 32'h0;
+      run_n = 1'b0; k_n = 5'd0; t_n = 15'd0; ph_n = 2'd0; sh_n = 16'h0;
       st_n = 1'b0; txd_n = 1'b0; pk_n = 1'b0; uv_n = 1'b0; pv_n = 1'b0;
       lflag_n = 1'b0; ur_n = 1'b0; fr_n = 1'b0; ff_n = 2'd0; sc_n = 6'd0; tr_n = 5'd0; rif_n = 1'b0;
       q_n = cfgb ? vs[3] : il;
@@ -464,25 +464,25 @@ module chan (
       // Channels are cleared while the core is not running.
       dir <= 1'b0; dpin <= 4'd0; mode <= 2'b00; cpin <= 4'd0; b <= 8'h00; e <= 3'd0;
       se <= 1'b0; il <= 1'b0; ge <= 1'b0; gpol <= 1'b0; gpin <= 4'd0;
-      nm1 <= 5'd0; msb <= 1'b0; od <= 1'b0; nb <= 1'b0; pd <= 1'b0;
+      nm1 <= 4'd0; msb <= 1'b0; od <= 1'b0; nb <= 1'b0; pd <= 1'b0;
       rs <= 1'b0; rv <= 1'b0; fb <= 1'b0;
-      run <= 1'b0; k <= 6'd0; t <= 15'd0; ph <= 2'd0; sh <= 32'h0; q <= 1'b0;
+      run <= 1'b0; k <= 5'd0; t <= 15'd0; ph <= 2'd0; sh <= 16'h0; q <= 1'b0;
       cprev <= 1'b0; dprev <= 1'b0; st <= 1'b0; txd <= 1'b0; uv <= 1'b0;
       pk <= 1'b0; pki <= 1'b0;
       pv <= 1'b0; lp <= 1'b0; ls <= 1'b0; rq <= 1'b0; gi <= 1'b0; lflag <= 1'b0; ur <= 1'b0;
-      for (int i = 0; i < 2; i++) f[i] <= 32'h0;
+      for (int i = 0; i < 2; i++) f[i] <= 16'h0;
       fr <= 1'b0; ff <= 2'd0; sc <= 6'd0; tr <= 5'd0; rif <= 1'b0;
     end else if (!running) begin
       // Channels are cleared while the core is not running.
       dir <= 1'b0; dpin <= 4'd0; mode <= 2'b00; cpin <= 4'd0; b <= 8'h00; e <= 3'd0;
       se <= 1'b0; il <= 1'b0; ge <= 1'b0; gpol <= 1'b0; gpin <= 4'd0;
-      nm1 <= 5'd0; msb <= 1'b0; od <= 1'b0; nb <= 1'b0; pd <= 1'b0;
+      nm1 <= 4'd0; msb <= 1'b0; od <= 1'b0; nb <= 1'b0; pd <= 1'b0;
       rs <= 1'b0; rv <= 1'b0; fb <= 1'b0;
-      run <= 1'b0; k <= 6'd0; t <= 15'd0; ph <= 2'd0; sh <= 32'h0; q <= 1'b0;
+      run <= 1'b0; k <= 5'd0; t <= 15'd0; ph <= 2'd0; sh <= 16'h0; q <= 1'b0;
       cprev <= 1'b0; dprev <= 1'b0; st <= 1'b0; txd <= 1'b0; uv <= 1'b0;
       pk <= 1'b0; pki <= 1'b0;
       pv <= 1'b0; lp <= 1'b0; ls <= 1'b0; rq <= 1'b0; gi <= 1'b0; lflag <= 1'b0; ur <= 1'b0;
-      for (int i = 0; i < 2; i++) f[i] <= 32'h0;
+      for (int i = 0; i < 2; i++) f[i] <= 16'h0;
       fr <= 1'b0; ff <= 2'd0; sc <= 6'd0; tr <= 5'd0; rif <= 1'b0;
     end else begin
       dir <= dir_n; dpin <= dpin_n; mode <= mode_n; cpin <= cpin_n; b <= b_n; e <= e_n;
@@ -498,6 +498,6 @@ module chan (
     end
   end
 
-  wire _unused = &{1'b0, rs, rv, vs[7:5], ctl_v[7:6], 1'b0};  // c and reserved bits: decoded in chans
+  wire _unused = &{1'b0, rs, rv, vs[7:5], ctl_v[7:6], vp[4], 1'b0};  // c and reserved bits: decoded in chans; vp[4] reserved in CFGB
 
 endmodule

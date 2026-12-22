@@ -24,7 +24,7 @@ The first byte stored for a word is bits 7 through 0. The second byte is bits 15
 | `1000` | `IN` | `Rp`(3) ‖ `Rs`(3) ‖ `Rd`(3) ‖ 0 ‖ `W` ‖ `M` |
 | `1001`–`1101` | reserved (no-op, were `CAP`, `SMP`, `HCFG`/`HRDY`, `LDH`, `ODO`) | ignored |
 | `1110` | unused | ignored |
-| `1111` | `CH` | `a`(3) ‖ `b`(3) ‖ `c`(3) ‖ `fn`(3). fn: 000 `CFGA`, 001 `CFGB`, 010 `PUSH`, 011 `CTL Rp,Rs,Rd` (Rs[6] = 1 loads the host link settings from Rd), 100 `WAIT`, 101 `RCV`, 110 reserved (no-op, was `HLNK`), 111 reserved (no-op). See [channels.md](channels.md) section 4. Status: built. |
+| `1111` | `CH` | `a`(3) ‖ `b`(3) ‖ `c`(3) ‖ `fn`(3). fn: 000 `CFGA`, 001 `CFGB`, 010 `PUSH`, 011 `CTL Rp,Rs,Rd` (Rs[6] = 1 loads the host link settings from Rd), 100 `WAIT`, 101 `RCV`, 110 reserved (no-op, was `HLNK`), 111 reserved (no-op). See [channels.md](channels.md) section 4. Channel units are 1..16 bits: `CFGB` Rp[4] is reserved, `PUSH` and `RCV` byte 2 and 3 carry no data (`RCV` reads 0), `JC` indices 16..22 read 0. Status: built. |
 
 ## Register file
 

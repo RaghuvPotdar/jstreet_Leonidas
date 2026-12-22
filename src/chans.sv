@@ -43,8 +43,8 @@ module chans #(
     output logic       st_wen,
     output logic       st_ren,
     output logic [7:0] st_addr,
-    output logic [31:0] st_din,
-    input  wire [31:0] st_dout
+    output logic [15:0] st_din,
+    input  wire [15:0] st_dout
 );
 
   localparam int CW = 3;              // channel field width (NCH <= 8)
@@ -67,16 +67,16 @@ module chans #(
   // Per-channel wires.
   logic [NCH-1:0] c_pv, c_dir, c_own, c_pval, c_poe, c_push, c_qwr;
   logic [NCH-1:0] c_qne, c_qfull, c_lp, c_nb, c_ackf, c_cut, c_rdy, c_ml;
-  logic [32*NCH-1:0] c_slot0;
+  logic [16*NCH-1:0] c_slot0;
   logic [6*NCH-1:0] c_mu, c_au, c_f;
   wire  [NCH-1:0] c_lpclr;
-  logic [5*NCH-1:0] c_nm1;
+  logic [4*NCH-1:0] c_nm1;
   // TX queue (2.1): refill requests, txstore routing, read grant.
   logic [NCH-1:0] c_rreq, c_twr, c_stl;
   logic [5*NCH-1:0] c_ta;
   logic        tg_v, tw_v;
   logic [2:0]  tg, tw;
-  wire  [31:0] tx_dout;
+  wire  [15:0] tx_dout;
   // stall_c (2.1): one bit per channel, from flops only. Unused until U8 (datapath do_wait).
   wire  [NCH-1:0] stall_c = c_stl;
   logic [6*NCH-1:0] c_ty;
@@ -99,10 +99,10 @@ module chans #(
   logic        mf_v, mf_l, mf_lk;  // mf_lk: the loss of the message is still pending (lp = 1 since M)
   logic [2:0]  mf_c;
   logic [5:0]  mf_u;
-  logic [1:0]  mf_b;
+  logic        mf_b;
 
   // PUSH staging.
-  logic [31:0] pstg, pstg_n, push_d;
+  logic [15:0] pstg, pstg_n, push_d;
 
   // Store port grant (a channel write).
   logic        gnt_v;
@@ -143,10 +143,10 @@ module chans #(
         .stl    (c_stl[i]),
         .ta     (c_ta[5*i +: 5]),
         .pv     (c_pv[i]),
-        .slot0  (c_slot0[32*(i) +: 32]),
+        .slot0  (c_slot0[16*(i) +: 16]),
         .dir    (c_dir[i]),
         .nb     (c_nb[i]),
-        .nm1    (c_nm1[5*(i) +: 5]),
+        .nm1    (c_nm1[4*(i) +: 4]),
         .lp     (c_lp[i]),
         .ty     (c_ty[6*(i) +: 6]),
         .jst    (c_jst[30*(i) +: 30]),
@@ -160,7 +160,7 @@ module chans #(
   // Status to the core. jc_bit and rcv_byte are separate assigns: in one block with
   // the status loop, lint sees a false loop through the datapath (UNOPTFLAT).
   assign jc_bit   = 32'(jc_sel[7:5]) < NCH && jc_sel[4:0] < 5'd30 && c_jst[30 * jc_sel[7:5] + jc_sel[4:0]];
-  assign rcv_byte = 32'(ch_b) < NCH ? c_slot0[32 * ch_b + 8 * ch_byte +: 8] : 8'h00;
+  assign rcv_byte = 32'(ch_b) < NCH && !ch_byte[1] ? c_slot0[16 * ch_b + 8 * ch_byte[0] +: 8] : 8'h00;  // b 2, 3: 0
   always_comb begin
     ty = '0;
     for (int i = 0; i < NCH; i++)
@@ -173,10 +173,11 @@ module chans #(
     pstg_n = pstg;
     push_d = pstg;
     if (ch_cmt && ch_fn == F_PUSH) begin
-      pstg_n[8 * ch_byte +: 8] = vs;
+      if (!ch_byte[1])                  // b 2, 3: no data
+        pstg_n[8 * ch_byte[0] +: 8] = vs;
       push_d = pstg_n;
       if (ch_l)
-        pstg_n = 32'h0;
+        pstg_n = 16'h0;
     end
   end
 
@@ -194,13 +195,13 @@ module chans #(
       end
     end
   end
-  RM_IHPSG13_1P_256x32_c2_bm_bist txstore (
+  RM_IHPSG13_1P_256x16_c2_bm_bist txstore (
       .A_CLK(clk), .A_MEN(tg_v || tw_v), .A_WEN(!tg_v && tw_v), .A_REN(tg_v),
       .A_ADDR(tg_v ? {tg, c_ta[5*tg +: 5]} : {tw, c_ta[5*tw +: 5]}),
       .A_DIN(push_d),
-      .A_DLY(1'b1), .A_DOUT(tx_dout), .A_BM(32'hFFFF_FFFF),
+      .A_DLY(1'b1), .A_DOUT(tx_dout), .A_BM(16'hFFFF),
       .A_BIST_CLK(1'b0), .A_BIST_EN(1'b0), .A_BIST_MEN(1'b0), .A_BIST_WEN(1'b0),
-      .A_BIST_REN(1'b0), .A_BIST_ADDR(8'h00), .A_BIST_DIN(32'h0), .A_BIST_BM(32'h0)
+      .A_BIST_REN(1'b0), .A_BIST_ADDR(8'h00), .A_BIST_DIN(16'h0), .A_BIST_BM(16'h0)
   );
 
   // ------------------------------------------------- store port and queues
@@ -219,7 +220,7 @@ module chans #(
     st_wen  = !lk_rd && gnt_v;
     st_ren  = lk_rd;
     st_addr = lk_rd ? {mf_c, qr[QW*(mf_c) +: QW] + lk_ri} : {gnt, qw[QW*(gnt) +: QW]};
-    st_din  = c_slot0[32*(gnt) +: 32];
+    st_din  = c_slot0[16*(gnt) +: 16];
   end
 
   // Ready (6.3). Its own assign: in the block below, lint sees a false loop (UNOPTFLAT).
@@ -233,13 +234,7 @@ module chans #(
     logic [5:0] q, lim;
     for (int i = 0; i < NCH; i++) begin
       q   = qc[(QW+1)*i +: (QW+1)];
-      // 32 / (nm1[4:3] + 1) as a table: a divider here stalled yosys `share` for hours.
-      case (c_nm1[5*i + 3 +: 2])
-        2'd0:    lim = 6'd32;
-        2'd1:    lim = 6'd16;
-        2'd2:    lim = 6'd10;
-        default: lim = 6'd8;
-      endcase
+      lim = c_nm1[4*i + 3] ? 6'd16 : 6'd32;  // 32 / bpu, bpu = 1 or 2
       c_mu[6*i +: 6] = q > lim ? lim : q;
       c_ml[i]  = c_lp[i] && !c_pv[i] && q <= lim;
       c_au[6*i +: 6] = (lk_ack && mf_v && 32'(mf_c) == i) ? mf_u : 6'd0;
@@ -306,16 +301,16 @@ module chans #(
   // In-flight message latch.
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      mf_v <= 1'b0; mf_c <= 3'd0; mf_u <= 6'd0; mf_l <= 1'b0; mf_b <= 2'd0; mf_lk <= 1'b0;
+      mf_v <= 1'b0; mf_c <= 3'd0; mf_u <= 6'd0; mf_l <= 1'b0; mf_b <= 1'b0; mf_lk <= 1'b0;
     end else begin
       if (!running) begin
-        mf_v <= 1'b0; mf_c <= 3'd0; mf_u <= 6'd0; mf_l <= 1'b0; mf_b <= 2'd0;
+        mf_v <= 1'b0; mf_c <= 3'd0; mf_u <= 6'd0; mf_l <= 1'b0; mf_b <= 1'b0;
       end else if (lk_st) begin
         mf_v <= 1'b1;
         mf_c <= lk_stc;
         mf_u <= c_mu[6*lk_stc +: 6];
         mf_l <= c_ml[lk_stc];
-        mf_b <= c_nm1[5*lk_stc + 3 +: 2];
+        mf_b <= c_nm1[4*lk_stc + 3];
       end else if (lk_ack)
         mf_v <= 1'b0;
       // 3.3, 6.4: the ACK clears lp only if lp has stayed 1 since M. Any other clear of lp (a CFG) ends it.
@@ -349,9 +344,9 @@ module chans #(
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n)
-      pstg <= 32'h0;
+      pstg <= 16'h0;
     else if (!running)
-      pstg <= 32'h0;
+      pstg <= 16'h0;
     else
       pstg <= pstg_n;
   end

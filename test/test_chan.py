@@ -23,7 +23,7 @@ def store_data(dut, c, ptr):
     """Data of queue entry {c, ptr} from the SRAM models (RTL only). U4: no meta macro."""
     st = dut.DUT.chstore
     a = (c << 5) | ptr
-    return (int(st.hi.mem[a].value) << 16) | int(st.lo.mem[a].value)
+    return int(st.lo.mem[a].value)
 
 
 def unit_value(bits, msb):
@@ -66,7 +66,7 @@ async def clock_bits(dut, pads, mon, bits, mode, high, low, data_lead=1):
 def rx_probes(dut, c):
     h = chan(dut, c)
     return {"pv": lambda: sig(h, "pv"), "uv": lambda: sig(h, "uv"), "k": lambda: sig(h, "k"),
-            "slot0": lambda: int(h.f.value) & 0xFFFF_FFFF, "lflag": lambda: sig(h, "lflag")}
+            "slot0": lambda: int(h.f.value) & 0xFFFF, "lflag": lambda: sig(h, "lflag")}
 
 
 def loss_probes(dut, c):
@@ -88,13 +88,13 @@ async def lp_ack(dut, mon, c, at=None):
 
 @cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
 async def test_rx_clock_units(dut):
-    """Every MODE, N = 1, 7, 8, 9, 16, 31, 32, MSB and LSB first.
+    """Every MODE, N = 1, 7, 8, 9, 15, 16, MSB and LSB first.
 
     Section 5: an edge seen at S is counted in (S, S+1); the unit is done at X = S + 1
     (slot 0, uv, pv). Section 3: no contention, so the queue write is at X + 1."""
     c = 3
     for mode in (1, 2, 3):
-        for n in (1, 7, 8, 9, 16, 31, 32):
+        for n in (1, 7, 8, 9, 15, 16):
             for msb in (0, 1):
                 src = cfg_src(c, MOSI, cpin=SCK, nm1=n - 1, msb=msb, mode=mode) + ctl_src(1 << c, START) + "    HALT\n"
                 pads, mon = await boot(dut, src, rx_probes(dut, c), host_oe=0x18, host_val=0)
@@ -113,6 +113,26 @@ async def test_rx_clock_units(dut):
                 assert data == want, f"{tag}: entry {data:#x} want {want:#x}"
                 mon.stop()
                 pads.stop()
+
+
+@cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
+async def test_cfgb_nm1_bit4_reserved(dut):
+    """Section 4: CFGB Rp[3:0] = N - 1, Rp[4] is reserved and ignored. Rp = N - 1 + 16 gives the
+    same unit as Rp = N - 1: done at X = S + 1 of the N-th edge, same value, LSB and MSB first."""
+    c = 2
+    for n, msb in ((8, 0), (16, 1)):
+        src = cfg_src(c, MOSI, cpin=SCK, nm1=0x10 | (n - 1), msb=msb, mode=1) + ctl_src(1 << c, START) + "    HALT\n"
+        pads, mon = await boot(dut, src, rx_probes(dut, c), host_oe=0x18, host_val=0)
+        await until_commit(dut, mon, is_ch(3))
+        bits = pattern(n, 70 + n)
+        e0 = await clock_bits(dut, pads, mon, bits, 1, 2, 2)
+        await tick(dut, 6)
+        x, want = e0[-1] + 3, unit_value(bits, msb)
+        tag = f"Rp[4] = 1, N = {n}, msb = {msb}"
+        assert mon.rises("pv") == [x], f"{tag}: pv rise {mon.rises('pv')}, want X = {x}"
+        assert mon.rows[x]["slot0"] == want, f"{tag}: slot 0 {mon.rows[x]['slot0']:#x} want {want:#x}"
+        mon.stop()
+        pads.stop()
 
 
 def tx_probes(dut, c):
@@ -345,17 +365,17 @@ async def test_period_rx(dut):
 
 @cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
 async def test_period_rx_relock(dut):
-    """Relock (section 2): N = 32, B = 16, sender 2% fast and 2% slow. With an edge at least
-    every 4 bits the rule |df/f|*M*B + 1 < B/2 holds, so every bit is right. The same frame
-    without relock (no edges after the start) would drift 0.02*33*16 = 10.6 > 8 clocks."""
+    """Relock (section 2): N = 16 (the maximum), B = 16, sender 2% and 4% fast and slow. With an
+    edge at least every 4 bits the rule |df/f|*M*B + 1 < B/2 holds, so every bit is right. At 4%
+    the same frame without relock (no edges after the start) would drift 0.04*17*16 = 10.9 > 8 clocks."""
     c, pin, b = 6, 12, 16
-    word = 0x6B2D_95A3  # an edge within every 4 bits
-    for err in (0.02, -0.02):
-        src = cfg_src(c, pin, b=b, nm1=31, msb=0, mode=0, se=1, il=1) + ctl_src(1 << c, START) + "    HALT\n"
+    word = 0x95A3  # an edge within every 4 bits
+    for err in (0.02, -0.02, 0.04, -0.04):
+        src = cfg_src(c, pin, b=b, nm1=15, msb=0, mode=0, se=1, il=1) + ctl_src(1 << c, START) + "    HALT\n"
         pads, mon = await boot(dut, src, rx_probes(dut, c), host_oe=0x10, host_val=0x10)
         dut._mon = mon
         await until_commit(dut, mon, is_ch(3))
-        await uart_send(dut, pads, pin, [0] + send_order(word, 32, 0) + [1, 1], b * (1 - err))
+        await uart_send(dut, pads, pin, [0] + send_order(word, 16, 0) + [1, 1], b * (1 - err))
         await tick(dut, 10)
         got = [mon.rows[x]["slot0"] for x in mon.rises("pv")]
         assert got == [word], f"err={err}: units {[hex(g) for g in got]} want {word:#x}"
@@ -870,7 +890,7 @@ async def test_fifo_full_flush(dut):
     assert mon.rises("stall") == [p[33]], f"stall_c at {mon.rises('stall')}, want from count 34 at {p[33]}"
     f = int(chan(dut, c).f.value)
     mem = cs.txstore.mem
-    got = [(f >> (32 * i)) & 0xFF for i in range(2)] + [int(mem[(c << 5) | i].value) for i in range(32)]
+    got = [(f >> (16 * i)) & 0xFF for i in range(2)] + [int(mem[(c << 5) | i].value) for i in range(32)]
     assert got == vals[:34], f"queue entries {got}"
     assert mon.rows[ctl[0] - 1]["fc"] == 34 and mon.rows[ctl[0]]["fc"] == 0, "flush not at the CTL edge"
     assert mon.rows[ctl[0]]["stall"] == 0, "stall_c after the flush"
@@ -882,11 +902,14 @@ async def test_fifo_full_flush(dut):
 @cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
 async def test_rcv_push_bytes(dut):
     """RCV every byte index of slot 0 (and uv <- 0); PUSH every byte index of the staging
-    register; l = 1 pushes and clears the staging register."""
+    register; l = 1 pushes and clears the staging register. Units are 16 bits (section 4):
+    RCV b = 2, 3 reads 0; PUSH b = 2, 3 does not change the data, but l = 1 still pushes."""
     c_rx, c_tx = 2, 7
-    word = 0xC3A5_5A3C
-    src = (cfg_src(c_rx, MOSI, cpin=SCK, nm1=31, msb=1, mode=1) + cfg_src(c_tx, 3, mode=0, dir=1)
+    word = 0x5A3C
+    src = (cfg_src(c_rx, MOSI, cpin=SCK, nm1=15, msb=1, mode=1) + cfg_src(c_tx, 3, mode=0, dir=1)
            + ctl_src(1 << c_rx, START) + """
+    LDI  R6, 0x77
+    LDI  R7, 0x77
     LDI  R1, 4
     LDI  R2, 0
     LDI  R3, 0
@@ -910,16 +933,17 @@ async def test_rcv_push_bytes(dut):
     pads, mon = await boot(dut, src, {**rx_probes(dut, c_rx), "fc": lambda: sig(chan(dut, c_tx), "fc")},
                            host_oe=0x18, host_val=0)
     await until_commit(dut, mon, is_ch(3))
-    await clock_bits(dut, pads, mon, [(word >> (31 - j)) & 1 for j in range(32)], 1, 2, 2)
+    await clock_bits(dut, pads, mon, [(word >> (15 - j)) & 1 for j in range(16)], 1, 2, 2)
     await until_commit(dut, mon, is_ch(2), n=5)
     dp = dut.DUT.datapath
     regs = [int(dp.regs.mem[i].value) for i in (4, 5, 6, 7)]
-    assert regs == [0x3C, 0x5A, 0xA5, 0xC3], f"RCV bytes {[hex(r) for r in regs]}"
+    assert regs == [0x3C, 0x5A, 0x00, 0x00], f"RCV bytes {[hex(r) for r in regs]}"
     rcv = mon.commits(is_ch(5))
     assert mon.rows[rcv[0]]["uv"] == 0 and mon.rows[rcv[0] - 1]["uv"] == 1, "RCV did not clear uv at its edge"
     f = int(chan(dut, c_tx).f.value)
-    assert f & 0xFFFF_FFFF == 0x9E6C_17D2, f"PUSH entry {f & 0xFFFF_FFFF:#x}"
-    assert (f >> 32) & 0xFFFF_FFFF == 0x81, f"staging not cleared after l=1: {(f >> 32) & 0xFFFF_FFFF:#x}"
+    assert mon.rows[-1]["fc"] == 2, f"PUSH b = 2, l = 1 did not push: count {mon.rows[-1]['fc']}"
+    assert f & 0xFFFF == 0x17D2, f"PUSH entry {f & 0xFFFF:#x}, want 0x17d2 (b = 2, 3 ignored)"
+    assert (f >> 16) & 0xFFFF == 0x81, f"staging not cleared after l=1: {(f >> 16) & 0xFFFF:#x}"
     mon.stop()
     pads.stop()
 
@@ -1093,16 +1117,16 @@ def addr_probe(dut):
 
 @cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
 async def test_jc_indices(dut):
-    """JC (section 4): all 32 indices. Jumps if the bit is 0. 0..22 slot-0 bits, 23 D, 24 E,
-    25 A, 26 F, 27 RB, 28 L, 29 UR, 30 WTO, 31 constant 0. The states make each swap of
-    neighbour indices visible: ch3 RX NB = 1, gate active, k = 3 after two 23-bit units
-    (D = 1, E = 0, A = 1, F = 0, L = 1, UR = 0); ch4 TX never started with one entry
-    (D = 1, E = 0, A = 0, F = 1, RB = 0); ch5 TX period running empty (E = 1, UR = 1);
-    WTO = 1 after a timeout (so 30 differs from A of ch4)."""
-    v1, v2, w4 = 0x2A5A5A, 0x5C369B, 0x3A5C69
+    """JC (section 4): all 32 indices. Jumps if the bit is 0. 0..15 slot-0 bits, 16..22 read 0,
+    23 D, 24 E, 25 A, 26 F, 27 RB, 28 L, 29 UR, 30 WTO, 31 constant 0. The states make each swap
+    of neighbour indices visible: ch3 RX NB = 1, gate active, k = 3 after two 16-bit units
+    (D = 1, E = 0, A = 1, F = 0, L = 1, UR = 0); ch4 TX never started with one entry 0xFFFF,
+    pushed with byte 2 = 0xFF too (16..22 still 0; D = 1, E = 0, A = 0, F = 1, RB = 0);
+    ch5 TX period running empty (E = 1, UR = 1); WTO = 1 after a timeout (so 30 differs from A of ch4)."""
+    v1, v2, w4 = 0x5A5A, 0x9B5C, 0xFFFFFF
     sweep = ([(3, i) for i in range(32)] + [(4, i) for i in range(32)]
              + [(5, i) for i in (23, 24, 25, 26, 27, 28, 29)])
-    src = (cfg_src(3, MOSI, cpin=SCK, gpin=CS, ge=1, gpol=0, nm1=22, msb=1, mode=1, nb=1)
+    src = (cfg_src(3, MOSI, cpin=SCK, gpin=CS, ge=1, gpol=0, nm1=15, msb=1, mode=1, nb=1)
            + cfg_src(4, MISO, cpin=SCK, mode=1, dir=1, il=1) + push_src(4, w4, 3)
            + cfg_src(5, 2, b=2, mode=0, dir=1)
            + ctl_src(0x28, START) + "    LDI  R1, 0\n    LDI  R3, 0x86\n    WAIT R1, R1, R3\n")
@@ -1112,13 +1136,13 @@ async def test_jc_indices(dut):
     pads, mon = await boot(dut, src, addr_probe(dut), host_oe=0x1C, host_val=0)
     await until_commit(dut, mon, is_ch(4))
     for v in (v1, v2):
-        await clock_bits(dut, pads, mon, [(v >> (22 - j)) & 1 for j in range(23)], 1, 2, 2)
+        await clock_bits(dut, pads, mon, [(v >> (15 - j)) & 1 for j in range(16)], 1, 2, 2)
     await clock_bits(dut, pads, mon, [1, 0, 1], 1, 2, 2)      # k = 3, gate still active
     await until_commit(dut, mon, lambda w: w == 0x4000, timeout=8000)
     wto = 1
-    bits = {3: {**{i: (v2 >> i) & 1 for i in range(23)},
+    bits = {3: {**{i: (v2 >> i) & 1 if i < 16 else 0 for i in range(23)},
                 23: 1, 24: 0, 25: 1, 26: 0, 27: 0, 28: 1, 29: 0, 30: wto, 31: 0},
-            4: {**{i: (w4 >> i) & 1 for i in range(23)},
+            4: {**{i: 1 if i < 16 else 0 for i in range(23)},
                 23: 1, 24: 0, 25: 0, 26: 1, 27: 0, 28: 0, 29: 0, 30: wto, 31: 0},
             5: {23: 1, 24: 1, 25: 1, 26: 0, 27: 0, 28: 0, 29: 1}}
     # Each swap the spec names must change the result.
@@ -1505,7 +1529,7 @@ async def test_ch_rs_forwarding(dut):
                     f"{tag}: next op at {l1}, want C + {base[(rd, mid)]} = {c + base[(rd, mid)]} (no stall)"
                 assert int(dp.wto.value) == 0, f"{tag}: WTO = 1 (the WAIT timed out on the old Rs)"
             elif name == "PUSH":
-                f = int(chan(dut, 7).f.value) & 0xFFFF_FFFF
+                f = int(chan(dut, 7).f.value) & 0xFFFF
                 assert f == 0x80, f"{tag}: entry {f:#x}, want 0x80"
             elif name == "CTL":
                 assert mon.rows[c]["run"] == 1, f"{tag}: ch7 not started by Rs = 0x01"
@@ -1680,12 +1704,12 @@ async def test_tx_gate_off_mid_unit(dut):
 
 @cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
 async def test_tx_modes_widths(dut):
-    """TX clock modes (section 5) for MODE 10, 11 and N = 1, 31, 32: after CTL start at A
+    """TX clock modes (section 5) for MODE 10, 11 and N = 1, 15, 16: after CTL start at A
     bit 0 is on the pad at A + 2; MODE edge i seen at S puts bit i of the stream (units back
     to back, then IL) on the pad at S + 2. The idle unit is committed by edge 2N + 1: UR at
     its S + 1 (D1)."""
     c, il = 6, 0
-    for mode, n in ((2, 8), (3, 8), (1, 1), (1, 31), (1, 32)):
+    for mode, n in ((2, 8), (3, 8), (1, 1), (1, 15), (1, 16)):
         nb = (n + 7) // 8
         mask = (1 << n) - 1
         w = [(0x9C3E_71A5 >> (32 - n)) & mask if n < 32 else 0x9C3E_71A5, 0x5A17_C3E9 & mask]
@@ -2290,7 +2314,7 @@ async def run_il(dut, src, clocks, dmem=(0x11, 0xC6, 0x37, 0x58, 0x99, 0x6A), se
         h = chan(dut, c)
         st.update({f"ch{c}.{k}": sig(h, k) for k in CH_ARCH})
         if st[f"ch{c}.fc"]:
-            st[f"ch{c}.head"] = (int(h.f.value) >> (32 * sig(h, "fr"))) & 0xFFFF_FFFF
+            st[f"ch{c}.head"] = (int(h.f.value) >> (16 * sig(h, "fr"))) & 0xFFFF
     st["pstg"] = int(dp.chans.pstg.value)
     for k in ("rl", "wl", "en"):
         st[f"hlink.{k}"] = int(getattr(dp.chans.hlink, k).value)
@@ -3004,7 +3028,7 @@ def u4_probes(dut, c):
     return safe({**loss_probes(dut, c), **store_probe(dut),
             "qw": f("qw", 5), "qr": f("qr", 5), "qc": f("qc", 6), "mu": f("c_mu", 6), "ml": f("c_ml", 1),
             "rdy": f("c_rdy", 1), "mf": lambda: (sig(ch, "mf_v"), sig(ch, "mf_c"), sig(ch, "mf_u"), sig(ch, "mf_l"))
-            if sig(ch, "mf_v") else None, "dout": lambda: int(ch.st_dout.value) & 0xFFFF_FFFF})
+            if sig(ch, "mf_v") else None, "dout": lambda: int(ch.st_dout.value) & 0xFFFF})
 
 
 def qstate(mon, e):
@@ -3181,34 +3205,34 @@ async def test_u4_cfg_keeps_message(dut):
 
 
 @cocotb.test(skip=GL)  # RTL probes / forced link inputs
-async def test_u4_loss_msg_bpu4(dut):
-    """3.3 / check 29 storage part: bpu = 4 (N = 25, limit 8), 10 units, then a cause 2 loss.
-    Messages of 8 units with loss = 0, then 2 units with loss = 1; that ACK clears lp."""
+async def test_u4_loss_msg_bpu2(dut):
+    """3.3 / check 29 storage part: bpu = 2 (N = 16, limit 16), 18 units, then a cause 2 loss.
+    Messages of 16 units with loss = 0, then 2 units with loss = 1; that ACK clears lp."""
     c = 5
-    src = cfg_src(c, MOSI, cpin=SCK, gpin=CS, ge=1, gpol=0, nm1=24, msb=1, mode=1) + ctl_src(1 << c, START) + "    HALT\n"
+    src = cfg_src(c, MOSI, cpin=SCK, gpin=CS, ge=1, gpol=0, nm1=15, msb=1, mode=1) + ctl_src(1 << c, START) + "    HALT\n"
     pads, mon = await boot(dut, src, u4_probes(dut, c), host_oe=0x1C, host_val=1 << (CS - 8))
     await until_commit(dut, mon, is_ch(3))
     set_uio(pads, CS, 0)
     await tick(dut, 3)
-    for u in range(10):
-        await clock_bits(dut, pads, mon, pattern(25, 500 + u), 1, 2, 2)
+    for u in range(18):
+        await clock_bits(dut, pads, mon, pattern(16, 500 + u), 1, 2, 2)
     await clock_bits(dut, pads, mon, [1, 0, 1], 1, 2, 2)
     set_uio(pads, CS, 1)
     await tick(dut, 8)
     r = mon.rows[mon.e]
-    assert (r["lp"], r["pv"], r["qc"]) == (1, 0, 10), f"fixture: lp, pv, qc {r['lp'], r['pv'], r['qc']}"
-    assert r["rdy"] == 1 and r["mu"] == 8 and r["ml"] == 0, f"qc 10 > limit 8: units {r['mu']}, loss {r['ml']}"
+    assert (r["lp"], r["pv"], r["qc"]) == (1, 0, 18), f"fixture: lp, pv, qc {r['lp'], r['pv'], r['qc']}"
+    assert r["rdy"] == 1 and r["mu"] == 16 and r["ml"] == 0, f"qc 18 > limit 16: units {r['mu']}, loss {r['ml']}"
     await lk(dut, mon, lk_st=1, lk_stc=c)
-    assert mon.rows[mon.e]["mf"] == (1, c, 8, 0), f"first message {mon.rows[mon.e]['mf']}"
+    assert mon.rows[mon.e]["mf"] == (1, c, 16, 0), f"first message {mon.rows[mon.e]['mf']}"
     k = await lk(dut, mon, lk_ack=1)
     await tick(dut)
     r = mon.rows[k]
-    assert qstate(mon, k) == (10, 8, 2) and r["lp"] == 1 and r["mu"] == 2 and r["ml"] == 1, f"after ACK 1 {qstate(mon, k)} {r['lp']}"
+    assert qstate(mon, k) == (18, 16, 2) and r["lp"] == 1 and r["mu"] == 2 and r["ml"] == 1, f"after ACK 1 {qstate(mon, k)} {r['lp']}"
     await lk(dut, mon, lk_st=1, lk_stc=c)
     assert mon.rows[mon.e]["mf"] == (1, c, 2, 1), f"second message {mon.rows[mon.e]['mf']}"
     k = await lk(dut, mon, lk_ack=1)
     await tick(dut)
-    assert qstate(mon, k) == (10, 10, 0) and mon.rows[k - 1]["lp"] == 1 and mon.rows[k]["lp"] == 0, "loss ACK: lp not cleared at K"
+    assert qstate(mon, k) == (18, 18, 0) and mon.rows[k - 1]["lp"] == 1 and mon.rows[k]["lp"] == 0, "loss ACK: lp not cleared at K"
     mon.stop()
     pads.stop()
 
@@ -3298,28 +3322,28 @@ async def test_u4_stale_loss_ack(dut):
 
 
 @cocotb.test(skip=GL)  # RTL probes / forced link inputs
-async def test_u4_bpu3_latch_at_write(dut):
-    """6.2: bpu = 3 (N = 17), unit limit 10. 3.3/6.2: units are latched from the flops after M - 1,
+async def test_u4_bpu2_latch_at_write(dut):
+    """6.2: bpu = 2 (N = 13), unit limit 16. 3.3/6.2: units are latched from the flops after M - 1,
     so a store write at edge M is not in the message (it is in qc after M)."""
     c = 4
-    src = cfg_src(c, MOSI, cpin=SCK, nm1=16, msb=0, mode=1) + ctl_src(1 << c, START) + "    HALT\n"
+    src = cfg_src(c, MOSI, cpin=SCK, nm1=12, msb=0, mode=1) + ctl_src(1 << c, START) + "    HALT\n"
     pads, mon = await boot(dut, src, u4_probes(dut, c), host_oe=0x18, host_val=0)
     await until_commit(dut, mon, is_ch(3))
-    for u in range(12):
-        await clock_bits(dut, pads, mon, pattern(17, 800 + u), 1, 2, 2)
+    for u in range(18):
+        await clock_bits(dut, pads, mon, pattern(13, 800 + u), 1, 2, 2)
     await tick(dut, 6)
     r = mon.rows[mon.e]
-    assert (r["qc"], r["mu"], r["ml"]) == (12, 10, 0), f"qc 12, bpu 3: units {r['mu']}, want 10"
+    assert (r["qc"], r["mu"], r["ml"]) == (18, 16, 0), f"qc 18, bpu 2: units {r['mu']}, want 16"
     await lk(dut, mon, lk_st=1, lk_stc=c)
-    assert mon.rows[mon.e]["mf"] == (1, c, 10, 0), f"message {mon.rows[mon.e]['mf']}"
+    assert mon.rows[mon.e]["mf"] == (1, c, 16, 0), f"message {mon.rows[mon.e]['mf']}"
     k = await lk(dut, mon, lk_ack=1)
     await tick(dut)
-    assert qstate(mon, k) == (12, 10, 2), f"ACK {qstate(mon, k)}"
-    x = (await clock_bits(dut, pads, mon, pattern(17, 820), 1, 2, 2))[-1] + 3
+    assert qstate(mon, k) == (18, 16, 2), f"ACK {qstate(mon, k)}"
+    x = (await clock_bits(dut, pads, mon, pattern(13, 820), 1, 2, 2))[-1] + 3
     m = await lk(dut, mon, at=x, lk_st=1, lk_stc=c)
     await tick(dut)
-    assert mon.rows[x]["wr"] == (c << 5) | 12, "fixture: write not at M"
-    assert mon.rows[m]["mf"] == (1, c, 2, 0) and qstate(mon, m) == (13, 10, 3), \
+    assert mon.rows[x]["wr"] == (c << 5) | 18, "fixture: write not at M"
+    assert mon.rows[m]["mf"] == (1, c, 2, 0) and qstate(mon, m) == (19, 16, 3), \
         f"start at the write edge: {mon.rows[m]['mf']}, {qstate(mon, m)}, want 2 units, qc 3"
     mon.stop()
     pads.stop()
@@ -3516,9 +3540,9 @@ async def test_link_count32_r8_quiet(dut):
 
 @cocotb.test(skip=GL)  # RTL probes
 async def test_link_bpu_r32(dut):
-    """Check 15 at R = 32: ch3 N = 12, unit 0xABC: count 2, nibbles C B A 0. ch4 N = 24, 11 units:
-    messages of 10 units (30 bytes) and 1 unit (scan after the ch4 ACK wraps to ch4)."""
-    src = (cfg_src(3, MOSI, cpin=SCK, nm1=11, msb=1, mode=1) + cfg_src(4, MISO, cpin=CS, nm1=23, msb=1, mode=1)
+    """Check 15 at R = 32: ch3 N = 12, unit 0xABC: count 2, nibbles C B A 0. ch4 N = 16, 17 units:
+    messages of 16 units (32 bytes) and 1 unit (scan after the ch4 ACK wraps to ch4)."""
+    src = (cfg_src(3, MOSI, cpin=SCK, nm1=11, msb=1, mode=1) + cfg_src(4, MISO, cpin=CS, nm1=15, msb=1, mode=1)
            + link_ld(0x0B, mask=0x18, rs=START) + "    HALT\n")
     pads, mon = await boot(dut, src, lk_probes(dut), host_oe=0x7C, host_val=0x40)
     hl = PinHost(32)
@@ -3526,17 +3550,17 @@ async def test_link_bpu_r32(dut):
     task = cocotb.start_soon(hl.run(dut, pads, mon, pre=1))
     await until_commit(dut, mon, is_ch(3))
     await clock_bits(dut, pads, mon, [(0xABC >> (11 - j)) & 1 for j in range(12)], 1, 2, 2)
-    us = [pattern(24, 1200 + j) for j in range(11)]
+    us = [pattern(16, 1200 + j) for j in range(17)]
     for x in us:
         await clock_pins(dut, pads, MISO, CS, x)
     await tick(dut, 6)
-    assert (qcof(mon, mon.e, 3), qcof(mon, mon.e, 4)) == (1, 11), "fixture: units"
+    assert (qcof(mon, mon.e, 3), qcof(mon, mon.e, 4)) == (1, 17), "fixture: units"
     r = await release_at(dut, hl)
     await until_msgs(dut, hl, 3, timeout=12000)
     check_frame(mon, r + 3, 32, [3, 0, 2, 0xC, 0xB, 0xA, 0x0], "N = 12, R = 32")
     v = [unit_value(x, 1) for x in us]
-    got = [(x["ch"], x["count"], HostLink.units(x, 12 if x["ch"] == 3 else 24)) for x in hl.taken()]
-    assert got == [(3, 2, [0xABC]), (4, 30, v[:10]), (4, 3, v[10:])], f"messages {got}"
+    got = [(x["ch"], x["count"], HostLink.units(x, 12 if x["ch"] == 3 else 16)) for x in hl.taken()]
+    assert got == [(3, 2, [0xABC]), (4, 32, v[:16]), (4, 2, v[16:])], f"messages {got}"
     task.cancel()
     mon.stop()
     pads.stop()
@@ -3952,10 +3976,10 @@ async def test_link_load_same_edges(dut):
 
 
 @cocotb.test(skip=GL)  # RTL probes
-async def test_link_bpu4_r16(dut):
-    """6.2 bpu 4 byte order at R = 16, N = 25 .. 32: unit with bit N - 1 set, 4 bytes low byte first,
+async def test_link_bpu2_r16(dut):
+    """6.2 bpu 2 byte order at R = 16, N = 9 .. 16: unit with bit N - 1 set, 2 bytes low byte first,
     low nibble first, upper bits 0. ACK at row T: qc 1 -> 0."""
-    for n in range(25, 33):
+    for n in range(9, 17):
         src = cfg_src(1, MOSI, cpin=SCK, nm1=n - 1, msb=1, mode=1) + link_ld(0x0A, mask=0x02, rs=START) + "    HALT\n"
         pads, mon = await boot(dut, src, lk_probes(dut), host_oe=0x58, host_val=0x40)
         pin = Pin(1)
@@ -3969,8 +3993,8 @@ async def test_link_bpu4_r16(dut):
         pin.set(r, 0)
         m = r + 3
         v = unit_value(u, 1)
-        nb = nibbles(1, 0, 0, v.to_bytes(4, "little"))
-        t = m + 1 + 10 * 16 + 8
+        nb = nibbles(1, 0, 0, v.to_bytes(2, "little"))
+        t = m + 1 + 6 * 16 + 8                 # last transfer 3 + 2 x count = 7
         pin.pulse(t)
         await until_row(dut, mon, t + 20)
         assert t == check_frame(mon, m, 16, nb, f"N = {n}, unit {v:#x}")

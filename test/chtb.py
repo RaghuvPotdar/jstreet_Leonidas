@@ -240,6 +240,7 @@ class HostLink:
     @staticmethod
     def units(m, n):
         """Units of N bits from message m (6.2: whole units, low byte first, upper bits 0)."""
+        assert 1 <= n <= 16, f"HostLink: N = {n}, units are 1..16 bits"
         bpu = (n + 7) // 8
         b = m["bytes"]
         assert len(b) % bpu == 0, f"HostLink: count {len(b)} is not whole {bpu}-byte units"

@@ -24,7 +24,7 @@ module tt_um_RaghuvPotdar_Leonidas (
     logic [7:0]  dmem_dout;
     logic        st_men, st_wen, st_ren;
     logic [7:0]  st_addr;
-    logic [31:0] st_din, st_dout;
+    logic [15:0] st_din, st_dout;
 
     // The host bus is asynchronous to clk. Strobe goes through 3 flops, the
     // byte through 2. A strobe that leaves 00 is reported as the OR of the two
@@ -98,7 +98,7 @@ module tt_um_RaghuvPotdar_Leonidas (
         .st_dout   (st_dout)
     );
 
-    // Shared RX store of the channels (instances chstore.lo, .hi).
+    // Shared RX store of the channels (instance chstore.lo).
     chstore chstore (
         .clk (clk),
         .men (st_men),

@@ -27,7 +27,7 @@ Whose problem: **chip** = this design. **protocol** = the bus standard. **host**
 | Controller SCK on a uo pin: will not work | MOSI and MISO are clocked from the SCK loopback. uo pins cannot be read. | user | Put SCK on uio. |
 | Open drain on a uo pin: will not work | uo cannot tri-state. `OD` on uo acts as push-pull. | user | Use uio. |
 | RXPHASE1. RX units shorter than NCH + 2 = 10 clocks on all channels: loss | One store port. A link read can take 2 port clocks in any 9. Each channel holds 1 finished unit. | chip | The loss is reported (section 3). |
-| RXPHASE1. A channel's store part is full: loss, and the channel stops until a restart point | Fixed part of 32 entries. The peripheral cannot be paused. | host | Send the ACK sooner. Fast SPI should use 32-bit units: at 10 MHz the part fills in 25.6 µs with 8-bit units, 102 µs with 32-bit units. |
+| RXPHASE1. A channel's store part is full: loss, and the channel stops until a restart point | Fixed part of 32 entries. The peripheral cannot be paused. | host | Send the ACK sooner. Fast SPI should use 16-bit units: at 10 MHz the part fills in 25.6 µs with 8-bit units, 51.2 µs with 16-bit units. |
 | RXPHASE1. The number of lost units is not reported | Only the position of the first lost unit is. | chip | Accept. |
 | RXPHASE1. The host cannot give the chip data or commands while it runs | The link is one way. uio[6] carries only ready and ACK. | chip | Reset and load again. |
 | RXPHASE1. The host cannot get a lost unit again through the chip | Same reason. | chip / protocol | The peripheral must support a resend (for example a flash read from an address). |
@@ -43,7 +43,7 @@ Whose problem: **chip** = this design. **protocol** = the bus standard. **host**
 | RXPHASE1. `PUSH` to a TX queue that never drains stalls the core forever | The stall has no timeout. A stopped channel, or a controller that stops clocking, never pops. | user | Do a `WAIT` type D with a timeout first. |
 | RXPHASE1. TX underrun (idle unit, UR) | Queue head empty at the load point: the program is late, or the refill is late because a TX unit took < 10 clocks. | user | Push earlier. Keep each TX unit ≥ 10 clocks. |
 | NCH > 8: will not work with this encoding | Channel fields are 3 bits. | chip | Revise the encoding. `CTL` Rs[7] is reserved for this. |
-| JC cannot test unit bits 23..31 | JC index space is 5 bits. | chip | Use RCV. Later: a wider JC. |
+| Units are 1..16 bits (was 1..32, owner decision 2026-12-22) | The 32-bit unit paths did not route (Metal3 at 103%). | chip | Use two units for a 17..32-bit word. The program or the host joins them. |
 | JC sees status one clock late | JC is registered (Plan B) for 60 MHz timing. | chip | Section 4 gives the exact visibility (approved 2026-12-19). |
 | WAIT with timeout 00 never ends if nothing happens | That is its definition. | user | Use a timeout. |
 | Period RX drift with no data edge | Relock happens only on data edges. | protocol / user | **Rule:** \|Δf/f\| · M · B + 1 < B/2, M = bits since the last edge. UART (M ≤ 10): about ±3.9% at B = 8. |
@@ -73,7 +73,7 @@ Status: The TX queue is built (U7, section 2.1). The RX queue pointers are built
 | SE | 1 | period mode: start bit. Ignored in clock modes. |
 | IL | 1 | idle level. TX idle and stop bit = IL, start bit = ~IL. RX SE start = change to ~IL. |
 | GE, GPOL, GPIN | 1, 1, 4 | gate enable, active level, gate pin (input space) |
-| N | 5 | bits per unit, field + 1 = 1..32 |
+| N | 4 | bits per unit, field + 1 = 1..16. CFGB Rp[4] is reserved: the hardware ignores it. |
 | MSB | 1 | 1 = MSB first |
 | OD | 1 | TX and response drive: open drain (uio only) |
 | NB | 1 | RX: 1 = core only. Units are never written to the store and never sent to the host. |
@@ -81,8 +81,8 @@ Status: The TX queue is built (U7, section 2.1). The RX queue pointers are built
 | RS, RV | 1, 1 | response slot after N bits (clock modes), and the bit to drive |
 | FB | 1 | TX clock mode: bit 0 of each unit launches on the edge opposite to MODE; bits 1..N-1 launch on the MODE edge |
 | lp, ls, rq | 1, 1, 1 | RX, NB = 0. lp = a loss not yet reported. ls = stopped by a loss, waiting for a restart point. rq = `CTL` start seen during ls. |
-| state | | run, k, t, ph, shifter 32, q, cprev, dprev, slot, RB, uv, pv, L, UR |
-| TX queue | 34 entries | 2 entries in flops (head + next) plus 32 entries in txstore (section 2.1). RX channels use flop entry 0 as slot 0. |
+| state | | run, k, t, ph, shifter 16, q, cprev, dprev, slot, RB, uv, pv, L, UR |
+| TX queue | 34 entries | 2 entries in flops (head + next) plus 32 entries in txstore (section 2.1). Each entry is 16 bits. RX channels use flop entry 0 as slot 0. |
 | RX queue | | qw, qr, qc (0..32) for the channel's part of chstore. qr = oldest entry not yet ACKed. |
 
 **Active.** `act = run && (!GE || s1(GPIN) == GPOL)`. A TX channel shifts only while act = 1. An RX channel shifts (listens) only while run && !lp && !ls && act.
@@ -126,9 +126,9 @@ A unit that is not complete is never stored or delivered. The old meta bits P an
 
 ### 2.1 TX queue
 
-Status: built (U7): txstore = 1 × `RM_IHPSG13_1P_256x32_c2_bm_bist` (`datapath.chans.txstore`), flops, refill, flush, count, `stall_c`. Not built yet: the `PUSH` stall (U8). Until U8, a `PUSH` in a `stall_c` case is dropped and sets L.
+Status: built (U7): txstore = 1 × `RM_IHPSG13_1P_256x16_c2_bm_bist` (`datapath.chans.txstore`), flops, refill, flush, count, `stall_c`. Not built yet: the `PUSH` stall (U8). Until U8, a `PUSH` in a `stall_c` case is dropped and sets L.
 
-- **Storage.** txstore = 1 × `RM_IHPSG13_1P_256x32_c2_bm_bist`. If the GDS flow rejects it, the fallback is 2 × `RM_IHPSG13_1P_256x16_c2_bm_bist`, with no change in behavior. One port, 1-clock read, address {c, ptr}, 32 entries per channel. Each TX channel has 2 flop entries in front. count (0..34) = flop entries + reads in flight + SRAM entries.
+- **Storage.** txstore = 1 × `RM_IHPSG13_1P_256x16_c2_bm_bist` (16-bit entries). One port, 1-clock read, address {c, ptr}, 32 entries per channel. Each TX channel has 2 flop entries in front. count (0..34) = flop entries + reads in flight + SRAM entries.
 - **Head.** The TX peek, the period load and `PD` use the flop head only. count is used only for `WAIT` types D, F, E and for the `PUSH` stall.
 - **PUSH**, l = 1, to a TX channel: if the SRAM part is empty, no read is in flight and a flop entry is free (ff < 2 before the edge, flops only, so `stall_c` depends on flops only), the entry goes to the flops at the commit edge P (timing as before: `PD` shows bit 0 at P + 2). Otherwise it is written to txstore at P.
 - **Refill.** A channel with SRAM entries and fewer than 2 flop entries (a read in flight counts as an entry) asks for a read. Priority: ch0 > ... > ch7 > `PUSH` write. A read granted at edge r lands in the flops at r + 1.
@@ -146,9 +146,9 @@ Status: built (U7): txstore = 1 × `RM_IHPSG13_1P_256x32_c2_bm_bist` (`datapath.
 
 ## 3. RX store, loss, restart
 
-Status: built (U3, U4) on the store side; the link that drives it is U5/U6. U4: store port priority, qw/qr/qc freed only at the ACK, store full with an ACK at the same edge, the CFG drop with f (same-edge start and ACK rules), the units and loss of a message from the flops (3.3) and ready (6.3). The link inputs (start, ACK, read) are tied inactive in chans.sv and forced by the tests until U5/U6. chstore.meta is removed; chstore.lo and chstore.hi are built.
+Status: built (U3, U4) on the store side; the link that drives it is U5/U6. U4: store port priority, qw/qr/qc freed only at the ACK, store full with an ACK at the same edge, the CFG drop with f (same-edge start and ACK rules), the units and loss of a message from the flops (3.3) and ready (6.3). The link inputs (start, ACK, read) are tied inactive in chans.sv and forced by the tests until U5/U6. chstore.meta is removed; chstore.lo is built (chstore.hi is removed with the 16-bit unit cut).
 
-**Macros.** chstore.lo, chstore.hi = 2 × `RM_IHPSG13_1P_256x16_c2_bm_bist` (data [31:0]), src/chstore.sv. chstore.meta (256x8) is removed: every stored unit has the channel's current N, because CFGA/CFGB drop unsent units. One port, 1-clock read. The RTL supports NBANK = 1 only (a simulation check stops on other values). Owner decision: SRAM size is not limited; raise NBANK (or move to a larger macro once its sg13cmos5l LEF is confirmed) after the first GDS build.
+**Macros.** chstore.lo = 1 × `RM_IHPSG13_1P_256x16_c2_bm_bist` (data [15:0]), src/chstore.sv. chstore.meta (256x8) is removed: every stored unit has the channel's current N, because CFGA/CFGB drop unsent units. One port, 1-clock read. The RTL supports NBANK = 1 only (a simulation check stops on other values). Owner decision: SRAM size is not limited; raise NBANK (or move to a larger macro once its sg13cmos5l LEF is confirmed) after the first GDS build.
 
 **Address.** {c, ptr}, 32 entries per channel (256·NBANK/NCH at NBANK = 1, NCH = 8).
 
@@ -166,7 +166,7 @@ A false start is not a loss. `CTL` stop or restart in the middle of a unit drops
 
 **3.2 On a loss** at edge X_L: lp ← 1, ls ← 1, L ← 1, k ← 0, rq ← 0. Bits after X_L are ignored. Units already stored, and a unit in pv, are kept and sent. Other channels carry on.
 
-**3.3 Loss in a message.** A message of channel c has loss = 1 exactly when, from the flops after edge M - 1: lp = 1, pv = 0, and qc ≤ the message's unit limit (6.2). The message then carries all stored units, and the loss is right after them. Count 0 is legal. The ACK of that message clears lp, but only if lp has stayed 1 since M (a CFGA/CFGB that cleared lp, then a new loss: the new loss is kept for the next message). If qc is above the limit, the earlier messages have loss = 0 (example: bpu = 4, qc = 20: messages of 8, 8 and 4 units, only the last has loss = 1).
+**3.3 Loss in a message.** A message of channel c has loss = 1 exactly when, from the flops after edge M - 1: lp = 1, pv = 0, and qc ≤ the message's unit limit (6.2). The message then carries all stored units, and the loss is right after them. Count 0 is legal. The ACK of that message clears lp, but only if lp has stayed 1 since M (a CFGA/CFGB that cleared lp, then a new loss: the new loss is kept for the next message). If qc is above the limit, the earlier messages have loss = 0 (example: bpu = 2, qc = 20: messages of 16 and 4 units, only the last has loss = 1).
 
 **3.4 Restart point.** ls clears and the channel listens again at the first point below where lp = 0 and run = 1:
 - GE = 1: the first activation (a gate-inactive sample, then a gate-active sample) whose active sample is after the edge where lp cleared. If the gate is active at that edge, the channel waits for inactive, then active.
@@ -194,11 +194,11 @@ Status: `CTL Rp,Rs,Rd` link load (enable, rate, W stored) and the read set 1111 
 | fn | Asm | [11:9] | [8:6] | [5:3] | Effect |
 |---|---|---|---|---|---|
 | 000 | `CFGA Rp,Rs,Rd` | Rp | Rs | Rd | Rp[3:0] DPIN, Rp[7:4] CPIN. Rs[3:0] GPIN, Rs[4] GE, Rs[7:5] c. Rd = B mantissa (0 = 256). Channel c stops. TX queue (2.1), pv, uv, k, L, UR, RB clear. Store pointers, lp, ls and rq as in 3.5. |
-| 001 | `CFGB Rp,Rs,Rd` | Rp | Rs | Rd | Rp[4:0] N-1, Rp[5] MSB, Rp[7:6] MODE. Rs[0] DIR, Rs[1] GPOL, Rs[2] SE, Rs[3] IL, Rs[4] OD, Rs[7:5] c. Rd[0] NB, Rd[1] PD, Rd[2] RS, Rd[3] RV, Rd[4] FB, Rd[7:5] E, B exponent: B = mantissa << E. Old listings have E = 0, unchanged. Same clear as CFGA. |
-| 010 | `PUSH c,Rs,b,l` | c | Rs | [5:4] b, [3] l | Byte b of the shared staging register ← Rs. l = 1: push staging as one entry into channel c's TX queue, then clear staging. Full TX queue: the `PUSH` stalls (2.1). It never drops. Until U8: a `PUSH` in a `stall_c` case (count 34, or the entry must go to txstore and a refill read takes the port) is dropped and sets L. RX channel: ignored, no stall. Rs is forwarded (section 4, Rs forwarding). |
+| 001 | `CFGB Rp,Rs,Rd` | Rp | Rs | Rd | Rp[3:0] N-1, Rp[4] reserved (ignored), Rp[5] MSB, Rp[7:6] MODE. Rs[0] DIR, Rs[1] GPOL, Rs[2] SE, Rs[3] IL, Rs[4] OD, Rs[7:5] c. Rd[0] NB, Rd[1] PD, Rd[2] RS, Rd[3] RV, Rd[4] FB, Rd[7:5] E, B exponent: B = mantissa << E. Old listings have E = 0, unchanged. Same clear as CFGA. |
+| 010 | `PUSH c,Rs,b,l` | c | Rs | [5:4] b, [3] l | Byte b of the shared 16-bit staging register ← Rs. b = 2, 3: the staging register does not change (l acts as usual). l = 1: push staging as one entry into channel c's TX queue, then clear staging. Full TX queue: the `PUSH` stalls (2.1). It never drops. Until U8: a `PUSH` in a `stall_c` case (count 34, or the entry must go to txstore and a refill read takes the port) is dropped and sets L. RX channel: ignored, no stall. Rs is forwarded (section 4, Rs forwarding). |
 | 011 | `CTL Rp,Rs,Rd` | Rp | Rs | Rd | Rp = channel mask. Rs[0] start (start on a running channel = restart), [1] stop (stop wins), [2] clear uv, L, UR, RB, [3] flush the TX queue, [4] RV ← Rs[5], [6] link load, [7] reserved, 0. All channels in the mask act in one clock. Rs[6] = 1: load the link settings from Rd (below). Rs[6] = 0: the link does not change and Rd is ignored. The channel actions and the link load take effect at the same commit edge C. `CTL Rp,Rs` is still valid in the assembler (Rd field 000). |
 | 100 | `WAIT Rp,Rs,Rd` | Rp | Rs | Rd | Wait until any channel in Rp meets type Rd[2:0], or any channel in Rs meets type Rd[5:3], or the timeout ends. Rd[7:6] timeout: 00 none, 01 256, 10 4,096, 11 65,536 clocks. |
-| 101 | `RCV Rn,c,b` | Rn | c | [5:4] b, [3] 0 | Rn ← byte b of slot 0. uv ← 0. Writes the RF on the 1W port. |
+| 101 | `RCV Rn,c,b` | Rn | c | [5:4] b, [3] 0 | Rn ← byte b of slot 0. b = 2, 3: Rn ← 0. uv ← 0. Writes the RF on the 1W port. |
 | 110 | reserved | | | | No-op. (Was `HLNK`; it is merged into `CTL`.) |
 | 111 | reserved | | | | No-op |
 
@@ -230,7 +230,7 @@ Every link load, also one with the same settings, aborts a message in flight (6.
 
 Masks and types latch at commit. A condition already true at commit: no stall. WTO ← 1 when the timeout ends the wait, WTO ← 0 when a condition ends it (also when it is true at commit).
 
-**JC = `JL` with bit 8 = 1.** `0110 | Rp | 1 | target`. Rp[7:5] = c, Rp[4:0] = index. 0..22 = slot-0 bits 0..22. 23 D, 24 E, 25 A, 26 F, 27 RB, 28 L, 29 UR, 30 WTO (global), 31 constant 0 (always jumps). Jumps if the bit is 0.
+**JC = `JL` with bit 8 = 1.** `0110 | Rp | 1 | target`. Rp[7:5] = c, Rp[4:0] = index. 0..15 = slot-0 bits 0..15. 16..22 read 0. 23 D, 24 E, 25 A, 26 F, 27 RB, 28 L, 29 UR, 30 WTO (global), 31 constant 0 (always jumps). Jumps if the bit is 0.
 
 **JC timing: Plan B (owner decision).** The tested bit is registered. JC costs 1 clock more than JL and is not prefetched at hold == 2. `JL` does not change.
 
@@ -301,8 +301,8 @@ The pins are dedicated while the link is enabled. Pad priority: link > ch0..ch7 
 | 4..3+2×count | data | | |
 
 - count = good bytes, 0..32.
-- Unit = bpu = ceil(N/8) bytes. The upper bits of the last byte are 0.
-- Whole units only. Unit limit = 32, 16, 10, 8 for bpu = 1, 2, 3, 4. Units = min(qc, limit). Example: 3-byte units give 30-byte messages.
+- Unit = bpu = ceil(N/8) = 1 or 2 bytes. The upper bits of the last byte are 0.
+- Whole units only. Unit limit = 32, 16 for bpu = 1, 2. Units = min(qc, limit).
 - Order: low byte first, low nibble first (0x1234 -> 4, 3, 2, 1).
 - The channel, units, bpu, count and loss are latched from the flops after edge M - 1. The content is fixed for all sends of the message.
 - Example: 0x41 on ch1, seq 0 = 0001 0000 0001 0001 0100.
@@ -364,8 +364,8 @@ Phase 1 delivers assembled and simulated versions of:
 Status: built (U9, U10). The RXPHASE1 checks are in section 10.
 
 Each test checks exact edges, uses non-reset data, and states its failure reason.
-- **Channel:** CFGA/CFGB fields and clear. Every MODE. N = 1, 7, 8, 9, 16, 31, 32. LSB/MSB first. Seen width 1 and 2 at every phase. Gate on/off, CTL stop drops the bits of a unit not done, edge in the gate-change clock. TX launch timing, PD, FB, underrun. Period lattice; one CTL starts three channels aligned. RX period B = 6, 8, 255, 0 and B = 32,768; relock with a sender ±2% off. Flush.
-- **Ops:** WAIT every type, both masks, every timeout exact, WTO, wake latency, stream stop. JC all 32 indices, Plan B visibility rule, index 31. RCV and PUSH every byte index.
+- **Channel:** CFGA/CFGB fields and clear. Every MODE. N = 1, 7, 8, 9, 15, 16. CFGB Rp[4] = 1 is ignored. LSB/MSB first. Seen width 1 and 2 at every phase. Gate on/off, CTL stop drops the bits of a unit not done, edge in the gate-change clock. TX launch timing, PD, FB, underrun. Period lattice; one CTL starts three channels aligned. RX period B = 6, 8, 255, 0 and B = 32,768; relock with a sender ±2% off. Flush.
+- **Ops:** WAIT every type, both masks, every timeout exact, WTO, wake latency, stream stop. JC all 32 indices, Plan B visibility rule, index 31. RCV and PUSH every byte index (b = 2, 3: RCV reads 0, PUSH does not change the data). JC 16..22 read 0 with unit 0xFFFF.
 - **Pads:** every priority pair on uo and uio. OD on uio. OD on uo is push-pull. Nothing driven before start.
 - **SPI:** target modes 0 to 3, full duplex, ±1 clock skew per pin: 6T passes, 5T passes without skew and is only reported with skew (SCK 1 clock late fails), 4T expected failure (MISO one sample late). CS lead 5 passes, 3 fails (shared); PD passes. CS rise mid-byte gives a loss (cause 2) and releases MISO. Foreign CS traffic ignored. FB core reply in byte k+1 at SCK high ≥ 9. Controller modes 0 to 3: B = 3 passes, B = 2 expected setup failure. Two SPI targets and the host at once.
 - **Regression:** every existing test and listing passes unchanged, except the tests that RXPHASE1 makes obsolete: the old link tests of test_hlink.py and the RX Stage 1 tests of test_rx.py (removed ops); in test_chan.py test_rx_gate_partial (becomes a loss), test_fifo_full_flush (drop becomes a stall), test_store_queue_full (on the push link), test_chstat_loss_empty_queue (removed), test_pad_priority_link_hcfg (now test_pad_priority_link); in test_spi_ch.py every READ/WRITE use (now dmem and the push link) and test_spi_target_partial_and_foreign (becomes a loss).
@@ -396,7 +396,7 @@ R = 4, W = 256 unless stated. The bench drives the host (U10). Each expected edg
 | 12 | Loss on ch2 and ch5 in the same clock, qc = 0, scan at 0 after reset: two count-0 loss-1 messages, ch2 then ch5. |
 | 13 | Loss while a ch1 message is in flight: that message has loss = 0; the next ch1 message has loss = 1. |
 | 14 | Store full and ACK in the same clock (X+1 = K): the unit is written at X + 2 + j, no loss. |
-| 15 | N = 12, unit 0xABC: 2 bytes, nibbles C, B, A, 0. N = 24 with 11 units: messages of 10 units (30 bytes) and 1 unit. |
+| 15 | N = 12, unit 0xABC: 2 bytes, nibbles C, B, A, 0. N = 16 with 17 units: messages of 16 units (32 bytes) and 1 unit. |
 | 16 | TX queue full (34), pop at E: the stalled `PUSH` commits at E + 2 (j = 0), and at E + 2 + j with refills of other channels granted ahead. |
 | 17 | "HELLO!" + 30 bytes, UART 1 Mbaud: all 36 in order, UR = 0. |
 | 18 | `PUSH` to the full queue of a stopped channel, behind `WAIT` D with timeout 4,096: WTO = 1, no stall. |
@@ -410,7 +410,7 @@ R = 4, W = 256 unless stated. The bench drives the host (U10). Each expected edg
 | 26 | Refill bound: 8 TX channels, all queues full, pops on one edge, 10-clock units: UR = 0 in period mode and in clock mode N = 1 (one shared CPIN). Failing runs: period mode with 7-clock units: UR = 1. Clock mode N = 1 with 9-clock units: ch7 UR = 1 at E + 18, data correct, L = 0. |
 | 27 | rq path for an ungated channel: `CTL` start during ls, restart at the ACK. |
 | 28 | NB = 1, causes 2 and 3: L = 1, the channel does not stop, no unit. |
-| 29 | Loss message with qc above the limit: bpu = 4, qc = 20: messages of 8, 8, 4 units, loss = 1 only on the last. |
+| 29 | Loss message with qc above the limit: bpu = 2, qc = 18: messages of 16, 2 units, loss = 1 only on the last. |
 | 30 | `WAIT` D, E, F at count 34. |
 | 31 | lp = 1 with pv = 1: not ready. |
 | 32 | uio[7] = 0 and oe = 0 before enable. |

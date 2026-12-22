@@ -79,21 +79,23 @@ def test_framing_check1(r, late):
 
 
 @pytest.mark.parametrize("r", [4, 8, 32])
-def test_units_n12_n24(r):
+def test_units_n12_n16(r):
     host = HostLink(r)
     chip = Chip()
     t1 = chip.send(5, [0b1011, 0b0000, 0b0010, 0xC, 0xB, 0xA, 0x0], r)  # check 15: N=12, 0xABC, ch3 loss 1
-    u24 = [(0x5A3C71 + i * 0x010203) & 0xFFFFFF for i in range(11)]
-    b24 = b"".join(x.to_bytes(3, "little") for x in u24)
-    t2 = chip.send(t1 + 20, enc(5, 0, 1, b24[:30]), r)  # 10 units of 3 bytes
-    t3 = chip.send(t2 + 20, enc(6, 1, 0, b24[30:]), r)
+    u16 = [(0x5A3C + i * 0x0102) & 0xFFFF for i in range(17)]
+    b16 = b"".join(x.to_bytes(2, "little") for x in u16)
+    t2 = chip.send(t1 + 20, enc(5, 0, 1, b16[:32]), r)  # 16 units of 2 bytes
+    t3 = chip.send(t2 + 20, enc(6, 1, 0, b16[32:]), r)
     chip.run(host, t3 + 20)
     m1, m2, m3 = host.taken()
     assert (m1["ch"], m1["loss"], m1["seq"], m1["count"]) == (3, 1, 0, 2)
     assert HostLink.units(m1, 12) == [0xABC]
-    assert (m2["ch"], m2["loss"], m2["seq"], m2["count"]) == (5, 0, 1, 30)
-    assert (m3["ch"], m3["loss"], m3["seq"], m3["count"]) == (6, 1, 0, 3)
-    assert HostLink.units(m2, 24) + HostLink.units(m3, 24) == u24
+    assert (m2["ch"], m2["loss"], m2["seq"], m2["count"]) == (5, 0, 1, 32)
+    assert (m3["ch"], m3["loss"], m3["seq"], m3["count"]) == (6, 1, 0, 2)
+    assert HostLink.units(m2, 16) + HostLink.units(m3, 16) == u16
+    with pytest.raises(AssertionError):
+        HostLink.units(m3, 17)  # units are 1..16 bits
     with pytest.raises(AssertionError):
         HostLink.units(dict(bytes=b"\xbc\x1a"), 12)  # upper bits of the last byte must be 0
 

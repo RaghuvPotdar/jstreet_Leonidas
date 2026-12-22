@@ -31,8 +31,7 @@
   "//": "https://tinytapeout.com/faq/#how-can-i-map-an-additional-external-clock-to-one-of-the-gpios",
   "CLOCK_PORT": "clk",
 
-  "//": "SRAMs sit on the die edges so the middle stays free for routing (a macro column in the middle caused Metal3 overflow). All x on the 113.07 um grid (x = 5.815 + k*113.07). Bottom row y = 20: dmem k=0, imem k=6. Top row y = 572: txstore k=5, chstore.lo k=9, chstore.hi k=12.",
-  "//": "txstore (256x32, 416.64 x 118.78 um): its two right supply column pairs sit 0.3 and 1.0 um off the pin centres but overlap the pins. Confirm with DRC and LVS.",
+  "//": "SRAMs sit on the die edges so the middle stays free for routing (a macro column in the middle caused Metal3 overflow). All x on the 113.07 um grid (x = 5.815 + k*113.07). Bottom row y = 20: dmem k=0, imem k=6. Top row y = 572: txstore k=5, chstore.lo k=9.",
   "//": "CMOS5L SRAM views are linked from the shared IHP SRAM library. Both macro types (imem; dmem) have identical Metal4 supply-column x coordinates. Each instance is at x = 5.815 + k*113.07, so the grid aligns with the columns at macro-local x=39.385 and 152.455 um.",
   "RUN_MAGIC_DRC": 0,
   "//": "Magic DEF/LEF extraction reports eight obsm4 overlaps at the SRAM VDD stitches with two macros (imem, dmem). Keep the feedback as warnings and check the actual GDS in Tiny Tapeout precheck.",
@@ -46,8 +45,6 @@
     "dmem\\.sram VPWR VGND VDDARRAY! VSS!",
     "chstore\\.lo VPWR VGND VDD! VSS!",
     "chstore\\.lo VPWR VGND VDDARRAY! VSS!",
-    "chstore\\.hi VPWR VGND VDD! VSS!",
-    "chstore\\.hi VPWR VGND VDDARRAY! VSS!",
     "datapath\\.chans\\.txstore VPWR VGND VDD! VSS!",
     "datapath\\.chans\\.txstore VPWR VGND VDDARRAY! VSS!"
   ],
@@ -65,23 +62,8 @@
       },
       "instances": {
         "imem.sram": { "location": [684.235, 20], "orientation": "N" },
-        "chstore.lo": { "location": [1023.445, 572], "orientation": "N" },
-        "chstore.hi": { "location": [1362.655, 572], "orientation": "N" }
-      }
-    },
-    "RM_IHPSG13_1P_256x32_c2_bm_bist": {
-      "gds": ["pdk_dir::libs.ref/sg13cmos5l_sram/gds/RM_IHPSG13_1P_256x32_c2_bm_bist.gds"],
-      "lef": ["pdk_dir::libs.ref/sg13cmos5l_sram/lef/RM_IHPSG13_1P_256x32_c2_bm_bist.lef"],
-      "spice": ["pdk_dir::libs.ref/sg13cmos5l_sram/cdl/RM_IHPSG13_1P_256x32_c2_bm_bist.cdl"],
-      "nl": [],
-      "spef": {},
-      "lib": {
-        "nom_typ_1p20V_25C": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x32_c2_bm_bist_typ_1p20V_25C.lib"],
-        "nom_fast_1p32V_m40C": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x32_c2_bm_bist_fast_1p32V_m55C.lib"],
-        "nom_slow_1p08V_125C": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x32_c2_bm_bist_slow_1p08V_125C.lib"]
-      },
-      "instances": {
-        "datapath.chans.txstore": { "location": [571.165, 572], "orientation": "N" }
+        "datapath.chans.txstore": { "location": [571.165, 572], "orientation": "N" },
+        "chstore.lo": { "location": [1023.445, 572], "orientation": "N" }
       }
     },
     "RM_IHPSG13_1P_256x8_c3_bm_bist": {

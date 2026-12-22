@@ -6,7 +6,7 @@ SIM ?= icarus
 FST ?= -fst # Use more efficient FST format
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../src
-PROJECT_SOURCES = sram_256x16.sv sram_256x32.sv sram_256x8.sv imem.sv dmem.sv chstore.sv rf.sv chan.sv hlink.sv chans.sv datapath.sv leonidas.sv
+PROJECT_SOURCES = sram_256x16.sv sram_256x8.sv imem.sv dmem.sv chstore.sv rf.sv chan.sv hlink.sv chans.sv datapath.sv leonidas.sv
 
 ifneq ($(GATES),yes)
 
@@ -41,7 +41,6 @@ VERILOG_SOURCES += $(PDK_LIBS)/$(IHP_TECH)_io/verilog/$(IHP_TECH)_io.v
 VERILOG_SOURCES += $(FUNCTIONAL_STDCELLS)
 CUSTOM_COMPILE_DEPS += $(FUNCTIONAL_STDCELLS)
 VERILOG_SOURCES += $(SRC_DIR)/sram_256x16.sv
-VERILOG_SOURCES += $(SRC_DIR)/sram_256x32.sv
 VERILOG_SOURCES += $(SRC_DIR)/sram_256x8.sv
 
 # this gets copied in by the GDS action workflow
