@@ -233,7 +233,13 @@ module chans #(
     logic [5:0] q, lim;
     for (int i = 0; i < NCH; i++) begin
       q   = qc[(QW+1)*i +: (QW+1)];
-      lim = 6'(32'd32 / (32'(c_nm1[5*i + 3 +: 2]) + 1));       // 32, 16, 10, 8
+      // 32 / (nm1[4:3] + 1) as a table: a divider here stalled yosys `share` for hours.
+      case (c_nm1[5*i + 3 +: 2])
+        2'd0:    lim = 6'd32;
+        2'd1:    lim = 6'd16;
+        2'd2:    lim = 6'd10;
+        default: lim = 6'd8;
+      endcase
       c_mu[6*i +: 6] = q > lim ? lim : q;
       c_ml[i]  = c_lp[i] && !c_pv[i] && q <= lim;
       c_au[6*i +: 6] = (lk_ack && mf_v && 32'(mf_c) == i) ? mf_u : 6'd0;
