@@ -1,5 +1,5 @@
 # LibreLane's PDN script adapted for CMOS5L same-layer SRAM supplies.
-# Rejoin the Metal4 stripes that pdngen clips at each SRAM (all four).
+# Connect the Metal4 stripes that pdngen clips at each SRAM to its supply pins (all four).
 # Copyright 2025 LibreLane Contributors
 #
 # Adapted from OpenLane
@@ -184,32 +184,6 @@ if { $::env(PDN_CORE_RING) == 1 } {
     }
 }
 
-proc merge_stitched_ports {block net_name columns} {
-    set terminal [$block findBTerm $net_name]
-    foreach pin [$terminal getBPins] {
-        dict for {column layer} $columns {
-            lassign $column x1 x2
-            set segments {}
-            foreach box [$pin getBoxes] {
-                if {[$box getTechLayer] eq $layer && [$box xMin] == $x1 && [$box xMax] == $x2} {
-                    lappend segments $box
-                }
-            }
-            if {[llength $segments] < 2} {
-                continue
-            }
-            set y1 [[lindex $segments 0] yMin]
-            set y2 [[lindex $segments 0] yMax]
-            foreach box $segments {
-                set y1 [expr {min($y1, [$box yMin])}]
-                set y2 [expr {max($y2, [$box yMax])}]
-                odb::dbBox_destroy $box
-            }
-            odb::dbBox_create $pin $layer $x1 $y1 $x2 $y2
-        }
-    }
-}
-
 # Diagnostic only (2026-12-21): print each SRAM's outline, its Metal4 supply
 # pins (macro-local), and the Metal4 VPWR/VGND shapes over its x range.
 # shortcut: remove once the SRAM stitch failure is understood.
@@ -267,8 +241,7 @@ proc stitch_sram_stripes {command code result op} {
     set block [ord::get_db_block]
     set tolerance [$block getDbUnitsPerMicron]
     dump_sram_power $block $tolerance
-    set stitched_columns [dict create]
-    # Every SRAM gets its supply only through the Metal4 stripes that cross
+    # Every SRAM gets its supply only through the Metal4 stripes that reach
     # it, so every SRAM must be listed here.
     foreach name {imem.sram dmem.sram chstore.lo datapath.chans.txstore} {
         set bounds [[$block findInst $name] getBBox]
@@ -301,38 +274,31 @@ proc stitch_sram_stripes {command code result op} {
                 }
             }
 
-            # Join the stripe ends across the macro. A column with no end on
-            # one side (a bottom-row macro has no stripe below it) runs to
-            # that macro edge, so it still covers the LEF supply pin. The
-            # pitch and phase in config.json place the columns on the pins.
+            # A supply column inside the SRAM is two pins (VDD! and
+            # VDDARRAY!) with the macro's own Metal4 between them, so a
+            # strip across the macro shorts. Feed each half from its own
+            # side: a short stub from the stripe end 2 um into the pin.
+            # Each SRAM must therefore have stripe ends below and above it.
             set columns [lsort -unique [concat [dict keys $below] [dict keys $above]]]
             if {[llength $columns] == 0} {
-                puts "SRAMDIAG $name $net_name below={$below} above={$above}"
-                error "No $net_name stripe crosses $name: the macro has no supply"
+                error "No $net_name stripe reaches $name: the macro has no supply"
             }
+            set inset [expr {2 * $tolerance}]
             foreach column $columns {
+                if {![dict exists $below $column] || ![dict exists $above $column]} {
+                    puts "SRAMDIAG $name $net_name below={$below} above={$above}"
+                    error "$net_name column $column of $name has no stripe end on one side"
+                }
                 lassign $column x1 x2
-                set y1 $macro_bottom
-                set y2 $macro_top
-                if {[dict exists $below $column]} {
-                    lassign [dict get $below $column] wire layer y1
-                }
-                if {[dict exists $above $column]} {
-                    lassign [dict get $above $column] wire layer y2
-                }
-                odb::dbSBox_create $wire $layer $x1 $y1 $x2 $y2 STRIPE
-                dict set stitched_columns $net_name $column $layer
-                puts [format "SRAMDIAG stitch %s %s x %.3f..%.3f y %.3f..%.3f" $name $net_name \
+                lassign [dict get $below $column] wire layer y1
+                odb::dbSBox_create $wire $layer $x1 $y1 $x2 [expr {$macro_bottom + $inset}] STRIPE
+                lassign [dict get $above $column] wire layer y2
+                odb::dbSBox_create $wire $layer $x1 [expr {$macro_top - $inset}] $x2 $y2 STRIPE
+                puts [format "SRAMDIAG stub %s %s x %.3f..%.3f below %.3f above %.3f" $name $net_name \
                     [expr {$x1 / double($tolerance)}] [expr {$x2 / double($tolerance)}] \
                     [expr {$y1 / double($tolerance)}] [expr {$y2 / double($tolerance)}]]
             }
         }
-    }
-
-    # The stitched metal is continuous. Export one full-height port per
-    # column so the harness LEF sees the same connected stripe.
-    dict for {net_name columns} $stitched_columns {
-        merge_stitched_ports $block $net_name $columns
     }
 }
 

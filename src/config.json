@@ -31,7 +31,7 @@
   "//": "https://tinytapeout.com/faq/#how-can-i-map-an-additional-external-clock-to-one-of-the-gpios",
   "CLOCK_PORT": "clk",
 
-  "//": "No SRAM is in a path that wires must cross: the IO pins are all at the top-left (x 30..191), so dmem is in the bottom-left corner and the other three SRAMs are one column on the right edge. An SRAM in the middle blocks Metal3, the only horizontal layer. All x on the 113.07 um grid (x = 5.815 + k*113.07). dmem k=0 y=20. Right column k=13: imem y=20, txstore y=296, chstore.lo y=572.",
+  "//": "No SRAM is in a path that wires must cross: the IO pins are all at the top-left (x 30..191), so dmem is in the bottom-left corner and the other three SRAMs are one column on the right edge. An SRAM in the middle blocks Metal3, the only horizontal layer. All x on the 113.07 um grid (x = 5.815 + k*113.07). dmem k=0 y=40. Right column k=13: imem y=40, txstore y=296, chstore.lo y=552. No SRAM is closer than 40 um to the die bottom or top: with the 10 um macro halo there are then cell rows, so pdngen keeps a Metal4 stripe on both sides of each SRAM (pdn_cfg.tcl needs both).",
   "//": "CMOS5L SRAM views are linked from the shared IHP SRAM library. Both macro types (imem; dmem) have identical Metal4 supply-column x coordinates. Each instance is at x = 5.815 + k*113.07, so the grid aligns with the columns at macro-local x=39.385 and 152.455 um.",
   "RUN_MAGIC_DRC": 0,
   "//": "Magic DEF/LEF extraction reports eight obsm4 overlaps at the SRAM VDD stitches with two macros (imem, dmem). Keep the feedback as warnings and check the actual GDS in Tiny Tapeout precheck.",
@@ -39,10 +39,10 @@
   "FP_MACRO_HORIZONTAL_HALO": 2,
   "//": "SRAM signal pins are on Metal2 at the macro's N bottom edge. Bottom-row SRAMs are FS (flipped in y, supply columns keep their x) so the pins face the core. No Metal3/Metal4 routing over an SRAM body: wires crossing it shorted its Metal4 supply pins. A 3 um band at the pin edge stays open.",
   "ROUTING_OBSTRUCTIONS": [
-    "Metal3 5.815 20 242.615 91.1", "Metal4 5.815 20 242.615 91.1",
-    "Metal3 1475.725 20 1712.525 135.78", "Metal4 1475.725 20 1712.525 135.78",
+    "Metal3 5.815 40 242.615 111.1", "Metal4 5.815 40 242.615 111.1",
+    "Metal3 1475.725 40 1712.525 155.78", "Metal4 1475.725 40 1712.525 155.78",
     "Metal3 1475.725 299 1712.525 414.78", "Metal4 1475.725 299 1712.525 414.78",
-    "Metal3 1475.725 575 1712.525 690.78", "Metal4 1475.725 575 1712.525 690.78"
+    "Metal3 1475.725 555 1712.525 670.78", "Metal4 1475.725 555 1712.525 670.78"
   ],
   "//": "Cap detailed routing: the error count stops falling after about 5 rounds, and 64 rounds hit the 6 h CI limit.",
   "DRT_OPT_ITERS": 20,
@@ -70,9 +70,9 @@
         "nom_slow_1p08V_125C": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x16_c2_bm_bist_slow_1p08V_125C.lib"]
       },
       "instances": {
-        "imem.sram": { "location": [1475.725, 20], "orientation": "FS" },
+        "imem.sram": { "location": [1475.725, 40], "orientation": "FS" },
         "datapath.chans.txstore": { "location": [1475.725, 296], "orientation": "N" },
-        "chstore.lo": { "location": [1475.725, 572], "orientation": "N" }
+        "chstore.lo": { "location": [1475.725, 552], "orientation": "N" }
       }
     },
     "RM_IHPSG13_1P_256x8_c3_bm_bist": {
@@ -87,7 +87,7 @@
         "nom_slow_1p08V_125C": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x8_c3_bm_bist_slow_1p08V_125C.lib"]
       },
       "instances": {
-        "dmem.sram": { "location": [5.815, 20], "orientation": "FS" }
+        "dmem.sram": { "location": [5.815, 40], "orientation": "FS" }
       }
     }
   },
