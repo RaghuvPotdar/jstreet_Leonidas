@@ -37,6 +37,15 @@
   "//": "Magic DEF/LEF extraction reports eight obsm4 overlaps at the SRAM VDD stitches with two macros (imem, dmem). Keep the feedback as warnings and check the actual GDS in Tiny Tapeout precheck.",
   "ERROR_ON_ILLEGAL_OVERLAPS": 0,
   "FP_MACRO_HORIZONTAL_HALO": 2,
+  "//": "SRAM signal pins are on Metal2 at the macro's N bottom edge. Bottom-row SRAMs are FS (flipped in y, supply columns keep their x) so the pins face the core. No Metal3/Metal4 routing over an SRAM body: wires crossing it shorted its Metal4 supply pins. A 3 um band at the pin edge stays open.",
+  "ROUTING_OBSTRUCTIONS": [
+    "Metal3 5.815 20 242.615 91.1", "Metal4 5.815 20 242.615 91.1",
+    "Metal3 684.235 20 921.035 135.78", "Metal4 684.235 20 921.035 135.78",
+    "Metal3 571.165 575 807.965 690.78", "Metal4 571.165 575 807.965 690.78",
+    "Metal3 1023.445 575 1260.245 690.78", "Metal4 1023.445 575 1260.245 690.78"
+  ],
+  "//": "Cap detailed routing: the error count stops falling after about 5 rounds, and 64 rounds hit the 6 h CI limit.",
+  "DRT_OPT_ITERS": 20,
   "PDN_CFG": "dir::pdn_cfg.tcl",
   "PDN_MACRO_CONNECTIONS": [
     "imem\\.sram VPWR VGND VDD! VSS!",
@@ -61,7 +70,7 @@
         "nom_slow_1p08V_125C": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x16_c2_bm_bist_slow_1p08V_125C.lib"]
       },
       "instances": {
-        "imem.sram": { "location": [684.235, 20], "orientation": "N" },
+        "imem.sram": { "location": [684.235, 20], "orientation": "FS" },
         "datapath.chans.txstore": { "location": [571.165, 572], "orientation": "N" },
         "chstore.lo": { "location": [1023.445, 572], "orientation": "N" }
       }
@@ -78,7 +87,7 @@
         "nom_slow_1p08V_125C": ["pdk_dir::libs.ref/sg13cmos5l_sram/lib/RM_IHPSG13_1P_256x8_c3_bm_bist_slow_1p08V_125C.lib"]
       },
       "instances": {
-        "dmem.sram": { "location": [5.815, 20], "orientation": "N" }
+        "dmem.sram": { "location": [5.815, 20], "orientation": "FS" }
       }
     }
   },
