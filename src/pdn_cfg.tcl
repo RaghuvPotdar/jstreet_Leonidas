@@ -317,21 +317,29 @@ proc keep_full_height_power_pins {command code result op} {
         if {[$bterm getSigType] ni {POWER GROUND}} {
             continue
         }
-        set kept 0
+        # pdngen puts all shapes of a net in one pin: rebuild it from the full-height shapes.
+        set full [list]
+        set dropped 0
         foreach bpin [$bterm getBPins] {
-            set full 0
             foreach box [$bpin getBoxes] {
                 if {[$box yMin] - [$die yMin] <= $limit && [$die yMax] - [$box yMax] <= $limit} {
-                    set full 1
+                    lappend full [list [$box getTechLayer] [$box xMin] [$box yMin] [$box xMax] [$box yMax]]
+                } else {
+                    incr dropped
                 }
             }
-            if {$full} {
-                incr kept
-            } else {
-                odb::dbBPin_destroy $bpin
-            }
+            odb::dbBPin_destroy $bpin
         }
-        puts "PDNPINS [$bterm getName]: $kept full-height pins kept"
+        set kept [llength $full]
+        if {$kept > 0} {
+            set bpin [odb::dbBPin_create $bterm]
+            foreach f $full {
+                lassign $f layer x1 y1 x2 y2
+                odb::dbBox_create $bpin $layer $x1 $y1 $x2 $y2
+            }
+            $bpin setPlacementStatus FIRM
+        }
+        puts "PDNPINS [$bterm getName]: $kept full-height shapes kept, $dropped dropped"
         if {$kept == 0} {
             error "[$bterm getName] has no full-height pin left"
         }
