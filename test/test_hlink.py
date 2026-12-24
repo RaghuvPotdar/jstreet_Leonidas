@@ -90,7 +90,7 @@ async def udx(dut, bclk, data, err=0.0, phase=0.37, busy=False, record=0):
     return got, tx_frames, rows
 
 
-@cocotb.test()
+@cocotb.test(skip=rx.GL)  # until_commit reads RTL signals
 async def test_uart_duplex(dut):
     """uart_duplex.asm: TX 0xB1 frames on uo4 while ch0 receives 8N1 on uio2: 16/52/104 clk/bit,
     +/-3%, every byte reaches the host once, in order, loss 0."""
@@ -103,7 +103,7 @@ async def test_uart_duplex(dut):
         assert frames == [0xB1] * 3, f"B={bclk}: TX frames {frames}"
 
 
-@cocotb.test()
+@cocotb.test(skip=rx.GL)  # until_commit reads RTL signals
 async def test_duplex_two_run_diff(dut):
     """uart_duplex with a host that takes the messages and with a host that is always busy: the
     pins that are not link pins are identical every cycle (TX does not depend on RX or the link)."""
@@ -179,7 +179,7 @@ def wire(frames):
             for j in range(0, len(f["bits"]), 8)]
 
 
-@cocotb.test(timeout_time=60000, timeout_unit="ms")
+@cocotb.test(timeout_time=60000, timeout_unit="ms", skip=rx.GL)  # until_commit reads RTL signals
 async def test_spi_target_rx(dut):
     """spi_target_rx.asm: frames of 1, 2, 16 and 200 bytes back to back, fast (SCK high and low
     2 clocks) and slow, then 300 bytes fast. The host gets every wire byte once, in order, loss 0."""
@@ -197,7 +197,7 @@ async def test_spi_target_rx(dut):
     clean(hl, "300 bytes")
 
 
-@cocotb.test(timeout_time=30000, timeout_unit="ms")
+@cocotb.test(timeout_time=30000, timeout_unit="ms", skip=rx.GL)  # until_commit reads RTL signals
 async def test_spi_target_overflow(dut):
     """Host busy during 40 bytes: the store keeps 32, unit 33 is a loss (cause 1), 34..40 are not
     received (the channel waits for a restart point). The host then takes one message: loss 1,
@@ -216,7 +216,7 @@ async def test_spi_target_overflow(dut):
     assert all(m["loss"] == 0 for m in t[1:]), "a loss after the restart"
 
 
-@cocotb.test(timeout_time=30000, timeout_unit="ms")
+@cocotb.test(timeout_time=30000, timeout_unit="ms", skip=rx.GL)  # until_commit reads RTL signals
 async def test_spi_target_cs(dut):
     """SCK traffic with CS high (another target) adds no byte: before, between and after our frames,
     and from the load on (the channel starts while the foreign traffic runs)."""
@@ -241,7 +241,7 @@ async def test_spi_target_cs(dut):
         ex_stop(task, mon, pads)
 
 
-@cocotb.test(timeout_time=30000, timeout_unit="ms")
+@cocotb.test(timeout_time=30000, timeout_unit="ms", skip=rx.GL)  # until_commit reads RTL signals
 async def test_spi_target_mid_byte_cs(dut):
     """CS rises after 11 bits: 0xB1 is received, the 3 bits are dropped and the link reports a loss
     right after 0xB1 (cause 2). The next frame after the ACK of the loss arrives with loss 0."""
@@ -325,7 +325,7 @@ async def rt_start(dut):
     return pads, hl, [task, mon, pads]
 
 
-@cocotb.test()
+@cocotb.test(skip=rx.GL)  # until_commit reads RTL signals
 async def test_i2c_target_round_trip(dut):
     """i2c_target_rt.asm: D reaches the host, the live host reply goes out in the same transfer
     (repeated START, read), the target stretches SCL for it. SDA changes only with SCL low."""
@@ -342,7 +342,7 @@ async def test_i2c_target_round_trip(dut):
     assert rule.high == [], f"chip changed SDA while SCL high: {rule.high}"
 
 
-@cocotb.test()
+@cocotb.test(skip=rx.GL)  # until_commit reads RTL signals
 async def test_i2c_target_cases(dut):
     """Address mismatch, timeout reply 0xFF, START at 8 phases of the idle poll, 100 kHz at 600 clk/bit."""
     pads, hl, stop = await rt_start(dut)
@@ -418,7 +418,7 @@ async def burst_case(dut, pads, hl, frames, half, hold=None, quiet=False, keep=N
     assert not (quiet and any(oe)), "chip drove SDA/SCL in a transfer it must ignore"
 
 
-@cocotb.test(timeout_time=5000, timeout_unit="ms")
+@cocotb.test(timeout_time=5000, timeout_unit="ms", skip=rx.GL)  # until_commit reads RTL signals
 async def test_i2c_target_burst(dut):
     """i2c_target_burst.asm: writes of 1, 2, 16, 200 bytes, repeated START, reads, wrong addresses."""
     pads, hl, rule, stop = await burst_start(dut)
@@ -439,7 +439,7 @@ async def test_i2c_target_burst(dut):
     assert rule.high == [], f"chip changed SDA while SCL high: {rule.high}"
 
 
-@cocotb.test(timeout_time=3000, timeout_unit="ms")
+@cocotb.test(timeout_time=3000, timeout_unit="ms", skip=rx.GL)  # until_commit reads RTL signals
 async def test_i2c_target_burst_full(dut):
     """40-byte write with the host busy: all ACKed (a full store does not NACK), the store keeps 32,
     byte 33 is a loss (cause 1), 34..40 are not received. Host ready: one message, loss 1, count 32,
@@ -458,7 +458,7 @@ async def test_i2c_target_burst_full(dut):
     assert rule.high == [], f"chip changed SDA while SCL high: {rule.high}"
 
 
-@cocotb.test(timeout_time=1500, timeout_unit="ms")
+@cocotb.test(timeout_time=1500, timeout_unit="ms", skip=rx.GL)  # until_commit reads RTL signals
 async def test_i2c_target_burst_400k(dut):
     """i2c_target_burst.asm at 400 kHz for 60 MHz (SCL low 75, high 75 clocks) and at SCL low 11,
     high 11. Each also with SDA changed on the SCL fall clock (hold 0)."""

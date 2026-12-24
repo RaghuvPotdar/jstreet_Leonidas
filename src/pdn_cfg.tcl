@@ -302,4 +302,41 @@ proc stitch_sram_stripes {command code result op} {
     }
 }
 
+# Tiny Tapeout's pin check wants every power pin to run from the bottom edge
+# to the top edge. The stripes cut at an SRAM leave pieces that touch only one
+# edge; pdngen makes them pins too. Remove those pins: the pieces stay on the
+# grid through the cell rails, and the full-height stripes stay the pins.
+proc keep_full_height_power_pins {command code result op} {
+    if {$code != 0} {
+        return
+    }
+    set block [ord::get_db_block]
+    set die [$block getDieArea]
+    set limit [expr {5 * [$block getDbUnitsPerMicron]}]
+    foreach bterm [$block getBTerms] {
+        if {[$bterm getSigType] ni {POWER GROUND}} {
+            continue
+        }
+        set kept 0
+        foreach bpin [$bterm getBPins] {
+            set full 0
+            foreach box [$bpin getBoxes] {
+                if {[$box yMin] - [$die yMin] <= $limit && [$die yMax] - [$box yMax] <= $limit} {
+                    set full 1
+                }
+            }
+            if {$full} {
+                incr kept
+            } else {
+                odb::dbBPin_destroy $bpin
+            }
+        }
+        puts "PDNPINS [$bterm getName]: $kept full-height pins kept"
+        if {$kept == 0} {
+            error "[$bterm getName] has no full-height pin left"
+        }
+    }
+}
+
 trace add execution pdngen leave stitch_sram_stripes
+trace add execution pdngen leave keep_full_height_power_pins
