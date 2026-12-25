@@ -38,8 +38,8 @@ module RM_IHPSG13_1P_256x16_c2_bm_bist (
 
   // One-clock read, same as the IHP behavioral model (dr_r) and sram_256x8.
   always_ff @(posedge A_CLK) begin
-    if (A_MEN && A_WEN && A_BM == 16'hFFFF)
-      mem[A_ADDR] <= A_DIN;
+    if (A_MEN && A_WEN)            // BM bit 1 = write that bit (R20e)
+      mem[A_ADDR] <= (mem[A_ADDR] & ~A_BM) | (A_DIN & A_BM);
     if (A_MEN && A_REN && !A_WEN)
       dout_q <= mem[A_ADDR];
   end

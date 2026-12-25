@@ -283,190 +283,254 @@ async def test_i2c_read(dut):
     assert [oe for _, oe in rule.high] == [1, 1, 0], f"SDA changed with SCL high: {rule.high}"
 
 
-# ---------------------------------------------------------------- i2c_target_rt.asm
+# ---------------------------------------------------------------- I2C target listings (2.2)
+# i2c_target_burst.asm and i2c_target_rt.asm run ch0 as the I2C target in hardware: address 0x50,
+# SDA uio2, SCL uio3, E = 4, N field 8 (the host gets 9-bit units {F, byte}, F = 1 on the pointer
+# byte). The core does not poll the bus. Expected values come from the bank model of 2.2.
 
-async def rt_reply(dut, hl, n0):
-    """Host: when D (byte n0 of ch0) arrives, send reply_of(D) on ch2: bit on ui_in[0], then a
-    toggle of ui_in[1], MSB first, each level 2 clocks."""
-    d = (await wait_bytes(dut, hl, n0 + 1, timeout=20000))[n0]
-    r = rx.reply_of(d)
-    for i in range(7, -1, -1):
-        dut.ui_in.value = (int(dut.ui_in.value) & ~1) | ((r >> i) & 1)
-        await tick(dut, 2)
-        dut.ui_in.value = int(dut.ui_in.value) ^ 2
-        await tick(dut, 2)
-    return d
+def host_units(hl):
+    return [u for m in hl.taken() if m["ch"] == 0 for u in HostLink.units(m, 9)]
 
 
-async def rt_round(dut, pads, hl, d, low, high, pre=0, answer=True, addr=0x50):
-    ctl = rx.I2CController(dut, pads, low, high)
-    await ctl._wait(30 + pre)  # bus free time; the target is back in its idle poll
+async def wait_units(dut, hl, n, timeout=20000):
+    for _ in range(timeout):
+        if len(host_units(hl)) >= n:
+            return host_units(hl)
+        await tick(dut)
+    raise AssertionError(f"host has {len(host_units(hl))} of {n} units after {timeout} clocks")
+
+
+class Regs:
+    """Bank model (2.2): 64 byte registers, pointer P wraps at 64. A write: the first byte sets P
+    (bits 5:0), each later byte goes to register P, then P + 1. A read returns P, then P + 1."""
+
+    def __init__(self, regs):
+        self.r, self.p = list(regs), 0
+
+    def write(self, d):
+        if d:
+            self.p = d[0] & 0x3F
+            for b in d[1:]:
+                self.r[self.p] = b
+                self.p = (self.p + 1) & 0x3F
+
+    def read(self, n):
+        v = [self.r[(self.p + i) & 0x3F] for i in range(n)]
+        self.p = (self.p + n) & 0x3F
+        return v
+
+
+async def xfer(dut, pads, frames, half, hold=None, pre=0):
+    """frames = [(addr, data)]: data = write bytes, or an int n = read n bytes (the last NACKed).
+    Joined by repeated STARTs, then STOP. Data bytes go on the bus also after a NACK.
+    Returns the controller and, per frame, (address ACK bit, data ACK bits or read bytes)."""
+    ctl = rx.I2CController(dut, pads, half, half, hold)
+    await ctl._wait(30 + pre)  # bus free time
     await ctl.start()
-    ack = await ctl.write_byte(addr << 1)
-    if addr != 0x50:
-        await ctl.stop()
-        return ack, None, None, ctl
-    assert ack == 0, "address (write) not ACKed"
-    n0 = len(got_bytes(hl))
-    assert await ctl.write_byte(d) == 0, "data byte not ACKed"
-    hosted = cocotb.start_soon(rt_reply(dut, hl, n0)) if answer else None
-    await ctl.rstart()
-    assert await ctl.write_byte((addr << 1) | 1) == 0, "address (read) not ACKed"
-    r = await ctl.read_byte(ack=False)
+    out = []
+    for i, (addr, data) in enumerate(frames):
+        if i:
+            await ctl.rstart()
+        rd = isinstance(data, int)
+        a = await ctl.write_byte(addr << 1 | rd)
+        out.append((a, [await ctl.read_byte(ack=j < data - 1) for j in range(data)] if rd
+                    else [await ctl.write_byte(b) for b in data]))
     await ctl.stop()
-    seen = await hosted if answer else (await wait_bytes(dut, hl, n0 + 1, timeout=400))[n0]
-    return ack, r, seen, ctl
+    return ctl, out
+
+
+async def i2c_case(dut, pads, hl, regs, frames, half, hold=None, stretch=False, pre=0):
+    """One transfer, then 400 clocks. 0x50: address and write bytes ACKed, reads from the bank
+    model, write bytes to the host as units. Other addresses: NACK, reads 0xFF, SDA never driven.
+    stretch = False: the controller never sees SCL held."""
+    sda, n0 = [], len(host_units(hl))
+
+    async def watch():
+        while True:
+            await tick(dut)
+            sda.append(int(dut.uio_oe.value) >> rx.SDA & 1)
+    w = cocotb.start_soon(watch())
+    ctl, out = await xfer(dut, pads, frames, half, hold, pre)
+    want = []
+    for (a, d), (aa, r) in zip(frames, out):
+        hit = a == 0x50
+        assert aa == (not hit), f"address {a:#04x}: ACK bit {aa}"
+        if isinstance(d, int):
+            v = regs.read(d) if hit else [0xFF] * d
+            assert r == v, f"read of {a:#04x}: {[hex(x) for x in r]}, want {[hex(x) for x in v]}"
+        else:
+            assert r == [int(not hit)] * len(d), f"address {a:#04x}: data ACK bits {r}"
+            if hit:
+                regs.write(d)
+                want += [0x100 | x for x in d[:1]] + d[1:]
+    await tick(dut, 400)
+    w.cancel()
+    got = host_units(hl)[n0:]
+    assert got == want, f"host units {[hex(x) for x in got]}, want {[hex(x) for x in want]}"
+    assert stretch or ctl.stretched == 0, f"SCL held {ctl.stretched} clocks"
+    assert any(a == 0x50 for a, _ in frames) or not any(sda), "chip drove SDA in a transfer it must ignore"
+    return ctl
+
+
+# ---------------------------------------------------------------- i2c_target_rt.asm
+RT_MAP = [0x4C, 0x06, None, 0x5A]  # ID, VERSION, TICKS, STATUS (the listing header)
 
 
 async def rt_start(dut):
     pads, mon, hl, task = await ex_boot(dut, listing("i2c_target_rt.asm"), od=rx.I2C_OD)
-    dut.ui_in.value = 0  # ch2 lines idle before the CTL start
-    await until_commit(dut, mon, is_ch(3), settle=4)  # setup done (the old test waited for HCFG)
-    return pads, hl, [task, mon, pads]
+    await until_commit(dut, mon, is_ch(3), settle=200)  # CTL start + link, then the first refresh
+    return pads, mon, hl, [task, mon, pads]
+
+
+def rt_regs(ticks):
+    return Regs(RT_MAP[:2] + [ticks] + RT_MAP[3:] + [0] * 60)
+
+
+async def rt_ticks(dut, pads, half=20):
+    _, out = await xfer(dut, pads, [(0x50, [0x02]), (0x50, 1)], half)
+    return out[1][1][0]
 
 
 @cocotb.test(skip=rx.GL)  # until_commit reads RTL signals
 async def test_i2c_target_round_trip(dut):
-    """i2c_target_rt.asm: D reaches the host, the live host reply goes out in the same transfer
-    (repeated START, read), the target stretches SCL for it. SDA changes only with SCL low."""
-    pads, hl, stop = await rt_start(dut)
+    """i2c_target_rt.asm: the register map reads back (ID 4C, VERSION 06, TICKS, STATUS 5A); a write
+    of 5C A3 to registers 10, 11 reads back; the host gets the write log (pointer units F = 1, then
+    the data). TICKS steps down once per refresh (period 4,096 to 4,096 + 64 clocks, the WAIT timeout
+    plus the loop). SDA changes only while SCL is low."""
+    pads, mon, hl, stop = await rt_start(dut)
     rule = rx.SdaRule(dut)
-    for d in (0x5C, 0xA3):
-        _, r, seen, ctl = await rt_round(dut, pads, hl, d, 20, 20)
-        assert seen == d, f"host saw {seen:#04x}, controller wrote {d:#04x}"
-        assert r == rx.reply_of(d), f"controller read {r:#04x}, want {rx.reply_of(d):#04x}"
-        assert ctl.stretched > 0, "target did not stretch SCL for the host reply"
+    t0, e0 = await rt_ticks(dut, pads), mon.e
+    regs = rt_regs(None)  # TICKS is read only by rt_ticks
+    await i2c_case(dut, pads, hl, regs, [(0x50, [0x00]), (0x50, 2)], 20, stretch=True)
+    await i2c_case(dut, pads, hl, regs, [(0x50, [0x03]), (0x50, 1)], 20, stretch=True)
+    await i2c_case(dut, pads, hl, regs, [(0x50, [0x10, 0x5C, 0xA3])], 20, stretch=True)
+    await i2c_case(dut, pads, hl, regs, [(0x50, [0x10]), (0x50, 2)], 20, stretch=True)
+    await tick(dut, 9000)
+    t1, e1 = await rt_ticks(dut, pads), mon.e
+    n = (t0 - t1) & 0xFF
+    assert (e1 - e0) // (4096 + 64) <= n <= -(-(e1 - e0) // 4096), f"TICKS {t0} -> {t1} in {e1 - e0} clocks"
+    want = [0x102, 0x100, 0x103, 0x110, 0x5C, 0xA3, 0x110, 0x102]
+    assert host_units(hl) == want, f"write log {[hex(x) for x in host_units(hl)]}"
     clean(hl, "round trip")
-    assert got_bytes(hl) == [0x5C, 0xA3], f"host bytes {got_bytes(hl)}"
     ex_stop(rule, *stop)
     assert rule.high == [], f"chip changed SDA while SCL high: {rule.high}"
 
 
 @cocotb.test(skip=rx.GL)  # until_commit reads RTL signals
 async def test_i2c_target_cases(dut):
-    """Address mismatch, timeout reply 0xFF, START at 8 phases of the idle poll, 100 kHz at 600 clk/bit."""
-    pads, hl, stop = await rt_start(dut)
+    """i2c_target_rt.asm: address 0x51 (write and read) NACKed, SDA never driven, nothing to the host.
+    After a write to ID (register 0), the next refresh restores 4C; a write to register 20 stays. 8 transfers at 8 phases against the refresh loop. 100 kHz at 60 MHz (300/300 clocks)."""
+    pads, mon, hl, stop = await rt_start(dut)
     rule = rx.SdaRule(dut)
-    driven = []
-
-    async def watch():
-        while True:
-            await tick(dut)
-            driven.append(int(dut.uio_oe.value) & rx.I2C_OD)
-    w = cocotb.start_soon(watch())
-    ack, *_ = await rt_round(dut, pads, hl, 0, 20, 20, addr=0x51)
-    w.cancel()
-    assert ack == 1, "mismatched address was ACKed"
-    assert not any(driven), "chip drove SDA/SCL on a mismatched address"
-    _, r, _, _ = await rt_round(dut, pads, hl, 0x42, 20, 20)
-    assert r == rx.reply_of(0x42)
-    # Timeout: the host never answers -> 0xFF. D still reaches the host.
-    _, r, seen, _ = await rt_round(dut, pads, hl, 0x17, 20, 20, answer=False)
-    assert r == 0xFF and seen == 0x17, f"timeout reply {r:#04x} (want 0xff), host saw {seen:#04x}"
-    await tick(dut, 200)
-    assert got_bytes(hl) == [0x42, 0x17], f"host bytes {got_bytes(hl)}: the mismatched transfer added one"
+    regs = rt_regs(None)
+    await i2c_case(dut, pads, hl, regs, [(0x51, [0x00, 0x42]), (0x51, 2)], 20, stretch=True)
+    await i2c_case(dut, pads, hl, regs, [(0x50, [0x00, 0x99]), (0x50, [0x20, 0x77])], 20, stretch=True)
+    await tick(dut, 4096 + 200)  # one refresh
+    regs.r[0] = 0x4C
+    await i2c_case(dut, pads, hl, regs, [(0x50, [0x00]), (0x50, 2)], 20, stretch=True)
+    await i2c_case(dut, pads, hl, regs, [(0x50, [0x20]), (0x50, 1)], 20, stretch=True)
+    for k in range(8):  # register 0x28 + k, START 517 clocks later each time
+        d = (0x3C + 0x45 * k) & 0xFF
+        await i2c_case(dut, pads, hl, regs, [(0x50, [0x28 + k, d]), (0x50, [0x28 + k]), (0x50, 1)], 20,
+                       stretch=True, pre=517 * k)
+    # 100 kHz: no SCL hold seen by the controller
+    await i2c_case(dut, pads, hl, regs, [(0x50, [0x30, 0xC9, 0x36]), (0x50, [0x30]), (0x50, 2)], 300)
     clean(hl, "cases")
     ex_stop(rule, *stop)
     assert rule.high == [], f"chip changed SDA while SCL high: {rule.high}"
 
-    for k in range(8):  # START at 8 phase steps across one idle poll loop
-        pads, hl, stop = await rt_start(dut)
-        _, r, seen, _ = await rt_round(dut, pads, hl, 0x96, 20, 20, pre=k)
-        assert (seen, r) == (0x96, rx.reply_of(0x96)), f"phase {k}: seen {seen} reply {r}"
-        ex_stop(*stop)
-
-    pads, hl, stop = await rt_start(dut)  # 100 kHz at 60 MHz: 600 clocks per bit
-    rule = rx.SdaRule(dut)
-    _, r, seen, _ = await rt_round(dut, pads, hl, 0xC9, 300, 300)
-    ex_stop(rule, *stop)
-    assert (seen, r) == (0xC9, rx.reply_of(0xC9))
-    assert rule.high == [], f"chip changed SDA while SCL high: {rule.high}"
-
 
 # ---------------------------------------------------------------- i2c_target_burst.asm
+BURST_REGS = [b for i in range(32) for b in (0x20 - i, 0xA5)]  # entry i = {A5, 20 - i}
+
 
 async def burst_start(dut, busy=False):
     pads, mon, hl, task = await ex_boot(dut, listing("i2c_target_burst.asm"), od=rx.I2C_OD, busy=busy)
-    await until_commit(dut, mon, is_ch(3), settle=4)  # setup done (the old test waited for HCFG)
+    await until_commit(dut, mon, is_ch(3), settle=4)  # setup and fill done
     return pads, hl, rx.SdaRule(dut), [task, mon, pads]
 
 
-async def burst_case(dut, pads, hl, frames, half, hold=None, quiet=False, keep=None):
-    """One transfer, then 400 clocks. Only 0x50 writes are ACKed and reach the host.
-    quiet: the chip must not drive SDA or SCL. Never: SCL drive or stretch. keep: bytes the host
-    gets (default all 0x50 write bytes)."""
-    oe, n0 = [], len(got_bytes(hl))
-
-    async def watch():
-        while True:
-            await tick(dut)
-            oe.append(int(dut.uio_oe.value) & rx.I2C_OD)
-    w = cocotb.start_soon(watch())
-    ctl, acks = await rx.burst_write(dut, pads, frames, half, hold)
-    ok = [(a, d) for a, d in frames if a == 0x50 and d is not None]
-    for (a, d), (aa, da) in zip(frames, acks):
-        hit = (a, d) in ok
-        assert aa == (not hit), f"address {a:#04x} data {d}: ACK bit {aa}"
-        assert da == [int(not hit)] * len(d or []), f"address {a:#04x}: data ACK bits {da}"
-    want = [b for _, d in ok for b in d] if keep is None else keep
-    await tick(dut, 400)
-    w.cancel()
-    got = got_bytes(hl)[n0:]
-    assert got == want, f"host bytes {[hex(b) for b in got]}, want {[hex(b) for b in want]}"
-    assert ctl.stretched == 0, f"target stretched SCL for {ctl.stretched} clocks"
-    assert not any(v & (1 << rx.SCL) for v in oe), "chip drove SCL"
-    assert not (quiet and any(oe)), "chip drove SDA/SCL in a transfer it must ignore"
+ALL = [(0x50, [0x00]), (0x50, 64)]  # read the whole bank
 
 
 @cocotb.test(timeout_time=5000, timeout_unit="ms", skip=rx.GL)  # until_commit reads RTL signals
 async def test_i2c_target_burst(dut):
-    """i2c_target_burst.asm: writes of 1, 2, 16, 200 bytes, repeated START, reads, wrong addresses."""
+    """i2c_target_burst.asm: the filled bank reads back. Writes of 1, 2, 16, 200 bytes (the 200 wrap
+    the bank 3 times), repeated START, write then read back, address-only write, wrong addresses
+    (0x00 = general call) with write and read frames. SCL 20/20 (the chip holds SCL in its SDA
+    update, E = 4). At the end the whole bank equals the model."""
     pads, hl, rule, stop = await burst_start(dut)
+    regs = Regs(BURST_REGS)
+    await i2c_case(dut, pads, hl, regs, ALL, 20, stretch=True)
     for n, seed in ((1, 0x5A), (2, 0xC3), (16, 0x01), (200, 0x96)):
-        await burst_case(dut, pads, hl, [(0x50, rx.burst_data(n, seed))], 20)
-    # Repeated START ends a write; the next frame is decoded again.
-    await burst_case(dut, pads, hl, [(0x50, [0x12, 0xF0]), (0x50, [0x7E])], 20)
-    # Read 0xA1: no ACK, no drive. After a write and Sr: no ACK, only the written byte.
-    await burst_case(dut, pads, hl, [(0x50, None)], 20, quiet=True)
-    await burst_case(dut, pads, hl, [(0x50, [0x12]), (0x50, None)], 20)
-    # Wrong addresses (0x00 = general call) with data on the bus. 0xA0 in the data
-    # is the target write address: an idle target that saw a false START would ACK it.
+        await i2c_case(dut, pads, hl, regs, [(0x50, rx.burst_data(n, seed))], 20, stretch=True)
+    await i2c_case(dut, pads, hl, regs, [(0x50, [0x12, 0xF0]), (0x50, [0x7E])], 20, stretch=True)
+    await i2c_case(dut, pads, hl, regs, [(0x50, [0x05, 0x11, 0x22]), (0x50, [0x05]), (0x50, 3)], 20, stretch=True)
+    await i2c_case(dut, pads, hl, regs, [(0x50, []), (0x50, 2)], 20, stretch=True)  # P unchanged
+    # 0xA0 in the data is the target write address: an idle target that saw a false START would ACK it.
     for addr in (0x51, 0x10, 0x00):
-        await burst_case(dut, pads, hl, [(addr, [0xA0, 0x12, 0xCD])], 20, quiet=True)
-    await burst_case(dut, pads, hl, [(0x50, [0x3C])], 20)
+        await i2c_case(dut, pads, hl, regs, [(addr, [0xA0, 0x12, 0xCD]), (addr, 2)], 20, stretch=True)
+    await i2c_case(dut, pads, hl, regs, ALL, 20, stretch=True)
     clean(hl, "burst")
     ex_stop(rule, *stop)
     assert rule.high == [], f"chip changed SDA while SCL high: {rule.high}"
 
 
+async def release_on_hold(dut, hl, n):
+    """Host busy until the chip has held SCL for n clocks in a row."""
+    k = 0
+    while k < n:
+        await tick(dut)
+        k = k + 1 if int(dut.uio_oe.value) >> rx.SCL & 1 else 0
+    hl.release()
+
+
 @cocotb.test(timeout_time=3000, timeout_unit="ms", skip=rx.GL)  # until_commit reads RTL signals
 async def test_i2c_target_burst_full(dut):
-    """40-byte write with the host busy: all ACKed (a full store does not NACK), the store keeps 32,
-    byte 33 is a loss (cause 1), 34..40 are not received. Host ready: one message, loss 1, count 32,
-    bytes 1..32. The next write (channel restart by CTL start, 3.4) arrives with loss 0."""
+    """i2c_target_burst.asm, store full (2.2, section 1): host busy, 40-byte write (pointer + 39).
+    (b) Units 1..32 fill the store part, byte 33 is held 4,096 clocks, then NACKed and not stored;
+    34..40 NACKed (target idle). Host ready: units 1..32, loss 0. The bank has bytes 2..32 only.
+    (a) Host busy again, 40-byte write: the host gets ready after 200 clocks of SCL hold: all 40
+    ACKed and delivered, loss 0. The whole bank equals the model after (b) and after (a)."""
     pads, hl, rule, stop = await burst_start(dut, busy=True)
+    regs = Regs(BURST_REGS)
     data = rx.burst_data(40, 0x33)
-    await burst_case(dut, pads, hl, [(0x50, data)], 20, keep=[])
+    ctl, out = await xfer(dut, pads, [(0x50, data)], 20)
+    assert out == [(0, [0] * 32 + [1] * 8)], f"ACK bits {out}"
+    assert ctl.stretched >= 4096, f"SCL held {ctl.stretched} clocks"
+    regs.write(data[:32])
     hl.release()
-    await wait_bytes(dut, hl, 32, timeout=2000)
-    await burst_case(dut, pads, hl, [(0x50, [0x3C, 0xC3])], 20, keep=[0x3C, 0xC3])
-    t = hl.taken()
-    assert (t[0]["loss"], t[0]["count"]) == (1, 32), f"messages {[(m['loss'], m['count']) for m in t]}"
-    assert got_bytes(hl) == data[:32] + [0x3C, 0xC3], f"host bytes {[hex(b) for b in got_bytes(hl)]}"
-    assert all(m["loss"] == 0 for m in t[1:]), "a loss after the restart"
+    want = [0x100 | data[0]] + data[1:32]
+    assert await wait_units(dut, hl, 32, timeout=3000) == want, f"host units {host_units(hl)}"
+    await i2c_case(dut, pads, hl, regs, ALL, 20, stretch=True)  # byte 33 is not in the bank
+    want += [0x100]
+    hl.busy()
+    data2 = rx.burst_data(40, 0x0C)
+    cocotb.start_soon(release_on_hold(dut, hl, 200))
+    ctl, out = await xfer(dut, pads, [(0x50, data2)], 20)
+    assert out == [(0, [0] * 40)] and ctl.stretched >= 200, f"ACK bits {out}, SCL held {ctl.stretched}"
+    regs.write(data2)
+    want += [0x100 | data2[0]] + data2[1:]
+    assert await wait_units(dut, hl, 73, timeout=3000) == want, f"host units {host_units(hl)}"
+    await i2c_case(dut, pads, hl, regs, ALL, 20, stretch=True)
+    clean(hl, "full")
+    assert not any(m["loss"] for m in hl.msgs), "a loss"
     ex_stop(rule, *stop)
     assert rule.high == [], f"chip changed SDA while SCL high: {rule.high}"
 
 
-@cocotb.test(timeout_time=1500, timeout_unit="ms", skip=rx.GL)  # until_commit reads RTL signals
+@cocotb.test(timeout_time=4000, timeout_unit="ms", skip=rx.GL)  # until_commit reads RTL signals
 async def test_i2c_target_burst_400k(dut):
-    """i2c_target_burst.asm at 400 kHz for 60 MHz (SCL low 75, high 75 clocks) and at SCL low 11,
-    high 11. Each also with SDA changed on the SCL fall clock (hold 0)."""
+    """i2c_target_burst.asm at 400 kHz for 60 MHz (SCL low 75, high 75 clocks: no SCL hold seen) and at
+    SCL low 11, high 11 (the chip holds SCL in each SDA update). Each also with SDA changed on the SCL
+    fall clock (hold 0). Write 16 + 4 bytes, read them back."""
     pads, hl, rule, stop = await burst_start(dut)
-    frames = [(0x50, rx.burst_data(16, 0x2D)), (0x50, [0x80, 0x01, 0xFF, 0x00])]
+    regs = Regs(BURST_REGS)
+    frames = [(0x50, rx.burst_data(16, 0x2D)), (0x50, [0x30, 0x80, 0x01, 0xFF, 0x00]),
+              (0x50, [0x2D]), (0x50, 15), (0x50, [0x30]), (0x50, 4)]
     for half in (75, 11):
-        await burst_case(dut, pads, hl, frames, half)
-        await burst_case(dut, pads, hl, frames, half, hold=0)
+        await i2c_case(dut, pads, hl, regs, frames, half, stretch=half < 75)
+        await i2c_case(dut, pads, hl, regs, frames, half, hold=0, stretch=half < 75)
     clean(hl, "400k")
     ex_stop(rule, *stop)
     assert rule.high == [], f"chip changed SDA while SCL high: {rule.high}"

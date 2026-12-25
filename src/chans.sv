@@ -81,7 +81,10 @@ module chans #(
   wire  [NCH-1:0] stall_c = c_stl;
   logic [6*NCH-1:0] c_ty;
   logic [30*NCH-1:0] c_jst;
-  logic [4*NCH-1:0] c_dpin;
+  logic [4*NCH-1:0] c_dpin, c_cpin;
+  logic [16*NCH-1:0] c_sd;
+  logic [NCH-1:0] c_cown, c_hs, c_pvx, c_bw, c_bb, c_fw;
+  logic        tr_v, wb0;             // a read gets the txstore port; ch0 fill or bank write (flops)
 
   // Queue pointers.
   logic [QW*NCH-1:0] qw, qr;
@@ -115,7 +118,7 @@ module chans #(
     assign c_qfull[i] = qc[(QW+1)*i + QW];        // count == QD
     assign c_qwr[i]   = gnt_v && gnt == i;
 
-    chan ch (
+    chan #(.I2C_EN(i == 0)) ch (
         .clk    (clk),
         .rst_n  (rst_n),
         .running(running),
@@ -135,9 +138,10 @@ module chans #(
         .qfull  (c_qfull[i] && !c_ackf[i]),  // an ACK at this edge frees entries: keep pv (3, Store full)
         .qcut   (c_cut[i]),
         .lp_clr (c_lpclr[i]),
-        .rgnt   (tg_v && tg == i),
-        .pbusy  (tg_v),
+        .rgnt   (tr_v && tg == i),
+        .pbusy  (tg_v || wb0),             // R26a: ch0's fill / bank write takes the port before ch1..ch7 PUSH writes
         .rdat   (tx_dout),
+        .len    (lk_en),
         .rreq   (c_rreq[i]),
         .twr    (c_twr[i]),
         .stl    (c_stl[i]),
@@ -153,7 +157,15 @@ module chans #(
         .own    (c_own[i]),
         .dpin   (c_dpin[4*(i) +: 4]),
         .pval   (c_pval[i]),
-        .poe    (c_poe[i])
+        .poe    (c_poe[i]),
+        .sd     (c_sd[16*(i) +: 16]),
+        .cpin   (c_cpin[4*(i) +: 4]),
+        .cown   (c_cown[i]),
+        .hs     (c_hs[i]),
+        .pvx    (c_pvx[i]),
+        .bw     (c_bw[i]),
+        .bb     (c_bb[i]),
+        .fw     (c_fw[i])
     );
   end
 
@@ -183,7 +195,9 @@ module chans #(
 
   // ------------------------------------------------------- txstore (2.1)
   // Refill reads: ch0 > ... > ch7 > PUSH write. A write never shares the port with a read:
-  // chan drops a core PUSH then (U8: stall).
+  // chan drops a core PUSH then (U8: stall). ch0 in I2C mode (R26a): fill-copy write > bank write >
+  // bank read (rreq of ch0) > ch1..ch7 refills > ch1..ch7 PUSH writes. Every select is a flop
+  // except the last stage (tw, push_d). A ch1..ch7 PUSH write sees pbusy, so WEN and REN never meet.
   always_comb begin
     tg_v = 1'b0; tg = 3'd0; tw_v = 1'b0; tw = 3'd0;
     for (int i = NCH - 1; i >= 0; i--) begin
@@ -195,11 +209,14 @@ module chans #(
       end
     end
   end
+  assign wb0  = c_fw[0] || c_bw[0];
+  assign tr_v = tg_v && !wb0;
   RM_IHPSG13_1P_256x16_c2_bm_bist txstore (
-      .A_CLK(clk), .A_MEN(tg_v || tw_v), .A_WEN(!tg_v && tw_v), .A_REN(tg_v),
-      .A_ADDR(tg_v ? {tg, c_ta[5*tg +: 5]} : {tw, c_ta[5*tw +: 5]}),
-      .A_DIN(push_d),
-      .A_DLY(1'b1), .A_DOUT(tx_dout), .A_BM(16'hFFFF),
+      .A_CLK(clk), .A_MEN(tg_v || tw_v || wb0), .A_WEN(tw_v || wb0), .A_REN(tr_v),
+      .A_ADDR(wb0 ? {3'd0, c_ta[4:0]} : tg_v ? {tg, c_ta[5*tg +: 5]} : {tw, c_ta[5*tw +: 5]}),
+      // fill copy (f[0] of ch0) or byte write {b, b} masked by register bit 0 (R20d), else push_d
+      .A_DIN(wb0 ? (c_fw[0] ? c_slot0[15:0] : {2{c_sd[7:0]}}) : push_d),
+      .A_DLY(1'b1), .A_DOUT(tx_dout), .A_BM((c_bw[0] && !c_fw[0]) ? (c_bb[0] ? 16'hFF00 : 16'h00FF) : 16'hFFFF),
       .A_BIST_CLK(1'b0), .A_BIST_EN(1'b0), .A_BIST_MEN(1'b0), .A_BIST_WEN(1'b0),
       .A_BIST_REN(1'b0), .A_BIST_ADDR(8'h00), .A_BIST_DIN(16'h0), .A_BIST_BM(16'h0)
   );
@@ -210,7 +227,7 @@ module chans #(
     gnt_v = 1'b0;
     gnt   = 3'd0;
     for (int i = NCH - 1; i >= 0; i--)
-      if (c_pv[i] && !c_qfull[i]) begin
+      if (c_pv[i] && !c_pvx[i] && !c_qfull[i]) begin  // R23c: an I2C byte dropped in this clock is not written
         gnt_v = 1'b1;
         gnt   = i[2:0];
       end
@@ -220,7 +237,7 @@ module chans #(
     st_wen  = !lk_rd && gnt_v;
     st_ren  = lk_rd;
     st_addr = lk_rd ? {mf_c, qr[QW*(mf_c) +: QW] + lk_ri} : {gnt, qw[QW*(gnt) +: QW]};
-    st_din  = c_slot0[16*(gnt) +: 16];
+    st_din  = c_sd[16*(gnt) +: 16];  // R4: ch0 in I2C mode stores {7'b0, F, byte}
   end
 
   // Ready (6.3). Its own assign: in the block below, lint sees a false loop (UNOPTFLAT).
@@ -321,7 +338,7 @@ module chans #(
   assign c_lpclr = {NCH{lk_ack && mf_v && mf_lk}} & (NCH'(1) << mf_c);
 
   // -------------------------------------------------------------- pad overlay
-  // push link > ch0 > ... > ch7 > core. Flops only.
+  // push link > ch0 SCL hold > ch0 > ... > ch7 > core (2.2). Flops only.
   always_comb begin
     pad_uo  = core_uo;
     pad_uio = core_uio;
@@ -335,6 +352,10 @@ module chans #(
         if (c_own[i] && c_dpin[4 * i +: 4] == {1'b0, 3'(p)})
           pad_uo[p] = c_pval[i];
       end
+    if (c_cown[0]) begin                // ch0 I2C mode owns CPIN: pad 0, oe = hs (R10)
+      pad_uio[c_cpin[2:0]] = 1'b0;
+      pad_oe[c_cpin[2:0]]  = c_hs[0];
+    end
     if (lk_en) begin                    // 6.1: uo[3:0] data, uio[7] toggle out, uio[6] in
       pad_uo[3:0] = lk_nib;
       pad_uio[7]  = lk_tg;
@@ -351,6 +372,6 @@ module chans #(
       pstg <= pstg_n;
   end
 
-  wire _unused = &{1'b0, stall_c, 1'b0};
+  wire _unused = &{1'b0, stall_c, c_cown, c_hs, c_cpin, c_bw, c_bb, c_fw, 1'b0};  // ch1..ch7 have no I2C mode
 
 endmodule
