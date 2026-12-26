@@ -19,9 +19,9 @@
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
   "CLOCK_PERIOD": 16.667,
 
-  "//": "Hold slack margin - Increase them in case you are getting hold violations.",
-  "PL_RESIZER_HOLD_SLACK_MARGIN": 0.3,
-  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.5,
+  "//": "Hold slack margin. Lowered from 0.3 / 0.5 (run 51910401139): 6344 hold delay cells (20% of cells) cost about 8 ns on the setup-critical txstore address path.",
+  "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
+  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.2,
 
   "//": "Repair slew, cap and setup again after global routing: the routed wires to the edge SRAMs are much longer than the placement estimate.",
   "RUN_POST_GRT_DESIGN_REPAIR": 1,
