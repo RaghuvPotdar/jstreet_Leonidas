@@ -17,7 +17,7 @@ module chans #(
     input  wire        running,
     input  wire [7:0]  uio_s1,
     input  wire [7:0]  byte_s2,
-    // CH op commit (non-timed, in the do_one clock)
+    // CH op from the datapath CH stage, in clock Q = commit edge C + 1
     input  wire        ch_cmt,
     input  wire [2:0]  ch_fn,
     input  wire [2:0]  ch_a,      // op[11:9]

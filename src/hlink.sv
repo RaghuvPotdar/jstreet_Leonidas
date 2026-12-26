@@ -14,7 +14,7 @@ module hlink (
     input  wire        rst_n,       // asynchronous
     input  wire        running,     // 0: synchronous clear
     input  wire        s6,          // s1(uio6) after the last edge
-    // CTL link load, the clock before the commit edge C (Rs[6] = 1), with Rd.
+    // CTL link load from the CH stage, the clock before the channel edge Q (Rs[6] = 1), with Rd.
     input  wire        ld,
     input  wire [7:0]  ld_v,
     // Channels (flops after the last edge).

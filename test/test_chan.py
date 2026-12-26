@@ -239,7 +239,7 @@ async def test_tx_clock_launch(dut):
 @cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
 async def test_tx_pd(dut):
     """PD (section 5): while the gate is inactive the pad follows the FIFO head bit 0.
-    A PUSH that commits at P shows at P + 2. Empty FIFO: IL. Activation keeps bit 0
+    A PUSH with channel edge Q (commit + 1) shows at Q + 2. Empty FIFO: IL. Activation keeps bit 0
     (0x5D: bit 0 = 1, bit 1 = 0): pad 1 at A + 1 and A + 2; the first MODE edge at S puts
     bit 1 on the pad at S + 2."""
     c, il = 2, 0
@@ -248,11 +248,11 @@ async def test_tx_pd(dut):
            + "    LDI  R5, 40\nd2:\n    DJNZ R5, d2\n" + push_src(c, 0x22, 1) + "    HALT\n")
     pads, mon = await boot(dut, src, tx_probes(dut, c), host_oe=0x0C, host_val=1 << (CS - 8))
     await tick(dut, 300)
-    p = mon.commits(is_ch(2))
+    p = mon.chq(is_ch(2))
     assert len(p) == 2, f"PUSH commits {p}"
-    start = mon.commits(is_ch(3))[0]
+    start = mon.chq(is_ch(3))[0]
     # Owned from start + 1 (PD, gate inactive); value IL until the first push.
-    assert mon.oe(start, MISO) == 0 and mon.oe(start + 1, MISO) == 1, "PD ownership not at C + 1"
+    assert mon.oe(start, MISO) == 0 and mon.oe(start + 1, MISO) == 1, "PD ownership not at Q + 1"
     for e in range(start + 1, p[0] + 2):
         assert mon.pad(e, MISO) == il, f"edge {e}: empty FIFO under PD must show IL"
     for e in range(p[0] + 2, mon.e):
@@ -278,7 +278,7 @@ async def test_tx_pd(dut):
 async def test_period_tx(dut):
     """Period TX (section 5). SE = 0: bit j on the pad from A+2+B*j; an empty FIFO at the
     load point A+1+B*N sends an idle unit and sets UR. SE = 1: start, N bits, stop, each B;
-    a PUSH into idle at P puts the start bit on the pad at P + 2.
+    a PUSH into idle with channel edge Q (commit + 1) puts the start bit on the pad at Q + 2.
     One CTL starts three channels on one lattice."""
     # SE = 0, three channels, one CTL. uo0 B=3 LSB, uo1 B=4 MSB, uo2 B=5 N=9.
     chs = [(0, 0, 3, 8, 0, 0x96), (5, 1, 4, 8, 1, 0x4D), (7, 2, 5, 9, 0, 0x1A3)]
@@ -289,7 +289,7 @@ async def test_period_tx(dut):
     probes = {f"ur{c}": (lambda h: lambda: sig(h, "ur"))(chan(dut, c)) for c, *_ in chs}
     pads, mon = await boot(dut, src, probes)
     await tick(dut, 200)
-    a = mon.commits(is_ch(3))[0]
+    a = mon.chq(is_ch(3))[0]
     for c, pin, b, n, msb, w in chs:
         bits = send_order(w, n, msb)
         for e in range(a + 1, a + 2 + b * 2 * n):
@@ -308,8 +308,8 @@ async def test_period_tx(dut):
            + push_src(c, w[2], 1) + "    HALT\n")
     pads, mon = await boot(dut, src, {"ur": lambda: sig(chan(dut, c), "ur")})
     await tick(dut, 600)
-    a = mon.commits(is_ch(3))[0]
-    p = mon.commits(is_ch(2))[-1]
+    a = mon.chq(is_ch(3))[0]
+    p = mon.chq(is_ch(2))[-1]
     frame = 10 * b
 
     def frame_wave(t0, byte):
@@ -440,7 +440,7 @@ async def test_period_tx_max_b(dut):
            + ctl_src(1 << c, START) + "    HALT\n")
     pads, mon = await boot(dut, src, {"ur": lambda: sig(chan(dut, c), "ur")})
     await tick(dut, b * (n + 1) + 60)
-    a = mon.commits(is_ch(3))[0]
+    a = mon.chq(is_ch(3))[0]
     bits = send_order(w, n, 0)
     want = expect_wave([(a + 1, 1)] + [(a + 2 + b * j, bits[j]) for j in range(n)] + [(a + 2 + b * n, 1)])
     check_wave(mon, pin, want, a + 1, a + 2 + b * (n + 1), "B=32768")
@@ -464,8 +464,8 @@ async def test_period_e_change(dut):
            + ctl_src(1 << c, START) + "    HALT\n")
     pads, mon = await boot(dut, src)
     await until_commit(dut, mon, is_ch(3), n=2, timeout=20000, settle=5 * (n + 2))
-    a1, a2 = mon.commits(is_ch(3))
-    g = mon.commits(is_ch(1))[-1]
+    a1, a2 = mon.chq(is_ch(3))
+    g = mon.chq(is_ch(1))[-1]
     assert g > a1 + 2 + 640 * n, f"fixture: CFGB at {g} is before the first unit ends at {a1 + 2 + 640 * n}"
     b1, b2 = send_order(w1, n, 0), send_order(w2, n, 0)
     want = expect_wave([(a1 + 1, 1)] + [(a1 + 2 + 640 * j, b1[j]) for j in range(n)] + [(a1 + 2 + 640 * n, 1)]
@@ -506,7 +506,7 @@ async def test_period_min_b(dut):
                + push_src(c, data[1], 1) + ctl_src(1 << c, START) + "    HALT\n")
         pads, mon = await boot(dut, src)
         await until_commit(dut, mon, is_ch(3), settle=20 * bb + 10)
-        a = mon.commits(is_ch(3))[0]
+        a = mon.chq(is_ch(3))[0]
         bits = sum(([0] + send_order(x, 8, 0) + [1] for x in data[:2]), [])
         wrong = [ed for ed in range(a + 1, a + 2 + 20 * bb + 5)
                  if mon.pad(ed, pin) != (bits[(ed - a - 2) // bb] if a + 2 <= ed < a + 2 + 20 * bb else 1)]
@@ -531,8 +531,8 @@ async def test_cfga_keeps_e(dut):
     src = ("".join(cfg_e(c, pin, 3, **kw).splitlines(True)[5:]) + cfga_only(c, pin, **kw)
            + push_src(c, w, 1) + ctl_src(1 << c, START) + "    HALT\n")
     pads, mon = await boot(dut, src)
-    await until_commit(dut, mon, is_ch(3), settle=b * (n + 1))
-    a = mon.commits(is_ch(3))[0]
+    await until_commit(dut, mon, is_ch(3), settle=b * (n + 1) + 1)
+    a = mon.chq(is_ch(3))[0]
     edges = mon.changes(lambda e: mon.pad(e, pin), after=a + 1)
     assert edges == [a + 2 + b * j for j in range(n)], f"pad edges {edges}, want {b} apart from {a + 2}"
     mon.stop()
@@ -861,7 +861,7 @@ async def test_rx_gate_loss(dut):
     await tick(dut, 2)
     assert mon.rows[mon.e]["k"] == 4, "fixture: 4 bits not in before the stop"
     await until_commit(dut, mon, is_ch(3), n=2)
-    stop = mon.commits(is_ch(3))[1]
+    stop = mon.chq(is_ch(3))[1]
     assert mon.rows[stop]["k"] == 0 and not mon.rises("pv"), "CTL stop wrote the partial unit"
     assert not mon.rises("lp") and not mon.rises("lflag"), "CTL stop mid-unit is a loss"
     mon.stop()
@@ -883,8 +883,8 @@ async def test_fifo_full_flush(dut):
     cs = rtl(dut).chans
     pads, mon = await boot(dut, src, {**tx_probes(dut, c), "stall": lambda: (int(cs.stall_c.value) >> c) & 1})
     await until_commit(dut, mon, is_ch(3), n=2)
-    p = mon.commits(is_ch(2))
-    ctl = mon.commits(is_ch(3))
+    p = mon.chq(is_ch(2))
+    ctl = mon.chq(is_ch(3))
     assert [mon.rows[e]["fc"] for e in p] == list(range(1, 35)) + [34], f"counts at the PUSH edges {[mon.rows[e]['fc'] for e in p]}"
     assert mon.rises("lflag") == [p[34]], f"L at {mon.rises('lflag')}, want the 35th PUSH edge {p[34]}"
     assert mon.rises("stall") == [p[33]], f"stall_c at {mon.rises('stall')}, want from count 34 at {p[33]}"
@@ -938,7 +938,7 @@ async def test_rcv_push_bytes(dut):
     dp = dut.DUT.datapath
     regs = [int(dp.regs.mem[i].value) for i in (4, 5, 6, 7)]
     assert regs == [0x3C, 0x5A, 0x00, 0x00], f"RCV bytes {[hex(r) for r in regs]}"
-    rcv = mon.commits(is_ch(5))
+    rcv = mon.chq(is_ch(5))
     assert mon.rows[rcv[0]]["uv"] == 0 and mon.rows[rcv[0] - 1]["uv"] == 1, "RCV did not clear uv at its edge"
     f = int(chan(dut, c_tx).f.value)
     assert mon.rows[-1]["fc"] == 2, f"PUSH b = 2, l = 1 did not push: count {mon.rows[-1]['fc']}"
@@ -1037,7 +1037,8 @@ async def test_wait_types(dut):
     bits = pattern(8, 5)
     await clock_bits(dut, pads, mon, bits[:3], 1, 2, 2)
     await until_commit(dut, mon, is_ch(4))
-    assert mon.rows[mon.commits(is_ch(4))[0] - 1]["k"] == 3, "fixture: E was true at the WAIT commit"
+    wc = mon.commits(is_ch(4))[0]
+    assert mon.rows[wc - 1]["k"] == 3 and mon.rows[wc]["k"] == 3, "fixture: E was true at the WAIT commit or first check"
     e0 = await clock_bits(dut, pads, mon, bits[3:], 1, 2, 2)
     x = e0[-1] + 3 + 1
     await until_commit(dut, mon, lambda w: w == L2)
@@ -1064,11 +1065,13 @@ async def test_wait_types(dut):
     mon.stop()
     pads.stop()
 
-    # Already true at the commit: no stall (TX D with an empty FIFO), WTO <- 0.
+    # True at the first check (the clock after the commit, D4; TX D with an empty FIFO), WTO <- 0:
+    # in a stream the next op commits at C + 2 and the op after it at C + 4 (section 4).
     pads, mon = await boot(dut, wait_src(tx + ctl_src(4, START), 0x04, 0x00, 0o00), tx_probes(dut, 2))
     await until_commit(dut, mon, lambda w: w == L2)
     l1, l2, w = wake_edges(mon)
-    assert l1 == [w[0] + 2], f"no-stall WAIT: next op at {l1}, want C + 2 = {w[0] + 2}"
+    assert l1 == [w[0] + 2], f"first-check WAIT: next op at {l1}, want C + 2 = {w[0] + 2}"
+    assert l2 == [w[0] + 4], f"first-check WAIT: op after at {l2}, want C + 4 = {w[0] + 4}"
     mon.stop()
     pads.stop()
 
@@ -1161,8 +1164,8 @@ async def test_jc_indices(dut):
 @cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
 async def test_jc_visibility(dut):
     """Plan B rule (docs/channels.md section 4): a JC that commits at edge Y tests the status
-    flops after edge Y - 1. A channel event at edge X is visible iff X <= Y - 1. An op that
-    commits just before the JC is visible."""
+    flops after edge Y, in its pend clock (CH stage). A channel event at edge X is visible iff
+    X <= Y. A CH op that commits just before the JC is visible."""
     seen_eq = seen_miss = False
     for off in range(6):
         src = (cfg_src(3, MOSI, cpin=SCK, nm1=7, msb=1, mode=1) + ctl_src(8, START)
@@ -1175,13 +1178,13 @@ async def test_jc_visibility(dut):
         assert mon.rises("uv") == [x], "fixture: uv edge"
         ys = mon.commits(lambda w: w >> 8 == 0x6B)        # JC R5, p
         y_last = ys[-1]
-        assert y_last - 1 >= x, f"off={off}: JC at {y_last} fell through but X = {x} > Y - 1"
-        assert all(y - 1 < x for y in ys[:-1]), f"off={off}: a JC at Y with Y - 1 >= X = {x} jumped: {ys}"
-        seen_eq |= y_last - 1 == x
-        seen_miss |= len(ys) > 1 and ys[-2] == x
+        assert y_last >= x, f"off={off}: JC at {y_last} fell through but X = {x} > Y"
+        assert all(y < x for y in ys[:-1]), f"off={off}: a JC at Y with Y >= X = {x} jumped: {ys}"
+        seen_eq |= y_last == x
+        seen_miss |= len(ys) > 1 and ys[-2] == x - 1
         mon.stop()
         pads.stop()
-    assert seen_eq and seen_miss, f"boundary not hit: X = Y - 1 {seen_eq}, X = Y {seen_miss}"
+    assert seen_eq and seen_miss, f"boundary not hit: X = Y {seen_eq}, X = Y + 1 {seen_miss}"
 
     # An op just before the JC is visible: RCV clears uv, JC D jumps. CTL start, JC A falls through.
     src = (cfg_src(3, MOSI, cpin=SCK, nm1=7, msb=1, mode=1) + ctl_src(8, START) + """
@@ -1384,13 +1387,13 @@ DELAY = "    LDI  R6, 12\n{l}:\n    DJNZ R6, {l}\n"
 
 
 def ctl_marks(mon):
-    return mon.commits(is_ch(3))
+    return mon.chq(is_ch(3))
 
 
 @cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
 async def test_pad_priority_channels(dut):
-    """Section 7: ch0 > ... > ch7 > core, on a uo pin and on a uio pin. A pad changes at C + 1
-    after the CTL commit C. Core writes to an owned pad show again on release."""
+    """Section 7: ch0 > ... > ch7 > core, on a uo pin and on a uio pin. A pad changes at Q + 1
+    after the CTL channel edge Q. Core writes to an owned pad show again on release."""
     for pin in (2, 12):
         desc = pin | (pin << 4)
         src = (f"    LDI  R5, {desc}\n    LDI  R4, 1\n    PSET R5, 0, R4\n"
@@ -1411,7 +1414,7 @@ async def test_pad_priority_channels(dut):
 @cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
 async def test_pad_priority_link(dut):
     """Section 7: link > ch0 > core on the link toggle pin uio7 (pin 15; level 0 at enable, 6.1).
-    Link loads change the pad at C + 1."""
+    Link loads change the pad at Q + 1 (Q = channel edge)."""
     pin = 15
     src = (f"    LDI  R5, {pin | (pin << 4)}\n    LDI  R4, 1\n    PSET R5, 0, R4\n"
            + cfg_src(0, pin, b=2, mode=0, dir=1, il=1) + ctl_src(0x01, START) + DELAY.format(l="a")
@@ -1420,7 +1423,7 @@ async def test_pad_priority_link(dut):
            + ctl_src(0x01, STOP) + DELAY.format(l="d") + "    HALT\n")  # ch0 stop: core 0 again
     pads, mon = await boot(dut, src)
     await until_commit(dut, mon, lambda w: w == 0x4000, settle=2)
-    ctl = mon.commits(is_ch(3))
+    ctl = mon.chq(is_ch(3))
     steps = [(ctl[0], 0, 1, "ch0 over core"), (ctl[1], 1, 0, "link over ch0"), (ctl[2], 0, 1, "link off: ch0 again"),
              (ctl[3], 1, 0, "ch0 stop: core again")]
     for c, old, new, tag in steps:
@@ -1448,7 +1451,7 @@ async def test_pad_od_and_before_start(dut):
     assert all(r["oe"] == 0 and r["uo"] == 0xFF for r in early.rows), "a pad was driven during the load"
     mon = Mon(dut)
     await until_commit(dut, mon, is_ch(3), settle=40)
-    a = mon.commits(is_ch(3))[0]
+    a = mon.chq(is_ch(3))[0]
     for k in range(8):
         e = a + 2 + 3 * k
         b1, b2 = (words[0] >> k) & 1, (words[1] >> k) & 1
@@ -1482,9 +1485,9 @@ def fwd_probes(dut, c):
 async def test_ch_rs_forwarding(dut):
     """Section 4: CH ops read Rs with forwarding (same-clock IN sample, deferred IN
     write, OUTM refill). Old Rs differs from the new value in each case.
-    WAIT: Rs mask 0x80 = TX ch7 (type D true: FIFO not full) -> no stall: the next op
-    commits at the same edge as after a CH op with no effect (CTL with mask 0) in the same
-    place (C + 1 in a stream, C + 2 outside), and WTO = 0 (old Rs 0 would wait for the 256
+    WAIT: Rs mask 0x80 = TX ch7 (type D true: FIFO not full) -> true at the first check: the
+    next op commits at C + 2 (D4, section 4; a CH op with no effect (CTL with mask 0) in the
+    same place: C + 1 in a stream, C + 2 outside), and WTO = 0 (old Rs 0 would wait for the 256
     timeout). PUSH: the entry is 0x80 (old 0).
     CTL Rs 0x01 starts ch7 (old 0x03 or 0x00: stop wins or no start)."""
     from chtb import Mon
@@ -1525,14 +1528,13 @@ async def test_ch_rs_forwarding(dut):
                 assert len(l1) == 1 and l1[0] - c in (1, 2), f"{tag}: fixture gap {l1} after C = {c}"
                 base[(rd, mid)] = l1[0] - c
             elif name == "WAIT":
-                assert l1 == [c + base[(rd, mid)]], \
-                    f"{tag}: next op at {l1}, want C + {base[(rd, mid)]} = {c + base[(rd, mid)]} (no stall)"
+                assert l1 == [c + 2], f"{tag}: next op at {l1}, want C + 2 = {c + 2} (true at the first check)"
                 assert int(dp.wto.value) == 0, f"{tag}: WTO = 1 (the WAIT timed out on the old Rs)"
             elif name == "PUSH":
                 f = int(chan(dut, 7).f.value) & 0xFFFF
                 assert f == 0x80, f"{tag}: entry {f:#x}, want 0x80"
             elif name == "CTL":
-                assert mon.rows[c]["run"] == 1, f"{tag}: ch7 not started by Rs = 0x01"
+                assert mon.rows[c + 1]["run"] == 1, f"{tag}: ch7 not started by Rs = 0x01 (channel edge C + 1)"
             mon.stop()
             pads.stop()
     for name in ("WAIT", "PUSH", "CTL"):
@@ -1542,8 +1544,8 @@ async def test_ch_rs_forwarding(dut):
 @cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
 async def test_nb_rcv_same_clock(dut):
     """D3 (section 2): NB = 1 sets L only on a real loss. Unit 2 done at X while unit 1 is
-    still unread (uv = 1). RCV at X reads unit 1, unit 2 lands with uv = 1 and L = 0.
-    RCV at X + 1 is too late: L = 1 and RCV reads unit 2. RCV before X: no loss."""
+    still unread (uv = 1). RCV with channel edge Q (commit + 1) at X reads unit 1, unit 2 lands
+    with uv = 1 and L = 0. Q at X + 1 is too late: L = 1 and RCV reads unit 2. Q before X: no loss."""
     src = (cfg_src(3, MOSI, cpin=SCK, nm1=7, msb=1, mode=1, nb=1) + ctl_src(8, START)
            + "    LDI  R5, 60\nd:\n    DJNZ R5, d\n    RCV  R4, 3, 0\n    HALT\n")
     u1, u2 = pattern(8, 41), pattern(8, 42)
@@ -1563,7 +1565,7 @@ async def test_nb_rcv_same_clock(dut):
         set_uio(pads, SCK, 0)
         await tick(dut, 2)
         set_uio(pads, MOSI, u2[7])
-        x = rcv - delta                        # RCV commits at X + delta
+        x = rcv + 1 - delta                    # RCV channel edge Q = commit + 1 = X + delta
         assert mon.e < x - 3, f"fixture: too late for X = {x}"
         while mon.e < x - 3:
             await tick(dut)
@@ -1611,7 +1613,7 @@ async def test_cfg_clear_running(dut):
     await tick(dut, 10)
     await clock_bits(dut, pads, mon, pattern(15, 61), 3, 1, 1, data_lead=0)  # units 4 clocks apart + k = 3
     await until_commit(dut, mon, is_ch(0), n=9, settle=2)
-    c = mon.commits(is_ch(0))[8]
+    c = mon.chq(is_ch(0))[8]
     b, a = mon.rows[c - 1], mon.rows[c]
     # U3: the cause 4 loss stops ch7 (3.2), so k = 0 before C (was k = 3); RX k at C: test_cfg_lp.
     assert b["k"] == 0 and b["lflag"] == 1 and b["q7"] == 3 and b["run"] == 1 and b["uv"] == 1 and b["ls"] == 1, \
@@ -1627,7 +1629,7 @@ async def test_cfg_clear_running(dut):
     await tick(dut, 3)
     await clock_bits(dut, pads, mon, pattern(4, 62), 3, 1, 1)
     await tick(dut, 12)
-    after = mon.commits(is_ch(3))[1]
+    after = mon.chq(is_ch(3))[1]
     w7 = [mon.rows[e]["wr"] for e in range(after, mon.e) if mon.rows[e]["wr"] is not None
           and mon.rows[e]["wr"] >> 5 == 7]
     assert w7[:1] == [7 << 5], f"ch7 writes after the restart {w7}, want pointer 0 first"
@@ -1648,12 +1650,12 @@ async def test_cfg_clear_running(dut):
         set_uio(pads, SCK, 0)
         await tick(dut, 3)
     await until_commit(dut, mon, is_ch(1), n=2, settle=3)
-    c = mon.commits(is_ch(1))[1]
+    c = mon.chq(is_ch(1))[1]
     b, a = mon.rows[c - 1], mon.rows[c]
     assert (b["fc"], b["lflag"], b["k"], b["run"]) == (32, 1, 1, 1), f"fixture: before CFGB {b}"  # U7: count was 2
     assert (a["fc"], a["lflag"], a["k"], a["run"], a["ur"]) == (0, 0, 0, 0, 0), f"after CFGB at C = {c}: {a}"
     assert mon.oe(c, MISO) == 1 and mon.oe(c + 1, MISO) == 0, "MISO not released at C + 1"
-    await until_commit(dut, mon, is_ch(2), n=6, settle=2)
+    await until_commit(dut, mon, is_ch(2), n=6, settle=3)
     f = int(h2.f.value)
     assert (f & 0xFF, mon.rows[-1]["fc"]) == (0xC6, 1), f"push after CFGB: slot 0 {f & 0xFF:#x}, count {mon.rows[-1]['fc']}"
     mon.stop()
@@ -1719,7 +1721,7 @@ async def test_tx_modes_widths(dut):
                + push_src(c, w[0], nb) + push_src(c, w[1], nb) + ctl_src(1 << c, START) + "    HALT\n")
         pads, mon = await boot(dut, src, tx_probes(dut, c), host_oe=0x08, host_val=0)
         await until_commit(dut, mon, is_ch(3))
-        a = mon.commits(is_ch(3))[0]
+        a = mon.chq(is_ch(3))[0]
         bits = send_order(w[0], n, 0) + send_order(w[1], n, 0) + [il] * 4
         seg, e0s, level = [(a + 2, bits[0])], [], 0
         while len(e0s) < 2 * n + 2:
@@ -1751,7 +1753,7 @@ async def test_ctl_restart_and_clear(dut):
     await clock_bits(dut, pads, mon, [1, 0, 1], 1, 2, 2)
     set_uio(pads, SCK, 0)
     await until_commit(dut, mon, is_ch(3), n=2, settle=4)
-    c = mon.commits(is_ch(3))[1]
+    c = mon.chq(is_ch(3))[1]
     assert mon.rows[c - 1]["k"] == 3 and mon.rows[c]["k"] == 0, "RX partial not dropped at C"
     w1 = send_order(0x6D, 8, 1)
     assert (mon.pad(c + 1, MISO), mon.pad(c + 2, MISO)) == (1, w1[0]), \
@@ -1777,7 +1779,7 @@ async def test_ctl_restart_and_clear(dut):
     await until_commit(dut, mon, is_ch(3), settle=2)
     await clock_bits(dut, pads, mon, pattern(8, 72), 1, 2, 2)
     await until_commit(dut, mon, is_ch(3), n=2, settle=2)
-    c = mon.commits(is_ch(3))[1]
+    c = mon.chq(is_ch(3))[1]
     keys = ("uv", "l3", "ur5", "l6")
     assert [mon.rows[c - 1][k] for k in keys] == [1] * 4, f"fixture: before CTL clear {mon.rows[c - 1]}"
     assert [mon.rows[c][k] for k in keys] == [0] * 4, f"CTL clear at C = {c}: {mon.rows[c]}"
@@ -1804,7 +1806,7 @@ async def test_push_to_rx_ignored(dut):
     await until_commit(dut, mon, is_ch(4))
     await clock_bits(dut, pads, mon, bits, 1, 2, 2)
     await until_commit(dut, mon, is_ch(5))
-    p = mon.commits(is_ch(2))[0]
+    p = mon.chq(is_ch(2))[0]
     assert (mon.rows[p]["slot0"], mon.rows[p]["uv"], mon.rows[p]["lflag"]) == (unit_value(bits, 1), 1, 0), \
         f"PUSH to RX changed the channel: {mon.rows[p]}"
     assert int(dut.DUT.datapath.regs.mem[5].value) == unit_value(bits, 1), "RCV after PUSH"
@@ -1868,7 +1870,7 @@ async def test_period_rx_se0_and_frames(dut):
     src = cfg_src(c, pin, b=b, nm1=7, msb=0, mode=0, se=0) + ctl_src(1 << c, START) + "    HALT\n"
     pads, mon = await boot(dut, src, rx_probes(dut, c), host_oe=0x10, host_val=(byte & 1) << 4)
     await until_commit(dut, mon, is_ch(3), settle=0)
-    a = mon.commits(is_ch(3))[0]
+    a = mon.chq(is_ch(3))[0]
     for j in range(1, 8):
         while mon.e < a + b * j - 2:
             await tick(dut)
@@ -1887,7 +1889,7 @@ async def test_period_rx_se0_and_frames(dut):
     src = cfg_src(c, pin, b=b, nm1=3, msb=0, mode=0, se=0) + ctl_src(1 << c, START) + "    HALT\n"
     pads, mon = await boot(dut, src, rx_probes(dut, c), host_oe=0x10, host_val=1 << 4)
     await until_commit(dut, mon, is_ch(3), settle=0)
-    a = mon.commits(is_ch(3))[0]
+    a = mon.chq(is_ch(3))[0]
     for j, s_ in ((1, a + b), (2, a + half + 2 * b - 1)):
         while mon.e < s_ - 2:
             await tick(dut)
@@ -1962,7 +1964,7 @@ async def flush_case(dut, tag, words, push, after=0, n=8, il=1, gated=False, fb=
     pads, mon = await boot(dut, src, {**tx_probes(dut, c), "pk": lambda: sig(chan(dut, c), "pk")},
                            host_oe=0x0C, host_val=0)
     await until_commit(dut, mon, is_ch(3))
-    a = mon.commits(is_ch(3))[0]
+    a = mon.chq(is_ch(3))[0]
     rises, seg = [], []
     idle, new = [il] * n, (send_order(push, n, 1) if push is not None else [])
     # Units that the flush must leave whole: committed at or before C.
@@ -1993,7 +1995,7 @@ async def flush_case(dut, tag, words, push, after=0, n=8, il=1, gated=False, fb=
         await rise()
     for _ in range(after):
         await rise()
-    cf = (await until_commit(dut, mon, is_ch(3), n=2))[1]
+    cf = (await until_commit(dut, mon, is_ch(3), n=2))[1] + 1    # channel edge Q of the flush
     if offset is not None:
         assert cf == c_known, f"{tag}: fixture: flush moved"
     await until_commit(dut, mon, lambda w: w == 0x4000)
@@ -2060,8 +2062,8 @@ async def test_tx_flush_gate_off_pd(dut):
                + "    LDI  R4, 0x4A\n" * 4 + f"    PUSH {c}, R4, 0, 1\n    HALT\n")
         pads, mon = await boot(dut, src, tx_probes(dut, c), host_oe=0x0C, host_val=1 << (CS - 8))
         await until_commit(dut, mon, lambda w: w == 0x4000, settle=6)
-        st, cf = mon.commits(is_ch(3))
-        p = mon.commits(is_ch(2))[-1]
+        st, cf = mon.chq(is_ch(3))
+        p = mon.chq(is_ch(2))[-1]
         if pd:
             want = expect_wave([(st + 2, 0), (cf + 2, il), (p + 2, 0)])  # 0x35 and 0x4A start with 0
             check_wave(mon, MISO, want, st + 2, mon.e, "PD flush")
@@ -2168,7 +2170,7 @@ async def test_cfg_clears_rest(dut):
         probes = {**loss_probes(dut, 7), **store_probe(dut),
                   "qr7": lambda: (int(dp.chans.qr.value) >> 35) & 0x1F}
         pads, mon = await boot(dut, src, probes, host_oe=0x18, host_val=0)
-        cf = (await until_commit(dut, mon, is_ch(fn), n=9))[8]
+        cf = (await until_commit(dut, mon, is_ch(fn), n=9))[8] + 1    # channel edge Q
         mon.stop()
         pads.stop()
         pads, mon = await boot(dut, src, probes, host_oe=0x18, host_val=0)
@@ -2188,7 +2190,7 @@ async def test_cfg_clears_rest(dut):
         await tick(dut, 20)
         b, a = mon.rows[cf - 1], mon.rows[cf]
         tag = "CFGA" if fn == 0 else "CFGB"
-        assert mon.commits(is_ch(fn))[8] == cf, "fixture: CFG moved"
+        assert mon.chq(is_ch(fn))[8] == cf, "fixture: CFG moved"
         keys = ("pv", "lp", "ls", "qr7")
         assert [b[k] for k in keys] == [1, 1, 1, 1], f"{tag}: fixture: before C {[b[k] for k in keys]}"
         assert [a[k] for k in keys] == [0, 1, 1, 1], f"{tag}: after C: pv, lp, ls, qr = {[a[k] for k in keys]}"
@@ -2209,7 +2211,7 @@ async def test_cfg_clears_rest(dut):
         pads, mon = await boot(dut, src, tx_probes(dut, 2), host_oe=0x08, host_val=0)
         await until_commit(dut, mon, is_ch(3))
         set_uio(pads, SCK, 1)
-        c = (await until_commit(dut, mon, is_ch(fn), n=2))[1]
+        c = (await until_commit(dut, mon, is_ch(fn), n=2))[1] + 1    # channel edge Q
         assert (mon.rows[c - 1]["ur"], mon.rows[c]["ur"]) == (1, 0), f"{tag}: UR {mon.rows[c - 1]['ur']}->{mon.rows[c]['ur']} at C"
         mon.stop()
         pads.stop()
@@ -2229,7 +2231,7 @@ async def test_pad_core_write_while_owned(dut):
                + DELAY.format(l="b") + off + DELAY.format(l="c") + "    HALT\n")
         pads, mon = await boot(dut, src, {"core": lambda p=pin: (int(dut.DUT.datapath.uo_q.value) | int(dut.DUT.datapath.uio_q.value) << 8) >> p & 1})
         await until_commit(dut, mon, lambda w: w == 0x4000)
-        c1, c2 = mon.commits(is_ch(3))
+        c1, c2 = mon.chq(is_ch(3))
         up = [e for e in mon.rises("core") if c1 < e < c2]
         assert len(up) == 1, f"{who} pin {pin}: core state written at {up} while owned, want one edge"
         got = [mon.pad(e, pin) for e in range(c1, c2 + 1)]
@@ -2246,7 +2248,7 @@ async def test_period_rx_se0_no_edges(dut):
     A: no data edge at all, unit 0xFF. The next unit follows 8 * 8 clocks later."""
     src = cfg_src(4, 12, b=8, nm1=7, msb=0, mode=0, se=0) + ctl_src(1 << 4, START) + "    HALT\n"
     pads, mon = await boot(dut, src, rx_probes(dut, 4), host_oe=0x10, host_val=0x10)
-    a = (await until_commit(dut, mon, is_ch(3)))[0]
+    a = (await until_commit(dut, mon, is_ch(3)))[0] + 1    # A = channel edge Q
     await tick(dut, 140)
     assert mon.rises("pv") == [a + 60, a + 124], f"units at {[e - a for e in mon.rises('pv')]} after A, want 60, 124"
     assert mon.rows[a + 60]["slot0"] == 0xFF, f"unit {mon.rows[a + 60]['slot0']:#x}"
@@ -2688,7 +2690,7 @@ async def test_rq_restart(dut):
         if ack_first:
             e = await lp_ack(dut, mon, 7)
         await clock_bits(dut, pads, mon, pattern(4, 32), 1, 6, 6)
-        c2 = (await until_commit(dut, mon, is_ch(3), n=2, settle=2))[1]
+        c2 = (await until_commit(dut, mon, is_ch(3), n=2, settle=3))[1] + 1    # channel edge Q
         assert mon.rows[c2 - 1]["rq"] == 0 and mon.rows[c2]["rq"] == 1, f"{tag}: rq not set at C2 = {c2}"
         if not ack_first:
             assert mon.rows[c2]["lp"] == 1 and mon.rows[c2]["ls"] == 1, f"{tag}: CTL start cleared lp or ls"
@@ -2735,7 +2737,7 @@ async def test_cfg_lp(dut):
         await clock_bits(dut, pads, mon, pattern(8 * unit + 3 * (loss or mid), 90), 1, 2, 2)
         if not mid:
             set_uio(pads, CS, 1)
-        cc = (await until_commit(dut, mon, is_ch(1), n=2, settle=2))[1]
+        cc = (await until_commit(dut, mon, is_ch(1), n=2, settle=2))[1] + 1    # channel edge Q
         b, a = mon.rows[cc - 1], mon.rows[cc]
         assert (b["k"], a["k"]) == (3 if mid else 0, 0), f"{case}: k before/after C {b['k'], a['k']}"
         assert (b["lp"], b["ls"], b["rq"]) == (loss, loss, loss), f"{case}: fixture: before C lp/ls/rq {b['lp'], b['ls'], b['rq']}"
@@ -2764,7 +2766,7 @@ async def test_loss_ctl_same_edge(dut):
         src = (cfg_src(c, MOSI, cpin=SCK, gpin=CS, ge=1, gpol=0, nm1=7, msb=1, mode=1) + ctl_src(1 << c, START)
                + "    LDI  R5, 60\nd:\n    DJNZ R5, d\n" + ctl_src(1 << c, v) + "    HALT\n")
         pads, mon = await boot(dut, src, loss_probes(dut, c), host_oe=0x1C, host_val=1 << (CS - 8))
-        cc = (await until_commit(dut, mon, is_ch(3), n=2, settle=0))[1]
+        cc = (await until_commit(dut, mon, is_ch(3), n=2, settle=0))[1] + 1    # channel edge Q
         mon.stop()
         pads.stop()
         for off in (0, -1):
@@ -2779,7 +2781,7 @@ async def test_loss_ctl_same_edge(dut):
                 await tick(dut)
             set_uio(pads, CS, 1)                       # X_L = S + 1 = row + 3
             await until_commit(dut, mon, is_ch(3), n=2, settle=4)
-            assert mon.commits(is_ch(3))[1] == cc, f"{tag}: fixture: CTL moved"
+            assert mon.chq(is_ch(3))[1] == cc, f"{tag}: fixture: CTL moved"
             assert mon.rows[cc - 1 + off]["k"] == 3, f"{tag}: fixture: k = {mon.rows[cc - 1 + off]['k']}"
             want = [] if off == 0 else [cc + off]
             assert mon.rises("lp") == want and mon.rises("ls") == want and mon.rises("lflag") == want, \
@@ -2899,7 +2901,7 @@ async def test_restart_at_ctl_start(dut):
     src = (cfg_src(c, MOSI, cpin=SCK, gpin=CS, ge=1, gpol=0, nm1=7, msb=1, mode=1) + ctl_src(1 << c, START)
            + "    LDI  R5, 120\nd:\n    DJNZ R5, d\n" + ctl_src(1 << c, START) + "    HALT\n")
     pads, mon = await boot(dut, src, loss_probes(dut, c), host_oe=0x1C, host_val=1 << (CS - 8))
-    cc = (await until_commit(dut, mon, is_ch(3), n=2, settle=0))[1]
+    cc = (await until_commit(dut, mon, is_ch(3), n=2, settle=0))[1] + 1    # channel edge Q
     mon.stop()
     pads.stop()
     pads, mon = await boot(dut, src, loss_probes(dut, c), host_oe=0x1C, host_val=1 << (CS - 8))
@@ -2916,7 +2918,7 @@ async def test_restart_at_ctl_start(dut):
         await tick(dut)
     set_uio(pads, CS, 0)                         # gate active sample in clock (C - 1, C)
     await until_commit(dut, mon, is_ch(3), n=2, settle=4)
-    assert mon.commits(is_ch(3))[1] == cc, "fixture: CTL moved"
+    assert mon.chq(is_ch(3))[1] == cc, "fixture: CTL moved"
     assert mon.rows[cc - 1]["ls"] == 1 and mon.rows[cc - 1]["lp"] == 0, "fixture: ls/lp before C"
     assert mon.rows[cc]["ls"] == 0 and mon.rows[cc]["rq"] == 0 and mon.rows[cc]["run"] == 1, \
         f"ls/rq/run at C {mon.rows[cc]['ls'], mon.rows[cc]['rq'], mon.rows[cc]['run']}, want 0, 0, 1"
@@ -2939,7 +2941,7 @@ async def test_uart_restart_at_ctl_start(dut):
     src = (cfg_src(c, pin, b=b, nm1=7, msb=0, mode=0, se=1, il=1) + ctl_src(1 << c, START)
            + "    LDI  R5, 250\nd:\n    DJNZ R5, d\n" + ctl_src(1 << c, START) + "    HALT\n")
     pads, mon = await boot(dut, src, loss_probes(dut, c), host_oe=0x10, host_val=0x10)
-    cc = (await until_commit(dut, mon, is_ch(3), n=2, settle=0))[1]
+    cc = (await until_commit(dut, mon, is_ch(3), n=2, settle=0))[1] + 1    # channel edge Q
     mon.stop()
     pads.stop()
     pads, mon = await boot(dut, src, loss_probes(dut, c), host_oe=0x10, host_val=0x10)
@@ -2952,8 +2954,8 @@ async def test_uart_restart_at_ctl_start(dut):
     while mon.e < cc - 3:
         await tick(dut)
     e0 = await uart_send(dut, pads, pin, [0] + send_order(0xC5, 8, 0) + [1], b)  # start edge sampled in (C - 1, C)
-    await until_commit(dut, mon, is_ch(3), n=2, settle=0)
-    assert mon.commits(is_ch(3))[1] == cc and e0 == cc - 3, f"fixture: CTL at {mon.commits(is_ch(3))[1]}, start edge {e0}"
+    await until_commit(dut, mon, is_ch(3), n=2, settle=1)
+    assert mon.chq(is_ch(3))[1] == cc and e0 == cc - 3, f"fixture: CTL at {mon.chq(is_ch(3))[1]}, start edge {e0}"
     r0, r1 = mon.rows[cc - 1], mon.rows[cc]
     assert (r0["ls"], r0["lp"], r0["k"]) == (1, 0, 10), f"fixture: before C ls/lp/k {r0['ls'], r0['lp'], r0['k']}"
     assert (r1["ls"], r1["k"], r1["run"]) == (1, 0, 1), f"at C ls/k/run {r1['ls'], r1['k'], r1['run']}, want 1, 0, 1"
@@ -3117,7 +3119,7 @@ async def test_u4_cfg_keeps_message(dut):
     src = cfg_src(c, MOSI, **rx) + ctl_src(1 << c, START) + wait + cfgb_only(c, MOSI, **rx) + "    HALT\n"
     probes = u4_probes(dut, c)
     pads, mon = await boot(dut, src, probes, host_oe=0x18, host_val=0)
-    cf = (await until_commit(dut, mon, is_ch(1), n=2, timeout=8000))[1]
+    cf = (await until_commit(dut, mon, is_ch(1), n=2, timeout=8000))[1] + 1    # channel edge Q
     mon.stop()
     pads.stop()
 
@@ -3148,7 +3150,7 @@ async def test_u4_cfg_keeps_message(dut):
             await lk(dut, mon, at=cf - 1, lk_st=1, lk_stc=stc)
         while mon.e < cf + 2:
             await tick(dut)
-        assert mon.commits(is_ch(1))[1] == cf, f"{tag}: fixture: CFG moved"
+        assert mon.chq(is_ch(1))[1] == cf, f"{tag}: fixture: CFG moved"
         return pads, mon
 
     # D: message of 10 in flight, 5 unsent units.
@@ -3287,8 +3289,8 @@ async def test_u4_stale_loss_ack(dut):
     src = (cfg_src(c, MOSI, **rx) + ctl_src(1 << c, START) + wait + cfgb_only(c, MOSI, nb=1, **rx)
            + "    LDI  R5, 40\nd8:\n    DJNZ R5, d8\n" + cfgb_only(c, MOSI, **rx) + ctl_src(1 << c, START) + "    HALT\n")
     pads, mon = await boot(dut, src, u4_probes(dut, c), host_oe=0x18, host_val=0)
-    c1, c2 = (await until_commit(dut, mon, is_ch(1), n=3, timeout=8000))[1:3]
-    c3 = (await until_commit(dut, mon, is_ch(3), n=2, timeout=8000))[1]
+    c1, c2 = (e + 1 for e in (await until_commit(dut, mon, is_ch(1), n=3, timeout=8000))[1:3])    # channel edges Q
+    c3 = (await until_commit(dut, mon, is_ch(3), n=2, timeout=8000))[1] + 1
     mon.stop()
     pads.stop()
     pads, mon = await boot(dut, src, u4_probes(dut, c), host_oe=0x18, host_val=0)
@@ -3456,7 +3458,7 @@ async def test_link_frame_ack_scan(dut):
     hl = PinHost(4, ack_delay=6)
     hl.busy()
     task = cocotb.start_soon(hl.run(dut, pads, mon, pre=1))
-    c = (await until_commit(dut, mon, is_ch(3)))[0]
+    c = (await until_commit(dut, mon, is_ch(3)))[0] + 1    # channel edge Q
     assert all((r["oe"] >> 7, r["uio"] >> 7) == (0, 0) for r in mon.rows[:c + 1]), "check 32: uio[7] driven before enable"
     assert (mon.rows[c + 1]["oe"] >> 6, mon.rows[c + 1]["uio"] >> 7) == (2, 0), \
         f"C + 1: oe[7:6] {mon.rows[c + 1]['oe'] >> 6:02b}, uio[7] {mon.rows[c + 1]['uio'] >> 7}, want 10, 0"
@@ -3513,14 +3515,14 @@ async def test_link_count32_r8_quiet(dut):
     pads, mon = await boot(dut, src, lk_probes(dut), host_oe=0x58, host_val=0)
     hl = PinHost(8)
     task = cocotb.start_soon(hl.run(dut, pads, mon, pre=0))
-    c0 = (await until_commit(dut, mon, is_ch(3), settle=0))[0]
+    c0 = (await until_commit(dut, mon, is_ch(3), settle=0))[0] + 1    # channel edge Q
     us = [pattern(8, 1100 + j) for j in range(32)]
     for x in us:
         await clock_bits(dut, pads, mon, x, 1, 2, 2)
     await tick(dut, 6)
     assert qcof(mon, mon.e, 2) == 32, "fixture: 32 units"
     eu = mon.e
-    cs = await until_commit(dut, mon, is_ch(3), n=3, timeout=12000, settle=0)
+    cs = [e + 1 for e in await until_commit(dut, mon, is_ch(3), n=3, timeout=12000, settle=0)]    # channel edges Q
     c = cs[1]
     assert eu < c, f"fixture: units after the link load ({eu}, C = {c}, first CTL {c0}, CTLs {cs})"
     await until_msgs(dut, hl, 1)
@@ -3575,7 +3577,7 @@ async def test_link_loss_ch2_ch5(dut):
     pads, mon = await boot(dut, src, lk_probes(dut), host_oe=0x5C, host_val=1 << (CS - 8))
     hl = PinHost(4)
     task = cocotb.start_soon(hl.run(dut, pads, mon, pre=0))
-    c = (await until_commit(dut, mon, is_ch(3), settle=0))[0]
+    c = (await until_commit(dut, mon, is_ch(3), settle=0))[0] + 1    # channel edge Q
     set_uio(pads, CS, 0)
     await tick(dut, 3)
     await clock_bits(dut, pads, mon, [1, 0, 1], 1, 2, 2)
@@ -3733,7 +3735,7 @@ async def link_start(dut, src, seed, rd_pin=1):
     pads, mon = await boot(dut, src, lk_probes(dut), host_oe=0x58, host_val=0x40)
     pin = Pin(rd_pin)
     task = cocotb.start_soon(pin.run(dut, pads, mon))
-    c0 = (await until_commit(dut, mon, is_ch(3), settle=0))[0]
+    c0 = (await until_commit(dut, mon, is_ch(3), settle=0))[0] + 1    # channel edge Q of the first CTL
     u = pattern(8, seed)
     await clock_bits(dut, pads, mon, u, 1, 2, 2)
     await tick(dut, 6)
@@ -3874,9 +3876,9 @@ async def ctl_offsets(dut, src):
 
 
 def ctl_at(mon, c0, d):
-    """The second boot commits its CTLs at the edges measured by ctl_offsets."""
+    """The second boot commits its CTLs at the edges measured by ctl_offsets (as channel edges Q)."""
     want = [c0 + x for x in d if c0 + x <= mon.e]
-    got = mon.commits(is_ch(3))[:len(want)]
+    got = mon.chq(is_ch(3))[:len(want)]
     assert got == want, f"fixture: CTL commits {got}, measured {want}"
 
 
@@ -4260,21 +4262,21 @@ async def test_txq_flush_refill(dut):
     new entries then go out whole and in order."""
     c, vals, post, pads, mon = await txq_flush_run(dut, 0)
     await until_commit(dut, mon, is_ch(2), n=7)
-    C = mon.commits(is_ch(3))[1]
+    C = mon.chq(is_ch(3))[1]
     mon.stop()
     pads.stop()
     for off in (1, 2):
         c, vals, post, pads, mon = await txq_flush_run(dut, off)
         await rise_at(dut, pads, mon, C - off - 3)
         await until_commit(dut, mon, is_ch(2), n=7, settle=2)
-        assert mon.commits(is_ch(3))[1] == C, "fixture: the CTL moved"
+        assert mon.chq(is_ch(3))[1] == C, "fixture: the CTL moved"
         r = mon.rows
         tag = f"off {off}"
         assert pops(mon, c) == [(C - off, vals[0])], f"{tag}: fixture: pop {pops(mon, c)}"
         assert r[C - off]["g"] == c and r[C - 1 - (off == 2)]["g"] == c, f"{tag}: refill read not granted at C + 1 - off"
         assert (r[C - 1][f"fc{c}"], r[C][f"fc{c}"], r[C + 1][f"fc{c}"]) == (3, 0, 0), \
             f"{tag}: counts at C-1..C+1 {[r[e][f'fc{c}'] for e in (C - 1, C, C + 1)]}, want 3, 0, 0"
-        p = mon.commits(is_ch(2))[4:]
+        p = mon.chq(is_ch(2))[4:]
         assert [r[e][f"fc{c}"] for e in p] == [1, 2, 3], f"{tag}: counts after the flush pushes"
         assert int(rtl(dut).chans.txstore.mem[c << 5].value) == post[2], f"{tag}: 3rd push not at {{c, 0}}"
         e0 = mon.e
@@ -4320,8 +4322,8 @@ async def test_txq_peek_refill_lands(dut):
 @cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
 async def test_txq_port_rule(dut):
     """2.1 Port rule and stall_c: ch5 has 2 flop entries, so its next PUSH must go to txstore.
-    That PUSH commits at P; an SCK rise pops ch1 at P - 1, so ch1's refill read takes the port in
-    the clock before P. In that clock: a read of ch1, no write, stall_c[5] = 1. ch1 then sends
+    That PUSH has its channel edge at P (commit + 1); an SCK rise pops ch1 at P - 1, so ch1's refill
+    read takes the port in the clock before P. In that clock: a read of ch1, no write, stall_c[5] = 1. ch1 then sends
     its entries whole and in order."""
     a, b = 1, 5
     vals = [0x66, 0x1B, 0xE4, 0x72]
@@ -4333,13 +4335,13 @@ async def test_txq_port_rule(dut):
         return await boot(dut, src, txq_probes(dut, [a, b]), host_oe=0x08, host_val=0)
 
     pads, mon = await run()
-    P = (await until_commit(dut, mon, is_ch(2), n=7))[6]
+    P = (await until_commit(dut, mon, is_ch(2), n=7))[6] + 1    # channel edge Q
     mon.stop()
     pads.stop()
     pads, mon = await run()
     await rise_at(dut, pads, mon, P - 4)
     await until_commit(dut, mon, is_ch(2), n=7, settle=2)
-    assert mon.commits(is_ch(2))[6] == P, "fixture: the PUSH moved"
+    assert mon.chq(is_ch(2))[6] == P, "fixture: the PUSH moved"
     r = mon.rows[P - 1]
     assert pops(mon, a)[0] == (P - 1, vals[0]), f"fixture: ch1 pop {pops(mon, a)[:1]}"
     assert (r["g"], r["ren"], r["wen"], (r["stall"] >> b) & 1) == (a, 1, 0, 1), \
@@ -4411,7 +4413,7 @@ def ty_bits(t):
 @cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
 async def test_i2c_enter_during_tx(dut):
     """2.2 Select, R10, R11: CFGB on ch0 with Rp[4] = 1 while a TX unit shifts and the core drives
-    the CPIN pad. At C + 1: I2C = 1, DIR 0, NB 0, SE 0, OD 1, IL 1, q = 1, queue empty, other fields
+    the CPIN pad. At Q + 1 (Q = channel edge): I2C = 1, DIR 0, NB 0, SE 0, OD 1, IL 1, q = 1, queue empty, other fields
     as written, B (address) kept. SDA and SCL released (oe = 0) and stay released through CTL start."""
     core = f"    LDI  R5, {SCL_P | (SCL_P << 4)}\n    LDI  R4, 1\n    PSET R5, 0, R4\n    PSET R5, 1, R4\n"
     src = (core + cfg_src(0, SDA_P, cpin=SCL_P, b=0xD0, nm1=7, mode=0, dir=1, se=1, il=0, od=0)
@@ -4420,7 +4422,7 @@ async def test_i2c_enter_during_tx(dut):
            + ctl_src(1, START) + DELAY.format(l="b") + "    HALT\n")
     pads, mon = await boot(dut, src, i2c_probes(dut))
     await until_commit(dut, mon, lambda w: w == 0x4000, settle=4)
-    c = mon.commits(is_ch(1))[1]
+    c = mon.chq(is_ch(1))[1]
     b, a = mon.rows[c - 1], mon.rows[c]
     assert b["i2c"] == 0 and b["run"] == 1 and b["fc"] >= 1 and mon.oe(c, SDA_P) == 1, f"fixture: TX not running at C: {b}"
     assert (mon.pad(c, SCL_P), mon.oe(c, SCL_P)) == (1, 1), "fixture: core does not drive SCL before C"
@@ -4432,7 +4434,7 @@ async def test_i2c_enter_during_tx(dut):
     for e in range(c + 1, mon.e):
         assert (mon.oe(e, SDA_P), mon.oe(e, SCL_P)) == (0, 0), \
             f"edge {e}: SDA/SCL oe {(mon.oe(e, SDA_P), mon.oe(e, SCL_P))}, want released"
-    s = mon.commits(is_ch(3))[1]
+    s = mon.chq(is_ch(3))[1]
     assert mon.rows[s]["run"] == 1 and mon.rows[s]["i2c"] == 1, "CTL start in I2C mode"
     mon.stop()
     pads.stop()
@@ -4446,8 +4448,8 @@ def txs_probes(dut):
 
 @cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
 async def test_i2c_fill_and_exit(dut):
-    """R20c, R26a: in I2C mode each PUSH to ch0 writes txstore entry {0, fill} in the clock after its commit
-    (from the f[0] copy), fill + 1 at the commit; no flop
+    """R20c, R26a: in I2C mode each PUSH to ch0 writes txstore entry {0, fill} in the clock after its
+    channel edge Q (from the f[0] copy), fill + 1 at Q; no flop
     path, no count (fc 0), no refill read; WAIT D = 1, E = (fill = 0), F = (fill != 0); WAIT F wakes. CTL
     flush sets fill 0 and keeps the entries (the next PUSH writes entry 0). CTL stop keeps the mode (R10).
     CFGB Rp[4] = 0 ends the mode: fields as written (bit-exact ch0)."""
@@ -4459,13 +4461,13 @@ async def test_i2c_fill_and_exit(dut):
            + cfgb_raw(0, 0x07, 0x07, 0x00) + "    HALT\n")
     pads, mon = await boot(dut, src, txs_probes(dut))
     await until_commit(dut, mon, lambda w: w == 0x4000, settle=4)
-    ps = mon.commits(is_ch(2))[1::2]  # the l = 1 byte of each 2-byte PUSH
+    ps = mon.chq(is_ch(2))[1::2]  # the l = 1 byte of each 2-byte PUSH
     assert len(ps) == 4, f"fixture: push commits {mon.commits(is_ch(2))}"
-    fl, st = mon.commits(is_ch(3))[1:3]
+    fl, st = mon.chq(is_ch(3))[1:3]
     for j, p in enumerate(ps):
         r0, r = mon.rows[p - 1], mon.rows[p]
         f0 = j if j < 3 else 0
-        # R26a: the PUSH is copied at its commit edge p and written in the next clock (row p)
+        # R26a: the PUSH is copied at its channel edge p and written in the next clock (row p)
         assert (r0["wa"], r["wa"], r0["tr"], r["tr"]) == (None, f0, f0, f0 + 1), \
             f"push {j} at {p}: entries {r0['wa']} {r['wa']}, fill {r0['tr']} -> {r['tr']}"
         assert r["fc"] == 0 and ty_bits(r["ty"]) == dict(D=1, E=0, F=1, RB=0), f"push {j}: count {r['fc']} status {ty_bits(r['ty'])}"
@@ -4478,7 +4480,7 @@ async def test_i2c_fill_and_exit(dut):
     assert not any(r["rreq"] or r["lflag"] or r["fc"] for r in mon.rows), "refill read, L or count in I2C mode"
     assert (mon.rows[st]["run"], mon.rows[st]["i2c"]) == (0, 1), "CTL stop: run 0, mode kept"
     assert all(mon.oe(e, SDA_P) == 0 and mon.oe(e, SCL_P) == 0 for e in range(st, mon.e)), "pads after stop"
-    x = mon.commits(is_ch(1))[-1]
+    x = mon.chq(is_ch(1))[-1]
     got = {k: mon.rows[x][k] for k in ("i2c", "dir", "se", "il", "od", "nb", "q")}
     assert got == dict(i2c=0, dir=1, se=1, il=0, od=0, nb=0, q=0), f"CFGB Rp[4] = 0 at {x}: {got}"
     mon.stop()
@@ -4495,7 +4497,7 @@ async def test_i2c_fill_wrap_and_reset(dut):
            + "".join(push_src(0, v, 1) for v in vals) + "    HALT\n")
     pads, mon = await boot(dut, src, txs_probes(dut))
     await until_commit(dut, mon, lambda w: w == 0x4000, settle=4)
-    ps = mon.commits(is_ch(2))
+    ps = mon.chq(is_ch(2))
     assert len(ps) == 33, "fixture: push commits"
     for j, p in enumerate(ps):
         r0, r = mon.rows[p - 1], mon.rows[p]
@@ -4529,3 +4531,279 @@ async def test_i2c_rp4_ignored_ch1_7(dut):
         assert sig(h, "ty") >> 5 == 0 and sig(h, "cown") == 0 and sig(h, "hs") == 0, f"ch{c}: RB / SCL"
     mon.stop()
     pads.stop()
+
+# ------------------------------------------------------------------ CH stage (section 4, CH stage; section 5, channel edge)
+
+@cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
+async def test_chs_rcv_cost(dut):
+    """CH stage (section 4, Fetch): RCV takes 2 clocks like JC. In a stream the next op commits at
+    C + 2, not streaming at C + 3 (the same as JC). RCV of a channel that never ran: Rn <- 0."""
+    async def gap(src):
+        pads, mon = await boot(dut, src, addr_probe(dut), host_oe=0x00, host_val=0)
+        await until_commit(dut, mon, lambda w: w == 0x4000)
+        rows = [(e, r["cmt"]) for e, r in enumerate(mon.rows) if r["cmt"] is not None]
+        r4 = int(dut.DUT.datapath.regs.mem[4].value)
+        mon.stop()
+        pads.stop()
+        j = [k for k, (_, w) in enumerate(rows) if w >> 12 == 6 or w >> 12 == 0xF][0]
+        return rows[j + 1][0] - rows[j][0], r4
+    body = "    LDI  R7, 0x88\n    LDI  R5, 0x1F\n    LDI  R3, 2\n    LDI  R6, 0\n    LDI  R4, 0x6B\n"
+    for name, pre, want in (("stream", "    IN   R6, R6, R3\n", 2), ("no stream", "", 3)):
+        rcv, r4 = await gap(body + pre + "    RCV  R4, 3, 0\n    LDI  R2, 2\n    LDI  R2, 3\n    HALT\n")
+        jc, _ = await gap(body + pre + "    JC   R5, t\n    LDI  R1, 1\nt:\n    LDI  R2, 2\n    LDI  R2, 3\n    HALT\n")
+        assert rcv == want and jc == want, f"{name}: next op after RCV at C + {rcv}, after JC at C + {jc}, want C + {want}"
+        assert r4 == 0, f"{name}: RCV wrote {r4:#x}, want slot 0 = 0"
+
+
+@cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
+async def test_chs_rcv_then_reader(dut):
+    """CH stage: RCV writes Rn in the clock after its commit, so the op right after it reads the new
+    Rn: RCV R4; LD R5, [R4] (R5 = dmem[u], R4 = u + 1) and RCV R4; PUSH 1, R4, 0, 1 (ch1 entry u),
+    in a stream (reader at C + 2) and not (C + 3)."""
+    from chtb import Mon
+    from test_rx import Pads, asm, load, load_dmem_pads, reset
+    table = [(0x3D * i + 0x11) & 0xFF for i in range(256)]
+    u = pattern(8, 51)
+    v = unit_value(u, 1)
+    assert v not in (0, 0x6B), "fixture: unit equals the old R4"
+    rx = (cfg_src(3, MOSI, cpin=SCK, nm1=7, msb=1, mode=1, nb=1) + cfg_src(1, 2, mode=0, dir=1, il=1)
+          + ctl_src(8, START) + "    LDI  R5, 80\nd:\n    DJNZ R5, d\n"
+          + "    LDI  R7, 0x88\n    LDI  R3, 2\n    LDI  R6, 0\n    LDI  R4, 0x6B\n")
+    for name, pre, want in (("stream", "    IN   R6, R6, R3\n", 2), ("no stream", "", 3)):
+        for rd, reader in (("LD", "    LD   R5, [R4]\n"), ("PUSH", "    PUSH 1, R4, 0, 1\n")):
+            tag = f"{name} {rd}"
+            await reset(dut)
+            pads = Pads(dut)
+            pads.drive(host_oe=0x18, host_val=0)
+            await load_dmem_pads(dut, pads, table)
+            await load(dut, pads, asm(rx + pre + "    RCV  R4, 3, 0\n" + reader + "    HALT\n"))
+            mon = Mon(dut, rx_probes(dut, 3))
+            await until_commit(dut, mon, is_ch(3))
+            await clock_bits(dut, pads, mon, u, 1, 2, 2)
+            await until_commit(dut, mon, lambda w: w == 0x4000)
+            c = mon.commits(is_ch(5))
+            assert len(c) == 1 and mon.rows[c[0] - 1]["uv"] == 1, f"{tag}: fixture: no unit before the RCV"
+            nxt = [e for e in mon.commits(lambda w: True) if e > c[0]][0]
+            assert nxt == c[0] + want, f"{tag}: reader at {nxt}, want C + {want} = {c[0] + want}"
+            regs = dut.DUT.datapath.regs.mem
+            if rd == "LD":
+                got = (int(regs[5].value), int(regs[4].value))
+                assert got == (table[v], (v + 1) & 0xFF), f"{tag}: R5, R4 = {got}, want dmem[{v:#x}], {v + 1:#x}"
+            else:
+                got = (int(chan(dut, 1).f.value) & 0xFFFF, sig(chan(dut, 1), "fc"))
+                assert got == (v, 1), f"{tag}: ch1 entry, count {got}, want {v:#x}, 1"
+            mon.stop()
+            pads.stop()
+
+
+@cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
+async def test_chs_out_rcv_out(dut):
+    """CH stage (section 4, Fetch): OUT Rd = 6, RCV, OUT Rd = 6: the second OUT moves its pad at
+    S + 8, S = the pad edge of the first OUT (RCV is not prefetched at hold == 2 and takes 2
+    clocks). The same with LDI in place of RCV: S + 6."""
+    pin = 2
+    body = f"    LDI  R5, {pin | pin << 4}\n    LDI  R2, 0xAA\n    LDI  R3, 6\n    LDI  R4, 0x6B\n"
+    for mid, want in (("    RCV  R4, 3, 0\n", 8), ("    LDI  R4, 0x3C\n", 6)):
+        pads, mon = await boot(dut, body + "    OUT  R5, R2, R3\n" + mid + "    OUT  R5, R2, R3\n    HALT\n")
+        await until_commit(dut, mon, lambda w: w == 0x4000, settle=12)
+        ed = mon.changes(lambda e: mon.pad(e, pin))
+        assert len(ed) == 2 and (mon.pad(ed[0], pin), mon.pad(ed[1], pin)) == (0, 1) and ed[1] - ed[0] == want, \
+            f"{mid.split()[0]}: pad edges {ed}, want S and S + {want}"
+        mon.stop()
+        pads.stop()
+
+
+@cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
+async def test_chs_wait_first_check_hidden(dut):
+    """D4 (section 4): a WAIT that is true at the first check (TX D, empty queue) and whose next op
+    is buffered (the WAIT hidden in the hold of PSET Rd = 6): next op at C + 2, the op after it at
+    C + 5 (the INW wake path, no successor issue). In a stream: C + 2, C + 4 (test_wait_types)."""
+    tx = cfg_src(2, MISO, cpin=SCK, gpin=CS, ge=1, gpol=0, mode=1, dir=1, il=1) + ctl_src(4, START)
+    pre = tx + "    LDI  R5, 0x55\n    LDI  R4, 6\n    LDI  R1, 4\n    LDI  R2, 0\n    LDI  R3, 0\n    PSET R5, 0, R4\n"
+    src = pre + "    WAIT R1, R2, R3\n    LDI  R7, 0x5A\n    LDI  R6, 0xA5\n    HALT\n"
+    pads, mon = await boot(dut, src, addr_probe(dut))
+    await until_commit(dut, mon, lambda w: w == L2)
+    l1, l2, w = wake_edges(mon)
+    assert int(dut.DUT.datapath.wto.value) == 0, "WTO set"
+    assert (l1, l2) == ([w[0] + 2], [w[0] + 5]), f"hidden WAIT at {w}: ops at {l1} {l2}, want C + 2, C + 5"
+    mon.stop()
+    pads.stop()
+
+
+@cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
+async def test_chs_ctl_clear_then_wait(dut):
+    """D2 order (section 4, CH stage): CTL clear of ch3 (uv <- 0) directly followed by WAIT type D on
+    ch3 in a stream. The WAIT checks after the clear: it stalls until the next unit (X), the next op
+    commits at X + 2. Without the order it would see the old uv = 1 and go on at once."""
+    src = (cfg_src(3, MOSI, cpin=SCK, nm1=7, msb=1, mode=1, nb=1) + ctl_src(8, START)
+           + "    LDI  R5, 80\nd:\n    DJNZ R5, d\n"
+           + "    LDI  R1, 8\n    LDI  R2, 4\n    LDI  R3, 0\n    LDI  R0, 0\n    LDI  R7, 2\n    LDI  R6, 0\n"
+           + "    IN   R6, R6, R7\n    CTL  R1, R2, R0\n"
+           + "    WAIT R1, R0, R3\n    LDI  R7, 0x5A\n    LDI  R6, 0xA5\n    HALT\n")
+    pads, mon = await boot(dut, src, rx_probes(dut, 3), host_oe=0x18, host_val=0)
+    await until_commit(dut, mon, is_ch(3))
+    await clock_bits(dut, pads, mon, pattern(8, 52), 1, 2, 2)
+    await until_commit(dut, mon, is_ch(4), settle=20)
+    cl, w = mon.commits(is_ch(3))[1], mon.commits(is_ch(4))[0]
+    assert w == cl + 1 and mon.rows[cl - 1]["uv"] == 1, f"fixture: CTL at {cl}, WAIT at {w}, uv {mon.rows[cl - 1]['uv']}"
+    assert mon.rows[cl + 1]["uv"] == 0, "CTL clear did not clear uv at its channel edge"
+    assert not wake_edges(mon)[0], "the WAIT went on with the old uv = 1"
+    e0 = await clock_bits(dut, pads, mon, pattern(8, 53), 1, 2, 2)
+    x = e0[-1] + 3
+    await until_commit(dut, mon, lambda v: v == L2)
+    l1, _, _ = wake_edges(mon)
+    assert l1 == [x + 2], f"next op at {l1}, want X + 2 = {x + 2}"
+    mon.stop()
+    pads.stop()
+
+
+@cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
+async def test_chs_push_push_cfga(dut):
+    """CH stage order: PUSH 7, R1, 0, 0; PUSH 7, R2, 1, 1; CFGA 7 back to back in a stream (IN Rd = 2
+    starts it). ch7 gets
+    one entry {R2, R1} at the second PUSH's channel edge, and count 0 at the CFGA channel edge."""
+    c, r1, r2 = 7, 0x3C, 0xA5
+    src = (cfg_src(c, 2, mode=0, dir=1, il=1) + f"    LDI  R4, 2\n    LDI  R5, {c << 5}\n    LDI  R6, 8\n"
+           + f"    LDI  R1, {r1}\n    LDI  R2, {r2}\n    LDI  R7, 2\n    LDI  R0, 0\n    IN   R0, R0, R7\n    PUSH {c}, R1, 0, 0\n    PUSH {c}, R2, 1, 1\n    CFGA R4, R5, R6\n    HALT\n")
+    pads, mon = await boot(dut, src, {**tx_probes(dut, c), "f": lambda: int(chan(dut, c).f.value) & 0xFFFF})
+    await until_commit(dut, mon, lambda w: w == 0x4000)
+    p1, p2 = mon.chq(is_ch(2))
+    a = mon.chq(is_ch(0))[-1]
+    assert (p2, a) == (p1 + 1, p1 + 2), f"fixture: not back to back: PUSH {p1} {p2}, CFGA {a}"
+    r = mon.rows
+    assert (r[p2 - 1]["fc"], r[p2]["fc"], r[p2]["f"]) == (0, 1, (r2 << 8) | r1), \
+        f"second PUSH at Q = {p2}: count {r[p2 - 1]['fc']} -> {r[p2]['fc']}, entry {r[p2]['f']:#x}"
+    assert (r[a - 1]["fc"], r[a]["fc"]) == (1, 0), f"CFGA at Q = {a}: count {r[a - 1]['fc']} -> {r[a]['fc']}"
+    mon.stop()
+    pads.stop()
+
+
+@cocotb.test(skip=GL)  # RTL probes / forced chans input
+async def test_chs_running_low_drops(dut):
+    """CH stage contract: running low in the clock Q of a CTL start (the clock that ends at the
+    channel edge Q = C + 1) drops it: run = 0 at Q and Q + 1 (no replay). Without the force: run
+    = 1 at Q."""
+    src = cfg_src(2, MISO, cpin=SCK, mode=1, dir=1, il=1) + ctl_src(4, START) + DELAY.format(l="d") + "    HALT\n"
+    probes = {"run": lambda: sig(chan(dut, 2), "run")}
+    pads, mon = await boot(dut, src, probes)
+    q = (await until_commit(dut, mon, is_ch(3)))[0] + 1
+    assert (mon.rows[q - 1]["run"], mon.rows[q]["run"]) == (0, 1), "fixture: CTL start not at Q"
+    mon.stop()
+    pads.stop()
+    pads, mon = await boot(dut, src, probes)
+    await lk(dut, mon, at=q - 1, running=0)
+    await tick(dut, 3)
+    assert mon.chq(is_ch(3)) == [q], f"fixture: CTL moved to {mon.chq(is_ch(3))}"
+    assert (mon.rows[q]["run"], mon.rows[q + 1]["run"]) == (0, 0), "CTL start not dropped with running low in Q"
+    mon.stop()
+    pads.stop()
+
+
+@cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
+async def test_chs_halt_after_ctl(dut):
+    """CH stage contract: the stage runs in HALT. CTL start then HALT in a stream: the channel runs
+    from C + 1 (its channel edge), period TX bit 0 on the pad at Q + 2."""
+    c, pin = 3, 4
+    src = (cfg_src(c, pin, b=4, nm1=7, mode=0, dir=1, il=1) + push_src(c, 0x5A, 1) + "    LDI  R7, 2\n    LDI  R0, 0\n    IN   R0, R0, R7\n"
+           + ctl_src(1 << c, START) + "    HALT\n")
+    pads, mon = await boot(dut, src, {"run": lambda: sig(chan(dut, c), "run")})
+    await until_commit(dut, mon, lambda w: w == 0x4000, settle=8)
+    cc, h = mon.commits(is_ch(3))[0], mon.commits(lambda w: w == 0x4000)[0]
+    assert h == cc + 1, f"fixture: HALT at {h}, CTL at {cc}"
+    assert (mon.rows[cc]["run"], mon.rows[cc + 1]["run"]) == (0, 1), "channel not started at C + 1"
+    assert (mon.pad(cc + 2, pin), mon.pad(cc + 3, pin)) == (1, 0), "bit 0 (0) of 0x5A not on the pad at Q + 2"
+    mon.stop()
+    pads.stop()
+
+
+@cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
+async def test_chs_wait_first_check_hidden_rd(dut):
+    """D4 (section 4), owner accepted 2026-12-25: a WAIT true at the first check (TX D, empty queue),
+    hidden in a PSET hold of Rd = 4..9. Rd 4: next op at C + 2, the op after it at C + 4. Rd 5: C + 4 and C + 6.
+    Rd 6..9: next op at C + 2, the op after it at C + 5."""
+    tx = cfg_src(2, MISO, cpin=SCK, gpin=CS, ge=1, gpol=0, mode=1, dir=1, il=1) + ctl_src(4, START)
+    res = {}
+    for rd in range(4, 10):
+        pre = tx + f"    LDI  R5, 0x55\n    LDI  R4, {rd}\n    LDI  R1, 4\n    LDI  R2, 0\n    LDI  R3, 0\n    PSET R5, 0, R4\n"
+        src = pre + "    WAIT R1, R2, R3\n    LDI  R7, 0x5A\n    LDI  R6, 0xA5\n    HALT\n"
+        pads, mon = await boot(dut, src, addr_probe(dut))
+        await until_commit(dut, mon, lambda w: w == L2)
+        l1, l2, w = wake_edges(mon)
+        assert int(dut.DUT.datapath.wto.value) == 0, f"Rd {rd}: WTO set"
+        res[rd] = (l1[0] - w[0], l2[0] - w[0])
+        mon.stop()
+        pads.stop()
+    assert res == {4: (2, 4), 5: (4, 6), 6: (2, 5), 7: (2, 5), 8: (2, 5), 9: (2, 5)}, f"(next, after) - C per Rd: {res}"
+
+
+@cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
+async def test_chs_rcv_after_in_sample(dut):
+    """isa.md IN: a hidden RCV into the IN register Rs writes the RF in the clock after its commit,
+    after the IN sample write, so Rs = the RCV byte (IN Rd = 2 and 3, RCV hidden at hold == 1)."""
+    dp = dut.DUT.datapath
+    u = pattern(8, 54)
+    v = unit_value(u, 1)
+    for rd in (2, 3):
+        src = (cfg_src(3, MOSI, cpin=SCK, nm1=7, msb=1, mode=1, nb=1) + ctl_src(8, START)
+               + "    LDI  R5, 80\nd:\n    DJNZ R5, d\n"
+               + f"    LDI  R7, 0xFF\n    LDI  R4, 0x6B\n    LDI  R3, {rd}\n    IN   R7, R4, R3\n    RCV  R4, 3, 0\n    HALT\n")
+        probes = {"fire": lambda: int(dp.in_fire.value) and int(dp.in_fire_rs.value) == 4 or
+                  int(dp.in_wr_v.value) and int(dp.rf_we.value) and int(dp.rf_waddr.value) == 4 and not int(dp.rcv_wr.value),
+                  "rcvw": lambda: int(dp.rcv_wr.value) and int(dp.rf_we.value) and int(dp.rf_waddr.value) == 4}
+        pads, mon = await boot(dut, src, probes, host_oe=0x98, host_val=0x80)
+        await until_commit(dut, mon, is_ch(3))
+        await clock_bits(dut, pads, mon, u, 1, 2, 2)
+        await until_commit(dut, mon, lambda w: w == 0x4000)
+        tag = f"IN Rd = {rd}"
+        insample = 0x80 | (0x6B >> 1)
+        assert v != insample, "fixture: unit equals the IN value"
+        c = mon.commits(is_ch(5))[0]
+        fire = [e for e, r in enumerate(mon.rows) if r["fire"]]
+        rcvw = [e for e, r in enumerate(mon.rows) if r["rcvw"]]
+        assert fire and rcvw == [c] and fire[-1] < c, f"{tag}: fixture: IN write rows {fire}, RCV write rows {rcvw}, RCV commit {c}"
+        r4 = int(dp.regs.mem[4].value)
+        assert r4 == v, f"{tag}: R4 = {r4:#x}, want the RCV byte {v:#x} (IN value {insample:#x})"
+        mon.stop()
+        pads.stop()
+
+
+@cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
+async def test_chs_rcv_reads_at_q(dut):
+    """CH stage: RCV reads slot 0 in its channel clock, after its commit edge C. NB = 1, unit 1 read
+    by a first RCV. Unit 2 done at X = C: the RCV reads unit 2 (uv 0 after, L 0). Unit 2 done at
+    X = Q = C + 1 (same edge as the RCV): the RCV reads unit 1, unit 2 lands with uv = 1, L = 0."""
+    src = (cfg_src(3, MOSI, cpin=SCK, nm1=7, msb=1, mode=1, nb=1) + ctl_src(8, START)
+           + "    LDI  R5, 40\nd:\n    DJNZ R5, d\n    RCV  R5, 3, 0\n"
+           + "    LDI  R6, 50\nd2:\n    DJNZ R6, d2\n    RCV  R4, 3, 0\n    HALT\n")
+    u1, u2 = pattern(8, 55), pattern(8, 56)
+    v1, v2 = unit_value(u1, 1), unit_value(u2, 1)
+    assert v1 != v2 and 0 not in (v1, v2), "fixture: units"
+    pads, mon = await boot(dut, src, rx_probes(dut, 3), host_oe=0x18, host_val=0)
+    await until_commit(dut, mon, is_ch(5), n=2, timeout=1000)
+    rcv = mon.commits(is_ch(5))
+    mon.stop()
+    pads.stop()
+    for delta in (0, 1):
+        pads, mon = await boot(dut, src, rx_probes(dut, 3), host_oe=0x18, host_val=0)
+        await until_commit(dut, mon, is_ch(3), settle=0)
+        await clock_bits(dut, pads, mon, u1, 1, 2, 2)
+        await until_commit(dut, mon, is_ch(5), settle=0)
+        await clock_bits(dut, pads, mon, u2[:7], 1, 2, 2)
+        set_uio(pads, SCK, 0)
+        await tick(dut, 2)
+        set_uio(pads, MOSI, u2[7])
+        x = rcv[1] + delta                     # X = C + delta
+        assert mon.e < x - 3, f"fixture: too late for X = {x}"
+        while mon.e < x - 3:
+            await tick(dut)
+        set_uio(pads, SCK, 1)                  # S = e0 + 2, X = S + 1
+        await until_commit(dut, mon, is_ch(5), n=2, settle=4)
+        tag = f"X = C + {delta}"
+        assert mon.commits(is_ch(5)) == rcv and (mon.rows[x - 1]["slot0"], mon.rows[x]["slot0"]) == (v1, v2), \
+            f"{tag}: fixture: unit 2 not done at X"
+        regs = dut.DUT.datapath.regs.mem
+        got = (int(regs[5].value), int(regs[4].value), mon.rows[-1]["uv"], mon.rows[-1]["lflag"])
+        want = (v1, v2, 0, 0) if delta == 0 else (v1, v1, 1, 0)
+        assert got == want, f"{tag}: R5, R4, uv, L = {got}, want {want}"
+        mon.stop()
+        pads.stop()

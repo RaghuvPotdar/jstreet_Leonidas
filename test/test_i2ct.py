@@ -725,8 +725,8 @@ async def test_r18b_start_before_rise9(dut):
 # ------------------------------------------------------------------------------ I11, I12, I19, R21
 @cocotb.test(skip=GL)
 async def test_i11_ctl_stop_in_hold(dut):
-    """I11 (R18b): CTL stop during a store-full hold: hs <- 0 at C, SCL pad released at C + 1,
-    no ACK, pv dropped at C; the host later gets bytes 1..32 only, no loss."""
+    """I11 (R18b): CTL stop during a store-full hold: hs <- 0 at Q, SCL pad released at Q + 1,
+    no ACK, pv dropped at Q (Q = commit + 1); the host later gets bytes 1..32 only, no loss."""
     pads, mon, hl, tasks, ctl = await bench(dut, busy=True, tail=wait_pin(12, "w1") + "    LDI  R5, 2\n    CTL  R0, R5\n")
 
     async def trig():
@@ -736,7 +736,7 @@ async def test_i11_ctl_stop_in_hold(dut):
         set_uio(pads, 12, 1)
     tw = cocotb.start_soon(trig())
     a, acks = await write(ctl, ADDR, DATA40[:33])
-    c = mon.commits(is_ch(3))[-1]
+    c = mon.commits(is_ch(3))[-1] + 1  # channel edge Q = commit + 1 (CH stage)
     r = mon.rows
     assert (r[c - 1]["hs"], r[c - 1]["pv"], r[c]["hs"], r[c]["pv"], r[c]["s"]) == (1, 1, 0, 0, IDLE), f"C = {c}"
     assert (mon.oe(c, SCL_P), mon.oe(c + 1, SCL_P)) == (1, 0), f"SCL pad release, want row {c + 1}"
@@ -759,12 +759,12 @@ async def test_i12_cfgb_drops_units(dut):
     a = await write(ctl, ADDR, [0x61, 0x62, 0x63])
     set_uio(pads, 12, 1)
     await tick(dut, 60)
-    cf = mon.commits(is_ch(1))[-1]
+    cf = mon.commits(is_ch(1))[-1] + 1  # channel edge Q = commit + 1 (CH stage)
     assert (mon.rows[cf]["ls"], mon.rows[cf]["lp"], mon.rows[cf]["qc"]) == (1, 1, 0), "CFGB: ls, lp, count"
     b = await write(ctl, ADDR, [0x64])
     set_uio(pads, 13, 1)
     await tick(dut, 60)
-    st = mon.commits(is_ch(3))[-1]
+    st = mon.commits(is_ch(3))[-1] + 1  # channel edge Q = commit + 1 (CH stage)
     assert mon.rows[st]["run"] == 1 and mon.rows[st]["ls"] == 1, "CTL start: run, ls"
     c = await write(ctl, ADDR, [0x65])
     hl.release()
@@ -1001,13 +1001,13 @@ async def test_r23c_grant_masked_on_drop(dut):
     assert not any(r[e]["qwr"] for e in range(h0, x + 2)), "byte 33 written in the START clock"
     assert got(hl) == DATA40[:32] + [0x77] and res[2] == [0, 0], f"START case: host {got(hl)[-3:]} acks {res[2]}"
     no_loss(hl)
-    # CTL stop: measure trigger -> commit, then align the commit clock (C - 1) to the room clock
+    # CTL stop: measure trigger -> channel edge Q, then align the clock before Q (Q - 1) to the room clock
     h0, g, mon, hl, _ = await f3_run(dut, 400, "ctl", 50)
-    lc = mon.commits(is_ch(3))[-1] - (h0 + 50)
+    lc = mon.commits(is_ch(3))[-1] + 1 - (h0 + 50)  # channel edge Q = commit + 1 (CH stage)
     rel, rr = 50 + d + 1 - lc, 50
     for _ in range(4):  # the JL poll quantizes the commit to 2 clocks: move the host release instead
         h0, g, mon, hl, res = await f3_run(dut, rr, "ctl", rel)
-        r, c = mon.rows, mon.commits(is_ch(3))[-1]
+        r, c = mon.rows, mon.commits(is_ch(3))[-1] + 1  # channel edge Q = commit + 1 (CH stage)
         if c - 1 == h0 + rr + d:
             break
         rr += (c - 1) - (h0 + rr + d)
@@ -1125,11 +1125,11 @@ async def test_t4_ge_gate_restart(dut):
     a = await write(ctl, ADDR, [0x61, 0x62, 0x63])
     set_uio(pads, 13, 1)
     await tick(dut, 60)
-    cf = mon.commits(is_ch(1))[-1]
+    cf = mon.commits(is_ch(1))[-1] + 1  # channel edge Q = commit + 1 (CH stage)
     assert (mon.rows[cf]["ls"], mon.rows[cf]["lp"]) == (1, 1), "CFGB: ls, lp"
     set_uio(pads, 13, 0)
     await tick(dut, 60)
-    st = mon.commits(is_ch(3))[-1]
+    st = mon.commits(is_ch(3))[-1] + 1  # channel edge Q = commit + 1 (CH stage)
     assert mon.rows[st]["run"] == 1, "fixture: CTL start"
     hl.release()
     for _ in range(3000):
@@ -1190,7 +1190,7 @@ async def test_t6_link_off_while_waiting(dut):
     a, acks = await write(ctl, ADDR, DATA40[:33])
     h = held33(mon)
     r = mon.rows
-    lo = mon.commits(is_ch(3))[-1]
+    lo = mon.commits(is_ch(3))[-1] + 1  # channel edge Q = commit + 1 (CH stage)
     assert h < lo < h + 4096 and sig(dut.DUT.datapath.chans.hlink, "en") == 0, "fixture: link not turned off in the hold"
     to = h + 4096
     assert (r[to - 1]["s"], r[to - 1]["pv"], r[to]["s"], r[to]["pv"]) == (WR, 1, IDLE, 0), f"timeout edge {to}"
@@ -1334,12 +1334,12 @@ async def test_n1_pointer_reset_and_keep(dut):
     bank.write([0x03])
     assert v == bank.read(1) and P() == 4, f"read {v} P {P()}"
     set_uio(pads, 12, 1)
-    c = await until_commit(dut, mon, is_ch(3), n=3)
+    c = [e + 1 for e in await until_commit(dut, mon, is_ch(3), n=3)]  # channel edge Q = commit + 1 (CH stage)
     assert [mon.rows[e]["P"] for e in c[1:]] == [4, 4] and mon.rows[c[1]]["run"] == 0, "CTL stop / start changed P"
     _, v = await read(ctl, 1)
     assert v == bank.read(1) and P() == 5, f"read after CTL {v} P {P()}"
     set_uio(pads, 13, 1)
-    a = (await until_commit(dut, mon, is_ch(0), n=2))[-1]
+    a = (await until_commit(dut, mon, is_ch(0), n=2))[-1] + 1  # channel edge Q = commit + 1 (CH stage)
     assert (mon.rows[a - 1]["P"], mon.rows[a]["P"]) == (5, 0), "CFGA: P <- 0"
     await until_commit(dut, mon, is_ch(3), n=4)
     assert (mon.rows[a - 1]["tr"], mon.rows[a]["tr"]) == (9, 0) and mon.rows[-1]["tr"] == 1, "CFGA: fill <- 0"
@@ -1349,7 +1349,7 @@ async def test_n1_pointer_reset_and_keep(dut):
     assert v == bank.read(1) and P() == 1, f"read after CFGA {v} P {P()}"
     w = await write(ctl, ADDR, [0x09])
     set_uio(pads, 14, 1)
-    b = (await until_commit(dut, mon, is_ch(1), n=2))[-1]
+    b = (await until_commit(dut, mon, is_ch(1), n=2))[-1] + 1  # channel edge Q = commit + 1 (CH stage)
     assert (mon.rows[b - 1]["P"], mon.rows[b]["P"]) == (9, 0), "CFGB: P <- 0"
     await until_commit(dut, mon, is_ch(3), n=5)
     assert (mon.rows[b - 1]["tr"], mon.rows[b]["tr"]) == (2, 0) and mon.rows[-1]["tr"] == 1, "CFGB: fill <- 0"
@@ -1443,7 +1443,7 @@ async def n3_run(dut, d):
 
 @cocotb.test(skip=GL)
 async def test_n3_push_vs_bank_write_and_read(dut):
-    """N3 (R26a): the fill-copy write of a ch0 PUSH (the clock after its commit) in the clock of a bank
+    """N3 (R26a): the fill-copy write of a ch0 PUSH (the clock after its channel edge Q = commit + 1) in the clock of a bank
     write or a bank read wins the port; the bank op takes the next clock (the SCL hold covers it); nothing is lost (all 32 PUSH words and the
     byte write in the bank, register 5 read back), no L. Runs with d = 0..3 until both collisions are seen."""
     seen = [False, False]
@@ -1483,10 +1483,11 @@ class Ctl9(Ctl):
         return v
 
 
-async def n3c1_run(dut, dl=None):
+async def n3c1_run(dut, dl=None, d=0):
     """ch1 TX (clock mode, N = 1, clock on uio5) pops a unit at each 9th SCL rise, so its refill read asks
     for the port in the clock of ch0's bank write / bank read. dl: one PUSH 0 (0x006D -> entry 4),
     started dl clocks after the ACK update of data byte 0x77 (only the write is run then).
+    d: extra controller delay before the write (moves the bank write against the 2-clock JL poll).
     Returns (rows, first row, refill wait runs as (row, length))."""
     import chtb
     vals = [(0x21 + 0x1D * i) & 0xFF for i in range(34)]
@@ -1511,6 +1512,7 @@ async def n3c1_run(dut, dl=None):
             await tick(dut, dl)
             set_uio(pads, 12, 1)
         ts.append(cocotb.start_soon(trig()))
+    await ctl._wait(d)
     w = await write(ctl, ADDR, [0x05, 0x77])
     pops = 3
     if dl is None:
@@ -1552,10 +1554,11 @@ async def test_n3_ch1_refill_same_clock(dut):
 async def test_t3_ch1_refill_fill_and_bank_write(dut):
     """T3 (R26c): a PUSH 0 whose fill-copy write is in the bank-write clock, with ch1's refill asking in
     that clock: fill write, then bank write, then the refill: +2 (the bound when they meet); every other
-    refill waits at most 1. The PUSH start is moved (dl) until the three meet."""
-    for dl in range(0, 30):
-        r, n0, runs = await n3c1_run(dut, dl)
-        assert all(n <= 2 for _, n in runs), f"dl {dl}: refill waits {runs}"
+    refill waits at most 1. The PUSH start is moved (dl) and the controller start (d, the JL poll
+    parity) until the three meet."""
+    for d, dl in ((d, dl) for d in (0, 1) for dl in range(0, 30)):
+        r, n0, runs = await n3c1_run(dut, dl, d)
+        assert all(n <= 2 for _, n in runs), f"d {d} dl {dl}: refill waits {runs}"
         hit = [(e, n) for e, n in runs if r[e]["fw"] and r[e]["bw"]]
         if hit:
             break
@@ -1609,7 +1612,7 @@ async def i14p_run(dut, d):
     acks, v = await read(ctl, 4, ptr=0x06)
     await tick(dut, 20)
     r = mon.rows
-    fl = mon.commits(is_ch(3))[1:]
+    fl = [c + 1 for c in mon.commits(is_ch(3))[1:]]  # channel edge Q = commit + 1 (CH stage)
     assert len(fl) == 30, "fixture: flushes"
     bank.write([0x06])
     assert acks == [0, 0, 0] and v == bank.read(4), f"d {d}: {acks} {[hex(x) for x in v]}"

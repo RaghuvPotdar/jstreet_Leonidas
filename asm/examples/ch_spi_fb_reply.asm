@@ -5,7 +5,8 @@
 # ch0 RX MOSI on the SCK rise, NB = 1 (core only). ch1 TX MISO: MODE rise with FB = 1, so
 # bit 0 of each later byte goes out on the SCK fall after the last sampling rise.
 # Core: WAIT for the byte, RCV, LD the table, PUSH the reply. Rule (section 1): SCK high of
-# the last bit of each byte >= 9 clocks (RCV at X + 2, LD, PUSH at X + 8; X = S + 1).
+# the last bit of each byte >= 10 clocks (RCV at X + 2, LD, PUSH at X + 8, its channel edge
+# X + 9 (CH stage); X = S + 1).
 # The core also queues a reply to the last byte of a frame. It goes out first in the next
 # frame. If this is not wanted: while CS is high, and after that PUSH, flush ch1 (CTL with
 # Rs = 0x08) and PUSH the first byte again. This listing does not do that.

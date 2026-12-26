@@ -245,8 +245,9 @@ async def test_spi_target_partial_and_foreign(dut):
 @cocotb.test(skip=GL, timeout_time=2000, timeout_unit="sec")
 async def test_spi_fb_reply(dut):
     """ch_spi_fb_reply.asm: reply byte k+1 = dmem[MOSI byte k] made by the core (FB = 1).
-    SCK high of the last bit of each byte = 9 clocks and SCK low = 5 passes (section 1 rules).
-    High 8: the PUSH comes after the FB load point; the peek saw an empty FIFO, so byte k+1
+    SCK high of the last bit of each byte = 10 clocks and SCK low = 5 passes (section 1 rules;
+    10 = 9 + 1 for the CH stage: RCV and PUSH reach the channel one clock later).
+    High 9: the PUSH comes after the FB load point; the peek saw an empty FIFO, so byte k+1
     is the idle unit 0xFF and each reply goes out one byte late (D1). Low 4: bit 0 of each
     later byte reaches the pad at the next sampling edge, so the controller latches the last
     bit of the byte before (MSB of byte k = LSB of byte k-1)."""
@@ -256,7 +257,7 @@ async def test_spi_fb_reply(dut):
     late = [0x5A, 0xFF] + [table[b] for b in mosi[:-2]]
     low4 = [want[0]] + [(want[k] & 0x7F) | ((want[k - 1] & 1) << 7) for k in range(1, 5)]
     assert low4 != want, "fixture: low 4 pattern equals the pass pattern"
-    for high, low, exp in ((9, 5, want), (8, 5, late), (9, 4, low4)):
+    for high, low, exp in ((10, 5, want), (9, 5, late), (10, 4, low4)):
         await reset(dut)
         pads = Pads(dut)
         pads.drive(host_oe=0x1C, host_val=1 << 2)
@@ -349,7 +350,7 @@ async def test_spi_controller(dut):
             assert len(ps) == 3 and cs_ch == ps, f"{tag}: CS changes {cs_ch}, PSET execute edges {ps}"
             # SCK idles at CPOL while CS is high (from the CTL start pad edge A + 2); 64 edges in the frame.
             cpol = mode >> 1
-            a = mon.commits(is_ch(3))[0]
+            a = mon.commits(is_ch(3))[0] + 1    # A = channel edge Q = CTL commit + 1
             idle = [e for e in list(range(a + 2, cs_ch[1])) + list(range(cs_ch[2], mon.e)) if mon.pad(e, SCK) != cpol]
             assert not idle, f"{tag}: SCK not at CPOL {cpol} with CS high at edges {idle[:6]}"
             n_sck = len([e for e in mon.changes(lambda e: mon.pad(e, SCK)) if cs_ch[1] <= e < cs_ch[2]])
@@ -421,7 +422,8 @@ b:
 @cocotb.test(skip=GL, timeout_time=3000, timeout_unit="sec")
 async def test_spi_uart_example(dut):
     """ch_spi_uart.asm: an SPI frame, a UART byte in (uio1) and a UART byte out (uo4) at once.
-    UART TX: the core pushes into the idle channel at P; start bit on the pad at P + 2 (section 7)."""
+    UART TX: the core pushes into the idle channel at P; channel edge Q = P + 1; start bit on the pad
+    at Q + 2 = P + 3 (section 5)."""
     from test_chan import send_order, uart_send
     pads, mon, hl, task = await sboot(dut, listing("ch_spi_uart.asm"), [0xE4, 0x2D, 0x96],
                                       host_oe=0x1E, host_val=(1 << 2) | (1 << 1))
@@ -438,9 +440,9 @@ async def test_spi_uart_example(dut):
     (p,) = mon.commits(push_of(3))
     frame = [0] + send_order(0x96, 8, 0) + [1]
     for k, bit in enumerate(frame):
-        e = p + 2 + 16 * k
+        e = p + 3 + 16 * k
         assert mon.pad(e, 4) == bit and mon.pad(e + 15, 4) == bit, f"UART TX bit {k} at {e}: {mon.pad(e, 4)}"
-    assert mon.pad(p + 1, 4) == 1, "UART TX start bit early"
+    assert mon.pad(p + 2, 4) == 1, "UART TX start bit early"
     stop(task, mon, pads)
 
 
@@ -521,7 +523,8 @@ async def test_spi_target_late_push(dut):
             if j == 7:
                 while not mon.commits(push_of(1), after=r):
                     await tick(dut)
-                (entry,) = mon.commits(push_of(1), after=r)   # flop entry at the commit edge P (2.1)
+                (p,) = mon.commits(push_of(1), after=r)
+                entry = p + 1                                # flop entry at the channel edge Q = P + 1 (2.1)
                 assert entry > load_pt + 3, f"{tag}: fixture: entry not after the load point"
                 while mon.e < entry + 1:
                     await tick(dut)

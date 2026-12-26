@@ -88,6 +88,11 @@ class Mon:
         return [e + 1 for e in range(after, len(self.rows)) if self.rows[e]["cmt"] is not None
                 and pred(self.rows[e]["cmt"])]
 
+    def chq(self, pred, after=0):
+        """Channel edges Q = commit + 1 of the CH ops whose word satisfies pred (CH stage,
+        docs/channels.md section 5)."""
+        return [e + 1 for e in self.commits(pred, after)]
+
     def rises(self, key, after=0):
         """Edges where probe `key` goes 0 -> nonzero."""
         r = self.rows

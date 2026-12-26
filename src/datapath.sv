@@ -122,6 +122,11 @@ module datapath (
   logic [7:0]  jc_tgt, jc_tgt_n;
   logic        ch_cmt;
   logic [7:0]  ch_vs;
+  // CH stage (docs/channels.md section 4): the CH op of commit edge C, seen by chans in clock Q = C + 1.
+  logic        stg_cmt, stg_l;
+  logic [2:0]  stg_fn, stg_a, stg_b;
+  logic [1:0]  stg_byte;
+  logic [7:0]  stg_vp, stg_vs, stg_vd;
   logic        jc_bit;
   logic [7:0]  rcv_byte;
   logic        rcv_wr;       // RCV writes rcv_byte: a mux after the execute block (no comb loop)
@@ -257,10 +262,11 @@ module datapath (
     pin_low = !pin_lvl(pin);
   endfunction
 
-  // Ops that never issue their successor at hold==2: LD, HALT, and JC
-  // (Plan B: JC needs one clock to register its bit).
+  // Ops that never issue their successor at hold==2: LD, HALT, JC and RCV
+  // (JC and RCV read the channels in their second clock, after the CH stage).
   function automatic logic no_prefetch(input logic [15:0] w);
-    no_prefetch = w[15:12] == OP_HALT || w[15:12] == OP_LD || (w[15:12] == OP_JL && w[8]);
+    no_prefetch = w[15:12] == OP_HALT || w[15:12] == OP_LD || (w[15:12] == OP_JL && w[8])
+               || (w[15:12] == OP_CH && w[2:0] == 3'b101);
   endfunction
 
   // WAIT condition: |(mask & ty8[8 * type +: 8]). Types 6 and 7 are never true.
@@ -447,11 +453,17 @@ module datapath (
       issue       = 1'b1;
       issue_addr  = next_addr_n;
     end else if (jc_pend) begin
-      // JC second clock: the registered bit picks the target. Jump if 0.
+      // JC or RCV second clock, the CH stage holds its op. JC: the channel bit or WTO
+      // picks the target, jump if 0. RCV: jc_bitq = 1, Rn <- the byte from the stage.
       jc_pend_n   = 1'b0;
-      next_addr_n = jc_bitq ? ld_ret + 8'd1 : jc_tgt;
+      next_addr_n = (jc_bitq || jc_bit) ? ld_ret + 8'd1 : jc_tgt;
       issue       = 1'b1;
       issue_addr  = next_addr_n;
+      if (stg_cmt && stg_fn == 3'b101) begin
+        rf_we    = 1'b1;
+        rf_waddr = stg_a;
+        rcv_wr   = 1'b1;                           // data: rcv_byte at the RF port
+      end
     end else if (halted) begin
     end else if (wt_on) begin
       // WAIT stall. Keep the prefetched word like INW.
@@ -594,13 +606,13 @@ module datapath (
           issue = !fetched;
         end
         OP_JL: if (op_word[8]) begin
-          // JC (Plan B): register the tested bit now, issue its target next
-          // clock. Rp[7:5] channel, Rp[4:0] index. 30 WTO, 31 constant 0.
+          // JC (Plan B): issue its target next clock. Rp[7:5] channel, Rp[4:0] index.
+          // 30 WTO is registered now; the channel bit (31 and >= NCH read 0) comes from
+          // the CH stage (stg_vp) in the pend clock.
           jc_pend_n = 1'b1;
           ld_ret_n  = op_addr;
           jc_tgt_n  = op_word[7:0];
-          jc_bitq_n = (rf_rdata_p[4:0] == 5'd30) ? wto
-                    : (rf_rdata_p[4:0] == 5'd31) ? 1'b0 : jc_bit;
+          jc_bitq_n = (rf_rdata_p[4:0] == 5'd30) && wto;
           // In a stream, keep two issues in flight: the pend clock replaces this one.
           next_addr_n = op_addr + 8'd1;
           issue       = issue_q;
@@ -628,12 +640,15 @@ module datapath (
         end
         OP_HALT: halted_n = 1'b1;
         OP_CH: begin
-          if (op_word[2:0] == 3'b101) begin       // RCV Rn, c, b
-            rf_we    = 1'b1;
-            rf_waddr = op_word[11:9];
-            rcv_wr   = 1'b1;                       // data: rcv_byte at the RF port
+          next_addr_n = op_addr + 8'd1;
+          issue       = !fetched;
+          if (op_word[2:0] == 3'b101) begin       // RCV Rn, c, b: Rn written in the pend clock, like JC
+            jc_pend_n = 1'b1;
+            ld_ret_n  = op_addr;
+            jc_bitq_n = 1'b1;
+            issue     = issue_q;
           end
-          if (op_word[2:0] == 3'b100) begin       // WAIT Rp, Rs, Rd (wt_go: Rs mask, no-stall)
+          if (op_word[2:0] == 3'b100) begin       // WAIT Rp, Rs, Rd (Rs mask: wt_ms below)
             wt_on_n  = 1'b1;
             wt_mp_n  = rf_rdata_p;
             wt_tp_n  = rf_rdata_d[2:0];
@@ -642,8 +657,6 @@ module datapath (
             wt_cnt_n = rf_rdata_d[7:6] == 2'b01 ? 17'd256
                      : rf_rdata_d[7:6] == 2'b10 ? 17'd4096 : 17'd65536;
           end
-          next_addr_n = op_addr + 8'd1;
-          issue       = !fetched;
         end
         // Reserved opcodes and IN modes: no-op, next word.
         default: begin
@@ -836,16 +849,16 @@ module datapath (
       .running (running),
       .uio_s1  (uio_s1),
       .byte_s2 (byte_s2),
-      .ch_cmt  (ch_cmt),
-      .ch_fn   (op_word[2:0]),
-      .ch_a    (op_word[11:9]),
-      .ch_b    (op_word[8:6]),
-      .ch_byte (op_word[5:4]),
-      .ch_l    (op_word[3]),
-      .vp      (rf_rdata_p),
-      .vs      (ch_vs),
-      .vd      (rf_rdata_d),
-      .jc_sel  (rf_rdata_p),
+      .ch_cmt  (stg_cmt),
+      .ch_fn   (stg_fn),
+      .ch_a    (stg_a),
+      .ch_b    (stg_b),
+      .ch_byte (stg_byte),
+      .ch_l    (stg_l),
+      .vp      (stg_vp),
+      .vs      (stg_vs),
+      .vd      (stg_vd),
+      .jc_sel  (stg_vp),
       .jc_bit  (jc_bit),
       .rcv_byte(rcv_byte),
       .ty      (ty),
@@ -864,8 +877,8 @@ module datapath (
   );
 
   // CH ops read Rs at [8:6] and forward a same-clock or pending write of Rs (IN
-  // sample, deferred IN write, OUTM refill). WAIT uses the forwarded Rs here, outside the execute block, because ch_vs depends on in_fire.
-  logic wt_cmt, wt_go;
+  // sample, deferred IN write, OUTM refill). WAIT latches the forwarded Rs here, outside the execute block, because ch_vs depends on in_fire.
+  logic wt_cmt;
   always_comb begin
     if (in_fire && in_fire_rs == op_word[8:6])
       ch_vs = in_fire_val;
@@ -876,8 +889,31 @@ module datapath (
     else
       ch_vs = rf_rdata_s;
     wt_cmt = ch_cmt && op_word[2:0] == 3'b100;
-    wt_go  = wt_cmt && (|(rf_rdata_p & ty8[8 * rf_rdata_d[2:0] +: 8])
-                         || |(ch_vs & ty8[8 * rf_rdata_d[5:3] +: 8]));
+  end
+
+  // CH stage: data loads every clock; only stg_cmt makes chans act. do_one is 0 when !running.
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      stg_cmt  <= 1'b0;
+      stg_fn   <= 3'd0;
+      stg_a    <= 3'd0;
+      stg_b    <= 3'd0;
+      stg_byte <= 2'd0;
+      stg_l    <= 1'b0;
+      stg_vp   <= 8'h00;
+      stg_vs   <= 8'h00;
+      stg_vd   <= 8'h00;
+    end else begin
+      stg_cmt  <= ch_cmt;
+      stg_fn   <= op_word[2:0];
+      stg_a    <= op_word[11:9];
+      stg_b    <= op_word[8:6];
+      stg_byte <= op_word[5:4];
+      stg_l    <= op_word[3];
+      stg_vp   <= rf_rdata_p;
+      stg_vs   <= ch_vs;
+      stg_vd   <= rf_rdata_d;
+    end
   end
 
   // Pad flops: core + channels + link (ch_*), one clock later on the pins.
@@ -1010,14 +1046,14 @@ module datapath (
       in_samp_at <= in_samp_at_n;
       in_wr_v    <= in_wr_v_n;
       in_wr_val  <= in_wr_val_n;
-      wt_on      <= wt_on_n && !wt_go;        // already true at commit: no stall
+      wt_on      <= wt_on_n;
       wt_mp      <= wt_mp_n;
       wt_ms      <= wt_cmt ? ch_vs : wt_ms_n;
       wt_tp      <= wt_tp_n;
       wt_ts      <= wt_ts_n;
       wt_tov     <= wt_tov_n;
       wt_cnt     <= wt_cnt_n;
-      wto        <= wto_n && !wt_go;
+      wto        <= wto_n;
       jc_pend    <= jc_pend_n;
       jc_bitq    <= jc_bitq_n;
       jc_tgt     <= jc_tgt_n;

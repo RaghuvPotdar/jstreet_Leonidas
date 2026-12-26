@@ -19,7 +19,7 @@ Whose problem: **chip** = this design. **protocol** = the bus standard. **host**
 | Period RX below B = 6 or period TX below B = 1: program error. RX B = 1 receives nothing and sets no flag. RX B = 2 to 5 can read wrong bits from a sender 3% off. | RX samples half = B >> 1 clocks after the seen edge, with 2 clocks of input sync. At B = 1, half = 0 and the relock load wraps. Minimums measured with a sender 3% fast and 3% slow. | chip | Accept. Use B >= 6 for period RX. |
 | Period B above 32,768 clocks (below 1,831 baud at 60 MHz). 1,200 baud cannot be set. | B = mantissa << E with E <= 7. | chip | Accept. |
 | SPI target reply in byte k+1 that depends on byte k, with bit 0 launched after the sampling edge | Bit 0 of byte k+1 goes out on the edge where byte k completes. | chip | `FB` = 1 (CFGB Rd[4]): bit 0 of each unit launches on the opposite edge. Data-request latency rule below. |
-| Core-made reply in byte k+1 (`FB`) | `RCV`, `LD`, `PUSH` must finish before the opposite edge of the last bit of byte k. | chip / user | **Rule:** SCK high (mode 0) of the last bit ≥ 9 clocks for a dmem-table reply. A preloaded reply has no limit. A host-made reply: host latency, host problem. Later: a hardware table lookup. |
+| Core-made reply in byte k+1 (`FB`) | `RCV`, `LD`, `PUSH` must finish before the opposite edge of the last bit of byte k. | chip / user | **Rule:** SCK high (mode 0) of the last bit ≥ 10 clocks for a dmem-table reply (9 + 1 for the CH stage, section 4). A preloaded reply has no limit. A host-made reply: host latency, host problem. Later: a hardware table lookup. |
 | `FB`: bit 0 of each later unit has only the half period after the opposite edge (found in phase 1) | Bit 0 launches on the opposite edge and reaches the pad 3 to 4 clocks after it, so it must be there before the next sampling edge. | chip | **Rule (approved 2026-12-19):** SCK low (mode 0) ≥ 4T + t_in + t_out + t_su: 5 clocks in the phase 1 bench model. Low 4 fails: the controller latches the last bit of byte k-1 as bit 0 of byte k. Accept, or slow the low phase. |
 | SPI target full duplex above 10 MHz: not supported. 10 MHz (6T) is the supported rate. 12 MHz (5T) works only when SCK is not late against the other pins: in the phase 1 bench it passes without skew, and it fails in all four modes with SCK 1 clock late (MISO one sample late). Above 12 MHz: will not work. | MISO reaches the pad 3 to 4 clocks after the SCK pad edge, plus t_in + t_out (2-flop sync at 60 MHz). | chip | Accept. |
 | SPI target, MISO shared, CS fall to first sampling edge < about 5 clocks: will not work | Bit 0 is not on the pad in time. | protocol / controller | Slow the controller CS setup. If MISO is not shared, use `PD`. |
@@ -119,7 +119,7 @@ Status: The TX queue is built (U7, section 2.1). The RX queue pointers are built
 - Slot 0 ← unit, uv ← 1.
 - NB = 0: pv ← 1. If pv is still 1 from the previous unit: loss, cause 4. The new unit is dropped and slot 0, uv and pv do not change. The unit in pv is still written to the store.
 - NB = 0: when pv clears and a new unit is done at the same edge, the set wins (no loss).
-- NB = 1: if uv was already 1, slot 0 is overwritten and L ← 1, but not when an `RCV` of this channel commits at the same edge: the `RCV` reads the old unit, the new unit lands with uv = 1 and L = 0 (no loss).
+- NB = 1: if uv was already 1, slot 0 is overwritten and L ← 1, but not when an `RCV` of this channel has its channel edge Q (section 5) at the same edge: the `RCV` reads the old unit, the new unit lands with uv = 1 and L = 0 (no loss).
 - NB = 1, causes 2 and 3: the unit is thrown away, L ← 1. The channel does not stop.
 
 A unit that is not complete is never stored or delivered. The old meta bits P and L are removed.
@@ -148,10 +148,11 @@ Status: built (U7): txstore = 1 × `RM_IHPSG13_1P_256x16_c2_bm_bist` (`datapath.
 
 - **Storage.** txstore = 1 × `RM_IHPSG13_1P_256x16_c2_bm_bist` (16-bit entries). One port, 1-clock read, address {c, ptr}, 32 entries per channel. Each TX channel has 2 flop entries in front. count (0..34) = flop entries + reads in flight + SRAM entries.
 - **Head.** The TX peek, the period load and `PD` use the flop head only. count is used only for `WAIT` types D, F, E and for the `PUSH` stall.
-- **PUSH**, l = 1, to a TX channel: if the SRAM part is empty, no read is in flight and a flop entry is free (ff < 2 before the edge, flops only, so `stall_c` depends on flops only), the entry goes to the flops at the commit edge P (timing as before: `PD` shows bit 0 at P + 2). Otherwise it is written to txstore at P.
+- **PUSH**, l = 1, to a TX channel: if the SRAM part is empty, no read is in flight and a flop entry is free (ff < 2 before the edge, flops only, so `stall_c` depends on flops only), the entry goes to the flops at its channel edge Q = P + 1, P = the commit edge (section 5; `PD` shows bit 0 at Q + 2). Otherwise it is written to txstore at Q.
 - **Refill.** A channel with SRAM entries and fewer than 2 flop entries (a read in flight counts as an entry) asks for a read. Priority: ch0 > ... > ch7 > `PUSH` write. A read granted at edge r lands in the flops at r + 1.
 - **Port rule.** A `PUSH` write and a refill read never use the txstore port in the same clock.
 - **PUSH stall.** A `PUSH` with l = 1 to a TX channel waits in hardware (the datapath `do_wait` path, Rs forwarded again each clock) while count = 34, or while the entry must go to txstore and a refill read takes the port in that clock. A pop at edge E on a full queue lets the stalled `PUSH` commit at E + 2 + j, j = refill reads of other channels granted ahead of it. j ≤ 7 when every TX unit takes ≥ 10 clocks. The staging register changes only at the commit.
+  - **U8 rule with the CH stage (owner decision OD3, 2026-12-25, not built).** The stall cannot be decided at decode: `stall_c` comes from the channel flops, and the `PUSH` before it can still be in the CH stage. Example: count = 33, `PUSH` A commits at C - 1 and is in the stage in clock C, so decode of `PUSH` B in clock C sees count = 33 and no stall. A lands at C (count = 34), B is in the stage in clock C + 1 and finds the queue full. So the stall acts at Q: the stage holds the `PUSH` (stg_cmt stays 1 at Q, the entry enters at a later edge) while the queue is full or the port is taken, and hz gets a "stage busy" term: no op commits in a clock in which the stage holds a stalled `PUSH`.
 - **Stall signal.** stall_c[7:0] (one bit per channel) is combinational from flops only, with no extra register. The path added after decode is an 8:1 mux by the c field into `do_wait`.
 - **No stall.** `PUSH` with l = 0, or `PUSH` to an RX channel, never stalls. A push to an RX channel is ignored. ch0 in I2C mode: a `PUSH` with l = 1 fills the register bank (2.2). It never stalls and never sets L.
 - **No drop.** A TX queue never drops an entry. TX L is never set. (From U8. Until U8, a PUSH in a stall_c case is dropped and sets L; see Status.)
@@ -184,7 +185,7 @@ DPIN and CPIN must be uio pins (field 8..15). The drive and the hold act only wh
 
 **Register bank.** The ch0 part of txstore (32 entries × 16 bits) holds 64 byte registers 0x00..0x3F. Register r is entry r >> 1, byte r[0] (0 = bits 7:0, 1 = bits 15:8). P is the 6-bit register pointer. P ← 0 at reset, !running, CFGA and CFGB of ch0. P does not change at `CTL` stop or start, START, STOP or NACK. Nothing clears the bank.
 
-**Fill by the program.** In I2C mode the ch0 TX queue does not pop, refill or count. Each `PUSH` with l = 1 to ch0 writes the staging register to entry `fill`, then fill ← fill + 1 (5 bits, wraps 31 -> 0). So `PUSH` byte 0 goes to register 2i and byte 1 to register 2i + 1. The `PUSH` is copied to flops at its commit edge and written to txstore in the next clock. It never stalls and never sets L. `CTL` flush (Rs[3]), CFGA, CFGB and reset set fill ← 0. `CTL` flush has no other effect in I2C mode.
+**Fill by the program.** In I2C mode the ch0 TX queue does not pop, refill or count. Each `PUSH` with l = 1 to ch0 writes the staging register to entry `fill`, then fill ← fill + 1 (5 bits, wraps 31 -> 0). So `PUSH` byte 0 goes to register 2i and byte 1 to register 2i + 1. The `PUSH` is copied to flops at its channel edge Q (commit + 1, section 5) and written to txstore in the next clock. It never stalls and never sets L. `CTL` flush (Rs[3]), CFGA, CFGB and reset set fill ← 0. `CTL` flush has no other effect in I2C mode.
 
 **Controller write.** S, address + W, then data bytes.
 - The first data byte after each matched write address is the pointer byte: P ← byte[5:0] (bits 7:6 ignored). Each later data byte goes to register P (a byte write with the SRAM bit mask; the other byte of the entry does not change), then P ← P + 1 (wraps 0x3F -> 0x00).
@@ -286,7 +287,7 @@ Status: `CTL Rp,Rs,Rd` link load (enable, rate, W stored) and the read set 1111 
 | 010 | `PUSH c,Rs,b,l` | c | Rs | [5:4] b, [3] l | Byte b of the shared 16-bit staging register ← Rs. b = 2, 3: the staging register does not change (l acts as usual). l = 1: push staging as one entry into channel c's TX queue, then clear staging. Full TX queue: the `PUSH` stalls (2.1). It never drops. Until U8: a `PUSH` in a `stall_c` case (count 34, or the entry must go to txstore and a refill read takes the port) is dropped and sets L. RX channel: ignored, no stall. ch0 in I2C mode, l = 1: writes the staging register to bank entry fill (2.2), no stall, no L. Rs is forwarded (section 4, Rs forwarding). |
 | 011 | `CTL Rp,Rs,Rd` | Rp | Rs | Rd | Rp = channel mask. Rs[0] start (start on a running channel = restart), [1] stop (stop wins), [2] clear uv, L, UR, [3] flush the TX queue (ch0 in I2C mode: fill ← 0 only), [4] RV ← Rs[5], [6] link load, [7] reserved, 0. All channels in the mask act in one clock. Rs[6] = 1: load the link settings from Rd (below). Rs[6] = 0: the link does not change and Rd is ignored. The channel actions and the link load take effect at the same commit edge C. `CTL Rp,Rs` is still valid in the assembler (Rd field 000). |
 | 100 | `WAIT Rp,Rs,Rd` | Rp | Rs | Rd | Wait until any channel in Rp meets type Rd[2:0], or any channel in Rs meets type Rd[5:3], or the timeout ends. Rd[7:6] timeout: 00 none, 01 256, 10 4,096, 11 65,536 clocks. |
-| 101 | `RCV Rn,c,b` | Rn | c | [5:4] b, [3] 0 | Rn ← byte b of slot 0. b = 2, 3: Rn ← 0. uv ← 0. Writes the RF on the 1W port. |
+| 101 | `RCV Rn,c,b` | Rn | c | [5:4] b, [3] 0 | Rn ← byte b of slot 0. b = 2, 3: Rn ← 0. uv ← 0. Writes the RF on the 1W port in the clock after its commit (its channel clock, CH stage): 2 clocks, like JC. |
 | 110 | reserved | | | | No-op. (Was `HLNK`; it is merged into `CTL`.) |
 | 111 | reserved | | | | No-op |
 
@@ -316,19 +317,21 @@ Every link load, also one with the same settings, aborts a message in flight (6.
 | 101 RB | 0 on every channel (the response slot is removed). |
 | 110, 111 | never true |
 
-Masks and types latch at commit. A condition already true at commit: no stall. WTO ← 1 when the timeout ends the wait, WTO ← 0 when a condition ends it (also when it is true at commit).
+Masks and types latch at commit. The first check is in the clock after the commit (CH stage, D4): it sees every CH op before the `WAIT`. A condition true at the first check ends the wait there. With no hold before the `WAIT`: the next op commits at C + 2, the op after it at C + 4. `WAIT` hidden in a `PSET` hold (measured, `test_chs_wait_first_check_hidden_rd`; owner accepted 2026-12-25): Rd = 4: next op at C + 2, the op after it at C + 4; Rd = 5: C + 4 and C + 6; Rd = 6 to 9: C + 2 and C + 5. WTO ← 1 when the timeout ends the wait, WTO ← 0 when a condition ends it (also when it is true at the first check).
 
 **JC = `JL` with bit 8 = 1.** `0110 | Rp | 1 | target`. Rp[7:5] = c, Rp[4:0] = index. 0..15 = slot-0 bits 0..15. 16..22 read 0. 23 D, 24 E, 25 A, 26 F, 27 RB (reads 0), 28 L, 29 UR, 30 WTO (global), 31 constant 0 (always jumps). Jumps if the bit is 0. ch0 in I2C mode: 0..15 have no meaning (2.2, Status), 23 D, 24 E, 26 F are the `WAIT` types on fill, 27 RB is 0.
 
-**JC timing: Plan B (owner decision).** The tested bit is registered. JC costs 1 clock more than JL and is not prefetched at hold == 2. `JL` does not change.
+**JC timing: Plan B (owner decision).** JC reads the channel bit in its second (pend) clock, from the CH stage (D5). JC costs 1 clock more than JL and is not prefetched at hold == 2. `JL` does not change.
 
-**JC visibility rule (phase 1, `test_jc_visibility`; approved 2026-12-19).** A JC commits at edge Y (the end of its decode clock, the same edge at which a JL would commit). In that clock the bit is selected from the status flops as they are after edge Y-1, and is registered at Y. An op or channel event that changes a status flop at edge X is visible to the JC if and only if X ≤ Y-1. So an op that commits just before the JC (at Y-1, for example `RCV` or `CTL`) is visible, and a unit done at X = Y is not. In the clock after Y the JC issues its target (bit 0) or the next address (bit 1). Cost (`test_jc_cost`): in a stream the next op commits at Y + 2 (JL: Y + 1) and the stream continues; not streaming, at Y + 3 (JL: Y + 2).
+**JC visibility rule (phase 1, `test_jc_visibility`; approved 2026-12-19).** A JC commits at edge Y (the end of its decode clock, the same edge at which a JL would commit). In the clock after Y the bit is selected from the status flops as they are after edge Y (WTO, index 30, is taken at Y). An op or channel event that changes a status flop at edge X is visible to the JC if and only if X ≤ Y. So a CH op that commits just before the JC (at Y-1, for example `RCV` or `CTL`, channel edge Y) is visible, a unit done at X = Y is visible, and a unit done at X = Y + 1 is not. In the clock after Y the JC issues its target (bit 0) or the next address (bit 1). Cost (`test_jc_cost`): in a stream the next op commits at Y + 2 (JL: Y + 1) and the stream continues; not streaming, at Y + 3 (JL: Y + 2).
 
-**Rs forwarding.** All CH ops read Rs at [8:6] with forwarding (`IN` sample in the same clock, a deferred `IN` write, an `OUTM` refill). This includes the Rs mask of `WAIT`. Rp and Rd are not forwarded (same as other ops).
+**Rs forwarding.** All CH ops read Rs at [8:6] with forwarding (`IN` sample in the same clock, a deferred `IN` write, an `OUTM` refill). This includes the Rs mask of `WAIT`. The forwarded value is taken at the commit and held in the CH stage. Rp and Rd are not forwarded (same as other ops).
 
 **Registers in flight.** No op uses a stale register. If Rp, Rd or a pointer is the target of an `IN` or an `OUTM` refill that has not landed, the op waits in hardware and then uses the new value ([isa.md](isa.md), Register file, Interlock; owner decision 2026-12-20). A forwarded Rs does not wait.
 
-**Fetch.** CH ops keep the stream and hide like `LDI`. WAIT uses the INW stall: it buffers the next word, wakes with hold_n ← 1, and stops the stream. A `PUSH` stall uses the `do_wait` path (2.1).
+**Fetch.** CH ops keep the stream and hide like `LDI`, except `RCV`: it is not prefetched at hold == 2 and takes 2 clocks like JC (in a stream the next op commits at C + 2, else at C + 3; after a `WAIT` wake it costs nothing extra). WAIT uses the INW stall: it buffers the next word, wakes with hold_n ← 1, and stops the stream. A `PUSH` stall uses the `do_wait` path (2.1).
+
+**CH stage.** Every CH op (also `RCV`, the JC channel read and the `WAIT` check) goes through one flop stage between execute and the channels (owner decisions D1 to D5, 2026-12-25). Commit at edge C writes the stage; the channels and the link see only the stage, in clock Q = C + 1, and act at the channel edge Q (section 5). The stage holds one op and is never full: a CH op that commits at C + 1 enters at C + 1 while the old one acts. It runs in Q also when the core is in HALT, `WAIT`, INW or a pend clock. `running` low in Q drops it. So CH ops act in order, and a CH read after a CH write always sees the write.
 
 **Full channel config.** CFGA + CFGB + at most 6 LDI. One CTL starts any set of channels in the same clock.
 
@@ -338,17 +341,19 @@ Status: Host link start, transfers, last toggle, busy, ACK window and quiet time
 
 **Convention** (isa.md SMP): an input change at e0 + 1 ns is in s1 from edge S = e0 + 2. A pad flop that changes at edge P is on the pin at P + t_out.
 
+**Channel edge (Q = commit + 1).** A CH op that commits at edge C acts on the channels and the link at its channel edge Q = C + 1 (CH stage, section 4). In sections 2, 3 and 5 every channel effect of a CH op "at its commit edge" is at Q. Every program-to-channel latency is 1 clock more than before the CH stage.
+
 **Clock-mode edge.** Counted in (S, S+1) when s1(CPIN) ≠ cprev and act = 1 in the same sample. RX samples s1(DPIN) in that cycle. Unit done at X = S + 1. TX: q at S + 1, pad at S + 2. Pin change = 3 to 4 clocks after the pin edge, plus t_in + t_out. Seen width ≥ 1 clock is guaranteed for real high/low ≥ 2 clocks.
 
 **Period RX, SE = 1.** The unit is done at the stop sample: X = S + 1 of the sample at (last data sample + B). This is B later than in phase 1.
 
-**Activation A.** CTL start: A = commit edge. Gate: A = S of the gate edge. TX bit 0 (the peek): q at A + 1, pad at A + 2. The first MODE edge commits the unit at its S + 1 (pop, or UR for an idle unit). PD: the pad follows the TX queue head (push at P: pad at P + 2).
+**Activation A.** CTL start: A = channel edge Q. Gate: A = S of the gate edge. TX bit 0 (the peek): q at A + 1, pad at A + 2. The first MODE edge commits the unit at its S + 1 (pop, or UR for an idle unit). PD: the pad follows the TX queue head (push with channel edge Q: pad at Q + 2).
 
-**Period TX.** SE = 0: bit j on the pad from A+2+B·j to A+2+B·(j+1). SE = 1: start, N bits, stop, each B. A push into idle at P puts the start bit on the pad at P + 2.
+**Period TX.** SE = 0: bit j on the pad from A+2+B·j to A+2+B·(j+1). SE = 1: start, N bits, stop, each B. A push into idle with channel edge Q puts the start bit on the pad at Q + 2.
 
 **Store write.** pv at X. Written at X + 1 + j, j = higher-priority users in that clock (j ≤ 9).
 
-**WAIT.** Condition true from edge X: a buffered non-timed op commits at X + 2; a buffered timed op moves its pad at X + 3; a timeout counts from the WAIT commit. Phase 1 detail: a timeout T ends the wait as a condition true at X = C + T (C = the WAIT commit edge). The woken op commits at hold == 1 and does not issue its successor (the INW wake path), so the op after it commits at X + 5; then one op per 2 clocks (approved 2026-12-19).
+**WAIT.** Condition true from edge X: a buffered non-timed op commits at X + 2; a buffered timed op moves its pad at X + 3; a timeout counts from the WAIT commit. A condition already true at the first check: section 4. Phase 1 detail: a timeout T ends the wait as a condition true at X = C + T (C = the WAIT commit edge). The woken op commits at hold == 1 and does not issue its successor (the INW wake path), so the op after it commits at X + 5; then one op per 2 clocks (approved 2026-12-19).
 
 **SPI target full-duplex ceiling.** P ≥ 4T + t_in + t_out + t_su. High ≥ 2T, low ≥ 2T. P = 6T (10 MHz) is the supported rate. P = 5T (12 MHz) works only when SCK is not late against the other pins. P = 4T will not work. Controller hold on MISO ≥ 3T.
 
@@ -361,7 +366,7 @@ Status: Host link start, transfers, last toggle, busy, ACK window and quiet time
 - **Busy.** If s1(uio6) = 1 after any edge from M through T + 1, the message is not taken and no ACK window opens. The resend starts at the edge after the first s1(uio6) = 0 sample after an edge ≥ T + 2 (so the resend starts at M' ≥ T + 3). That send counts toward the 3-send limit (6.4).
 - **ACK window.** O = T + 1. ACK = s1(uio6) low after edge S - 1 and high after edge S, with S - 1 ≥ O and S ≤ O + W. The ACK is registered at K = S + 1. A pin rise just after e0 gives K = e0 + 3.
 - **Timeout.** No ACK by O + W: the resend starts at O + W + 1, same content and seq. A rise seen at S = O + W is an ACK (it wins). If s1(uio6) is high after O + W with no rise (a legal host cannot do this), the chip waits for a low sample and resends at the next edge; after the 3rd send that high counts as the give-up high.
-- **Quiet time.** `CTL` link load commit at C: link pads change at C + 1, and M ≥ C + W + 1 with the new W. uo[3:0] is undefined until P_1 (no toggle before it).
+- **Quiet time.** `CTL` link load with channel edge Q: link pads change at Q + 1, and M ≥ Q + W + 1 with the new W. uo[3:0] is undefined until P_1 (no toggle before it).
 
 **I2C target (2.2).** Built (I6). e0 = the pin edge (input change at e0 + 1 ns), so S = e0 + 2. Measured in `test_i2ct.py`. h = the edge where hs ← 1.
 
@@ -375,9 +380,9 @@ Status: Host link start, transfers, last toggle, busy, ACK window and quiet time
 | Release, edge ch0 drives | hs ← 0 after 15 samples with s1(DPIN) = q: U + 18 when SDA changes (no rise time), U + 15 when SDA is already at q. At the latest U + 128 |
 | Store full, no room | NACK (q ← 1, s ← IDLE) at h + 2^E - 1 + 4,096. hs ← 0 4 clocks later. A store write W at that edge wins: U = W + 1, ACK |
 | Store write W while the ACK waits | U = max(W + 1, e0 + 3 + 2^E) |
-| `CTL` stop at C during a hold | hs ← 0 at C, SCL pad released at C + 1, no ACK, the byte in pv is dropped |
+| `CTL` stop with channel edge Q during a hold | hs ← 0 at Q, SCL pad released at Q + 1, no ACK, the byte in pv is dropped |
 | Read: address ACK rise, controller ACK rise | Bank read request at e0 + 3. Data lands 2 clocks after the grant. U of bit 7 = max(e0(fall) + 3 + 2^E, landed + 1) |
-| `PUSH` to ch0 at commit edge P | Fill copy in flops at P, txstore write in the clock after P |
+| `PUSH` to ch0 with channel edge Q | Fill copy in flops at Q, txstore write in the clock after Q |
 | Reset | SDA and SCL oe = 0 at once (asynchronous pad flop clear) |
 
 Bus timing at the pins (I16, E = 4, open-drain bench with rise time ceil(t_r / T) on SDA and SCL, falls at once; monitor on every SCL edge; T = 16.67 ns):

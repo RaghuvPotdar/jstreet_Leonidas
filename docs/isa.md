@@ -208,7 +208,7 @@ Listen on `pin1` of `Rp`. Never drives, never sets `oe`. Shift `Rs ← {bit, Rs[
 
 `INW` issued at `S`, edge seen at `D` (`INW` stops the stream, so this is not streaming): the next timed op starts at `D+2` (`Rd≤2`). A non-timed op after `INW` hides only if its word arrives by `D`: with `D ≥ S+2`, `Rd=3` hides it; with `D = S+1`, `Rd≥4` is needed.
 
-`Rs` is read at issue and written at the sample. An op that reads `Rs` before that waits (Interlock). Do not write `Rs` with a hidden op between (`LDI`, `LD`, `RCV`): the sample lands later and wins. If a hidden op writes the RF on the sample clock, the sample lands one clock later (`IN` with `Rd` 2–3 and a hidden op after it).
+`Rs` is read at issue and written at the sample. An op that reads `Rs` before that waits (Interlock). Do not write `Rs` with a hidden op between (`LDI`, `LD`): the sample lands later and wins. `RCV` writes the RF in the clock after its commit (CH stage, [channels.md](channels.md) section 4): it takes 2 clocks, like `JC`. A hidden `RCV` into `Rs` writes after the sample, so the `RCV` byte wins (`IN` with `Rd` 2–3, `test_chs_rcv_after_in_sample`). If another hidden op writes the RF on the sample clock, the sample lands one clock later (`IN` with `Rd` 2–3 and a hidden op after it); this does not apply to `RCV`, which writes in the clock after its commit.
 
 UART RX: `INW` on the start edge with `Rd = bit`, then eight `IN …, bit` (`asm/examples/uart_rx_echo.asm`). Manchester RX: `INW` with `Rd` ≈ ¾ bit, looped. Each mid-bit edge re-locks, so sender clock error does not accumulate (`asm/examples/eth_10t_rx_echo.asm`).
 

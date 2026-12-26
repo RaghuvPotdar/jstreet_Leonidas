@@ -507,7 +507,7 @@ module chan #(
         end
         if (ctl && ctl_v[3])
           tr_n = 5'd0;                   // fill <- 0
-        if (push) begin                  // R26a: copy at the commit edge, txstore write in the next clock
+        if (push) begin                  // R26a: copy at the channel edge Q, txstore write in the next clock
           tr_n = tr + 5'd1;              // fill wraps
           f_n[0] = push_d;
           fw_n = 1'b1;

@@ -201,16 +201,17 @@ An input change just after clock edge e0 is seen at S = e0 + 2.
 |---|---|
 | RX unit done | X = S + 1 of its last sampling edge |
 | Store write | X + 1 + j, j = higher-priority users of the port in that clock (j ≤ 8) |
-| `WAIT` wake on an event at X | buffered non-timed op commits at X + 2; timed op moves its pad at X + 3; the op after the woken one at X + 5 |
+| `WAIT` wake on an event at X | buffered non-timed op commits at X + 2; timed op moves its pad at X + 3; the op after the woken one at X + 5. Condition true at the first check (clock after the commit C): next op at C + 2, the op after at C + 4; `WAIT` hidden in a `PSET` hold: C + 2 and C + 4 (Rd 4), C + 4 and C + 6 (Rd 5), C + 2 and C + 5 (Rd 6 to 9) |
+| CH stage | a CH op that commits at C acts on the channels at Q = C + 1; `RCV` takes 2 clocks (Rn written at Q) |
 | TX after a clock edge | q at S + 1, pad at S + 2: 3 to 4 clocks after the pin edge |
-| `JC` | 1 clock more than `JL`. Sees events at X ≤ Y - 1, Y = its commit edge |
+| `JC` | 1 clock more than `JL`. Sees events at X ≤ Y, Y = its commit edge (reads the channel bit in its second clock) |
 | No slot loss | each RX unit takes at least 9 clocks (8 channels + 1 host read) |
 | UART sampling | B clocks per bit, samples mid-bit, relocks on every data edge. Last data bit is sampled 8.5 bit times after the start edge |
 | UART clock error | \|Δf/f\| x M x B + 1 < B/2, M = bits since the last edge. About ±3.9% at B = 8 |
 | UART lowest rate | B ≤ 256: 234 kbaud |
 | SPI target, full duplex | 10 MHz (6T) is the promise. 12 MHz (5T) passed the bench only when SCK was not late. 15 MHz (4T) fails |
 | SPI target, shared MISO | CS low at least about 5 clocks before the first sampling edge |
-| SPI target, reply from the core in the next byte (`FB`) | SCK high of the last bit ≥ 9 clocks, SCK low ≥ 5 clocks: about 4 MHz |
+| SPI target, reply from the core in the next byte (`FB`) | SCK high of the last bit ≥ 10 clocks, SCK low ≥ 5 clocks: about 4 MHz |
 | SPI controller | B ≥ 3: 10 MHz. SCK must be on a uio pin |
 
 The 12 MHz point is not a proven ceiling. After the GDS build shows the timing room, try to remove one output flop (2 to 3 clocks instead of 3 to 4).
