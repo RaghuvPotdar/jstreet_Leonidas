@@ -36,7 +36,7 @@ module chan #(
     input  wire        pbusy,     // a refill read takes the txstore port in this clock
     input  wire [15:0] rdat,      // txstore dout: the read granted at the last edge
     input  wire        len,       // push link enabled (R21: I2C write bytes skip the store when 0)
-    output logic       rreq,      // refill read request, from flops
+    output logic       rreq,      // refill read request, from flops (ch0: from one flop)
     output logic       twr,       // the push of this clock is written to txstore
     output logic       stl,       // stall_c: from flops only (2.1, used by U8)
     output logic [4:0] ta,        // txstore entry: read pointer (rreq) or write pointer
@@ -120,6 +120,7 @@ module chan #(
   logic [1:0]  ff_n;
   logic [5:0]  sc_n;
   logic [4:0]  tr_n;
+  logic        rreq_q, rreq_n, rreq_c;  // ch0 (I2C_EN): rreq from a flop, setup timing into the refill select (chans)
 
   logic        din, cin, gin, act, rise, fall, medge, oedge, dedge;
   logic [15:0] bt;         // B, 1..32768
@@ -184,7 +185,8 @@ module chan #(
   assign upt   = u && !wr8w && !bnr && t >= hm;             // update point U (R5)
   assign tmo   = u && wr8w && t == hm + 15'd4096 && !qwr;   // R1 timeout; a store write in this clock wins
   assign wcm   = i2c && !(ev1 || sst || ssp) && s == S_WR && k == 5'd8 && rise && !pv && !fF;
-  assign rreq  = i2c ? br : sc != 6'd0 && {1'b0, ff} + {2'b0, rif} < 3'd2;
+  assign rreq_c = i2c ? br : sc != 6'd0 && {1'b0, ff} + {2'b0, rif} < 3'd2;
+  assign rreq  = I2C_EN ? rreq_q : rreq_c;  // ch1..ch7 meet timing without the flop (+174 cells each)
   // I2C: the PUSH copy goes to entry tr - 1 (fill already counted), else bank read / write of register P (R26a).
   assign ta    = i2c ? (fw ? tr - 5'd1 : P[5:1]) : rreq ? tr : tr + sc[4:0];
   // A TX queue flush or CFG at this edge (2.1): count = 0, reads granted at edges <= C are discarded.
@@ -598,6 +600,7 @@ module chan #(
       P_n = 6'd0;                        // R20g
     end
     br_n = s_n == S_RD && (brs || (br && !rgnt));  // a request ends with its grant or when the read ends
+    rreq_n = (I2C_EN && i2c_n) ? br_n : sc_n != 6'd0 && {1'b0, ff_n} + {2'b0, rif_n} < 3'd2;  // last: after every override
   end
 
   always_ff @(posedge clk or negedge rst_n) begin
@@ -614,7 +617,7 @@ module chan #(
       for (int i = 0; i < 2; i++) f[i] <= 16'h0;
       fr <= 1'b0; ff <= 2'd0; sc <= 6'd0; tr <= 5'd0; rif <= 1'b0;
       i2c_q <= 1'b0; hs <= 1'b0; s <= S_IDLE; u <= 1'b0; fF <= 1'b0; d2 <= 1'b0; d3 <= 1'b0; c2 <= 1'b0; c3 <= 1'b0;
-      P <= 6'd0; bw <= 1'b0; br <= 1'b0; fw <= 1'b0;
+      P <= 6'd0; bw <= 1'b0; br <= 1'b0; fw <= 1'b0; rreq_q <= 1'b0;
     end else if (!running) begin
       // Channels are cleared while the core is not running.
       dir <= 1'b0; dpin <= 4'd0; mode <= 2'b00; cpin <= 4'd0; b <= 8'h00; e <= 3'd0;
@@ -628,7 +631,7 @@ module chan #(
       for (int i = 0; i < 2; i++) f[i] <= 16'h0;
       fr <= 1'b0; ff <= 2'd0; sc <= 6'd0; tr <= 5'd0; rif <= 1'b0;
       i2c_q <= 1'b0; hs <= 1'b0; s <= S_IDLE; u <= 1'b0; fF <= 1'b0; d2 <= 1'b0; d3 <= 1'b0; c2 <= 1'b0; c3 <= 1'b0;
-      P <= 6'd0; bw <= 1'b0; br <= 1'b0; fw <= 1'b0;
+      P <= 6'd0; bw <= 1'b0; br <= 1'b0; fw <= 1'b0; rreq_q <= 1'b0;
     end else begin
       dir <= dir_n; dpin <= dpin_n; mode <= mode_n; cpin <= cpin_n; b <= b_n; e <= e_n;
       se <= se_n; il <= il_n; ge <= ge_n; gpol <= gpol_n; gpin <= gpin_n;
@@ -641,9 +644,15 @@ module chan #(
       for (int i = 0; i < 2; i++) f[i] <= f_n[i];
       fr <= fr_n; ff <= ff_n; sc <= sc_n; tr <= tr_n; rif <= rif_n;
       i2c_q <= i2c_n; hs <= hs_n; s <= s_n; u <= u_n; fF <= fF_n; d2 <= dprev; d3 <= d2; c2 <= cprev; c3 <= c2;
-      P <= P_n; bw <= bw_n; br <= br_n; fw <= fw_n;
+      P <= P_n; bw <= bw_n; br <= br_n; fw <= fw_n; rreq_q <= rreq_n;
     end
   end
+
+`ifdef SIM
+  // ch0: rreq_q must equal the comb equation of the current flops at every clock.
+  always @(negedge clk) if (I2C_EN && rst_n && rreq_q !== rreq_c)
+    $fatal(1, "chan: rreq_q=%b != rreq_c=%b at %0t", rreq_q, rreq_c, $time);
+`endif
 
   wire _unused = &{1'b0, rs, rv, vs[7:5], ctl_v[7:6], vp[4], len, 1'b0};  // c and reserved bits: decoded in chans; vp[4], len: I2C_EN only
 
