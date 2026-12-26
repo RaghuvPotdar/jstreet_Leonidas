@@ -29,6 +29,16 @@ No MISO. Duplex needs `IN` (not silicon).
 - Writes `0xB1` to the 7-bit address `0x50`. On each ACK slot, `JL` polls SCL for clock stretching and branches on SDA. A NACK takes the STOP path.
 - The short holds match the cocotb fixture. It checks START, the transmitted bytes, clock stretching, the ACK slots, and STOP. A second case NACKs the address and checks that the controller stops before sending the data byte. For a slow bench test with a physical target, start with a 1 MHz core clock.
 
+## I2C controller on channels: `asm/examples/ch_i2c_write.asm`, `ch_i2c_read.asm`
+
+- SDA `uio[2]`, SCL `uio[3]`, external pull-ups. ch2 makes the SCL pulses and waits while a target holds SCL low (WL, [channels.md](channels.md) section 2), ch1 sends 9-bit units on SDA, ch0 receives them. The core does START, STOP and the ACK decision; it is free while the 9 pulses of a byte run.
+- `ch_i2c_write.asm`: address `0x50`, data `0xB1`, `0x3E`, STOP. A NACK of the address or of a byte goes to STOP at once.
+- `ch_i2c_read.asm`: 2 bytes (ACK, NACK), repeated START, 1 byte (NACK), STOP. Each received unit goes out on a UART, `uo[4]`, 115,200 baud: start, ACK bit, byte LSB first, stop (9 data bits).
+- SCL held low by the bus: after 65,536 clocks (`WAIT` timeout) the program releases both lines and halts. SDA or SCL low before START: it halts and drives nothing. SDA stuck low during a transfer reads as an ACK ([channels.md](channels.md) section 1).
+- Speed: `BM`, `BE`, `T` in the file. 100 kHz: 75, 0x44, 150. 400 kHz: 79, 0x04, 40. Measured in the cocotb model (`test_i2c_ch.py`) at 60 MHz: 90.5 to 99.5 kHz and 335 to 373 kHz, for the maximum rise time and for none. The bus times are in [channels.md](channels.md) section 5.
+- Known limit: SDA changes about 4 clocks (67 ns) after the SCL fall, so the SCL fall must be fast ([channels.md](channels.md) section 1).
+- `i2c_write.asm` and `i2c_read.asm` do the same job with the core driving SCL.
+
 ## I2C target with a register bank: `asm/examples/i2c_target_burst.asm`, `i2c_target_rt.asm`
 
 - ch0 is the I2C target in hardware ([channels.md](channels.md) section 2.2). Address `0x50`, SDA `uio[2]`, SCL `uio[3]`, external pull-ups. The core sets it up, fills the 64-register bank with `PUSH` and does not poll the bus.

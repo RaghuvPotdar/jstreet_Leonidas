@@ -2259,7 +2259,7 @@ async def test_period_rx_se0_no_edges(dut):
 # ------------------------------------------------------------------ interlock (docs/isa.md, Register file)
 
 ARCH = "uo_q uio_q oe_q halted wto wt_on wt_mp wt_ms wt_tp wt_ts".split()  # RX/host-read state removed (U9)
-CH_ARCH = "run dir dpin cpin gpin ge gpol b nm1 msb mode se il od nb pd rs rv fb fc".split()
+CH_ARCH = "run dir dpin cpin gpin ge gpol b nm1 msb mode se il od nb pd wl rv fb fc".split()
 
 
 def raw(word):
@@ -4807,3 +4807,206 @@ async def test_chs_rcv_reads_at_q(dut):
         assert got == want, f"{tag}: R5, R4, uv, L = {got}, want {want}"
         mon.stop()
         pads.stop()
+
+
+# ------------------------------------------------------------------ WL: wait for line (section 2)
+
+WL_P = 10  # uio2, open drain with a pull-up
+
+
+def wl_wave(a, il, bits, b, low, hi, wl=True, before=None):
+    """Pad level (1 = released) per edge a + 1 .. hi from the WL rule, and the edge where the last bit
+    ends (q). Bit j is in q from edge x, on the pad from x + 1. It ends after b clocks; with WL a clock
+    (e, e+1) of a released bit counts only if s1 = 1, s1(e) = bus after edge e - 2 (section 5).
+    low(e): the bench holds the line low after edge e. before: pad level up to edge a (default il)."""
+    before = il if before is None else before
+    pad, x = {a + 1: il}, a + 1
+    for bit in bits:
+        n, e = 0, x
+        while n < b and e <= hi:
+            pad[e + 1] = bit
+            n += 1 if not wl or not bit else pad.get(e - 2, before) and not low(e - 2)
+            e += 1
+        x = e
+    return lambda e: pad.get(e, il), x
+
+
+def wl_frames(words, n, il):
+    """Bits on the line for SE = 1 units, LSB first."""
+    return sum(([1 - il] + send_order(w, n, 0) + [il] for w in words), [])
+
+
+async def wl_hold(dut, pads, mon, a, holds, end):
+    """Hold the line low from edge a + x to a + y for each (x, y) in holds; run to edge a + end."""
+    while mon.e < a + end:
+        off = mon.e - a
+        lo = any(x <= off < y for x, y in holds)
+        pads.drive(target=0xFF & ~(lo << (WL_P - 8)))
+        await tick(dut)
+
+
+async def wl_run(dut, holds, end, words, n=8, b=8, e=0, se=1, il=0, wl=1, c=2, tail=""):
+    """Period TX, OD, on uio2: push words[0], start, tail, HALT, with the line held low in holds
+    (IL = 0: the core holds the line low before the start, as the I2C listings do)
+    (offsets from A, the activation). Compare every pad edge with wl_wave. Returns (falls, releases) - A."""
+    src = (cfg_e(c, WL_P, e, b=b, nm1=n - 1, mode=0, dir=1, il=il, se=se, od=1, wl=wl) + push_src(c, words[0], 2)
+           + ("" if il else "    LDI  R1, 0xAA\n    LDI  R2, 4\n    PSET R1, 0, R2\n") + ctl_src(1 << c, START) + tail + "    HALT\n")
+    h = chan(dut, c)
+    pads, mon = await boot(dut, src, {"E": lambda: sig(h, "ty") >> 1 & 1}, od=1 << (WL_P - 8))
+    a = (await until_commit(dut, mon, is_ch(3), settle=0))[0] + 1
+    await wl_hold(dut, pads, mon, a, holds, end)
+    mon.stop()
+    pads.stop()
+    bits = wl_frames(words, n, il) if se else send_order(words[0], n, 0)
+    want, last = wl_wave(a, il, bits, b << e, lambda x: any(p <= x - a < q for p, q in holds), a + end, wl)
+    tag = f"ch{c} B={b << e} SE={se} IL={il} WL={wl} holds={holds}"
+    assert last < a + end, f"fixture: {tag}: the run ends before the last bit"
+    bad = [(x - a, 1 - mon.oe(x, WL_P), want(x)) for x in range(a + 1, a + end) if (1 - mon.oe(x, WL_P)) != want(x)]
+    assert not bad, f"{tag}: (edge - A, released, want) {bad[:6]}"
+    assert mon.rises("E", after=a + 1) == [last], f"{tag}: E at {mon.rises('E', after=a + 1)}, want the end of the last bit {last}"
+    ch = mon.changes(lambda x: mon.oe(x, WL_P), after=a + 2)
+    return [x - a for x in ch if mon.oe(x, WL_P)], [x - a for x in ch if not mon.oe(x, WL_P)]
+
+
+@cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
+async def test_wl_bit_time(dut):
+    """WL = 1: a released bit after a low bit is high at the pin for B + 3 clocks, a low bit is B clocks.
+    WL = 0: B and B. All 8 channels, B = 4 to 316, SE 0 and 1. A second released bit in a row is B clocks."""
+    for c, (b, e) in enumerate(((4, 0), (5, 0), (8, 0), (79, 0), (3, 1), (75, 2), (30, 0), (17, 0))):
+        bb = b << e
+        for wl in (0, 1):
+            fa, re = await wl_run(dut, [], 11 * bb + 40, [0x55AA], n=8, b=b, e=e, wl=wl, c=c)
+            # start 1, 0xAA LSB first 0 1 0 1 0 1 0 1, stop 0: five pulses.
+            p = 2 * bb + 3 * wl
+            assert re == [2 + j * p for j in range(5)], f"ch{c} B={bb} WL={wl}: releases {re}"
+            assert fa == [2 + bb + 3 * wl + j * p for j in range(5)], f"ch{c} B={bb} WL={wl}: falls {fa}"
+        fa, re = await wl_run(dut, [], 8 * bb + 60, [0xCC], b=b, e=e, se=0, il=1, c=c)
+        # 0 0 1 1 0 0 1 1, then released.
+        assert (fa, re) == ([2, 2 + 4 * bb + 3], [2 + 2 * bb, 2 + 6 * bb + 3]), f"ch{c} B={bb}: 0xCC falls {fa} releases {re}"
+
+
+@cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
+async def test_wl_stretch(dut):
+    """The line is held low: in the first pulse (also from before the start), mid unit, in the last pulse
+    (the ACK bit of the I2C clock unit 0xAAAA), two holds in one unit. The bit ends B + 3 clocks after the
+    line goes high at the pin; E stays 0 up to the end of the stop bit. A PUSH in the wait: the next unit
+    follows as usual. WL = 0: the holds change nothing."""
+    b, p = 12, 2 * 12 + 3
+    r = [2 + j * p for j in range(9)]  # releases without a hold
+    for wl in (1, 0):
+        for holds, k, y in (([(0, 60)], 0, 60), ([(r[4] - 5, r[4] + 40)], 4, r[4] + 40),
+                            ([(r[8] - 12, r[8] + 1)], 8, r[8] + 1), ([(r[3] - 1, r[3])], 3, r[3])):
+            fa, re = await wl_run(dut, holds, 18 * p + 200, [0xAAAA], n=16, b=b, wl=wl)
+            if wl:
+                assert len(fa) == 9 and fa[k] == y + b + 3, f"{holds}: fall {k} at {fa[k]}, want {y} + B + 3"
+        await wl_run(dut, [(1, 90), (300, 333), (420, 431)], 900, [0xAAAA, 0x6B35], n=16, b=b, wl=wl, tail=push_src(2, 0x6B35, 2))
+
+
+@cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
+async def test_wl_low_again(dut):
+    """The line is pulled low again in the same released bit for 5 clocks: the timer stops again, the fall
+    is 5 clocks later. This holds up to the last clock of the bit (seen at the pin B - 1 clocks after
+    the release). One clock later the bit has ended: no change."""
+    b, r = 12, 2
+    for x in range(r, r + b + 2):
+        fa, _ = await wl_run(dut, [(x, x + 5)], 200, [0x0A], n=4, b=b)
+        want = r + b + 3 + (5 if x <= r + b - 1 else 0)
+        assert fa[0] == want, f"low again at release + {x - r}: fall {fa[0]}, want {want}"
+    fa, _ = await wl_run(dut, [(4, 6), (8, 20), (21, 22)], 200, [0x0A], n=4, b=b)
+    assert fa[0] == r + b + 3 + 2 + 12 + 1, f"three pulls in one bit: fall {fa[0]}"
+
+
+@cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
+async def test_wl_end_wait(dut):
+    """Events in the wait end it as today. CTL stop: DPIN free at Q + 1. CTL start: the unit is dropped, the
+    next unit starts at once (first bit at Q + 2, B counts from the line high). CFGA, CFGB: stop and clear
+    (E = 1). running low: the channel is cleared. Also with the line going high near Q."""
+    c, b, w1, w2 = 2, 8, 0x5, 0xB
+    kw = dict(b=b, nm1=3, mode=0, dir=1, il=0, se=1, od=1, wl=1)
+    cfg = cfg_src(c, WL_P, **kw).splitlines(True)
+    ops = {"stop": ctl_src(4, STOP), "start": ctl_src(4, START), "cfga": "".join(cfg[1:5]), "cfgb": "".join(cfg[5:])}
+    h = chan(dut, c)
+    probes = {n: (lambda n: lambda: sig(h, n))(n) for n in ("run", "q", "fc", "t", "wl")}
+    probes["E"] = lambda: sig(h, "ty") >> 1 & 1
+    for op, code in list(ops.items()) + [("running", "")]:
+        fn = {"cfga": 0, "cfgb": 1}.get(op, 3)
+        for rel in (None, -3, -2, -1, 0, 1) if op != "running" else (None,):
+            src = (cfg_src(c, WL_P, **kw) + push_src(c, w1, 1) + push_src(c, w2, 1) + ctl_src(4, START)
+                   + DELAY.format(l="d") + code + "    HALT\n")
+            tag = f"{op}, line high at Q + {rel}"
+            for q in (None, 0):  # first run: find Q
+                pads, mon = await boot(dut, src, probes, od=1 << (WL_P - 8))
+                a = (await until_commit(dut, mon, is_ch(3), settle=0))[0] + 1
+                if q is None and op != "running":
+                    await until_commit(dut, mon, lambda w: w == 0x4000)
+                    q0 = mon.chq(is_ch(fn))[-1]
+                    mon.stop()
+                    pads.stop()
+                    continue
+                if op == "running":
+                    q0 = a + 60
+                    if q is None:
+                        mon.stop()
+                        pads.stop()
+                        continue
+                up = q0 - a + rel if rel is not None else 10 ** 6
+                if op == "running":
+                    pads.drive(target=0xFF & ~(1 << (WL_P - 8)))
+                    await lk(dut, mon, at=q0 - 1, running=0)
+                await wl_hold(dut, pads, mon, a, [(0, up)], q0 - a + (120 if rel is not None else 30))
+                mon.stop()
+                pads.stop()
+            x = mon.rows[q0 - 1]
+            assert (x["run"], x["q"], x["E"], x["fc"]) == (1, 1, 0, 1), f"fixture: {tag}: not in the wait at Q - 1: {x}"
+            assert all(mon.oe(j, WL_P) == 0 for j in range(a + 2, q0 + 1)), f"{tag}: the pad changed in the wait"
+            y = mon.rows[q0]
+            if op == "start":
+                want, _ = wl_wave(q0, 0, wl_frames([w2], 4, 0), b, lambda e: rel is None or e < q0 + rel, len(mon.rows),
+                                  before=1)
+                bad = [(j - q0, mon.oe(j, WL_P)) for j in range(q0 + 1, len(mon.rows)) if (1 - mon.oe(j, WL_P)) != want(j)]
+                assert not bad, f"{tag}: (edge - Q, oe) {bad[:6]} differ from unit 2 started at Q"
+            else:
+                assert all(mon.oe(j, WL_P) == 0 for j in range(q0 + 1, len(mon.rows))), f"{tag}: the pad is driven after Q"
+                assert (y["run"], y["E"], y["fc"]) == ((0, 0, 1) if op == "stop" else (0, 1, 0)), f"{tag}: state at Q {y}"
+                assert op != "running" or y["wl"] == 0, "running low does not clear WL"
+
+
+@cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
+async def test_wl_ignored(dut):
+    """WL = 1 changes nothing in every other mode: the pads and the RX state are the same at every edge as
+    with WL = 0. Period TX with OD = 0 on uio (the pin reads 0 for 2 clocks after each rise), OD = 1 on
+    uo with the ui pin of the same number low, clock mode TX with OD and the line held low, period RX
+    (SE 0 and 1) and clock mode RX with OD = 1, IL = 1 and data."""
+    c, up = 5, 1 << (WL_P - 8)
+    tx = dict(b=6, nm1=7, mode=0, dir=1, il=1, se=1)
+    cases = {"OD = 0": (cfg_src, dict(dpin=WL_P, **tx), 0), "uo": (cfg_src, dict(dpin=2, od=1, **tx), 0),
+             "uo SE = 0": (cfg_src, dict(dpin=2, od=1, **{**tx, "se": 0}), 0),
+             "clock TX": (cfg_src, dict(dpin=WL_P, cpin=SCK, mode=1, dir=1, il=1, nm1=7, od=1), up),
+             "clock RX": (cfg_src, dict(dpin=WL_P, cpin=SCK, mode=2, il=1, nm1=4, od=1), 0),
+             "period RX SE": (cfg_src, dict(dpin=WL_P, b=8, mode=0, se=1, il=1, nm1=4, od=1), 0),
+             "period RX": (cfg_src, dict(dpin=WL_P, b=8, mode=0, il=1, nm1=4, od=1), 0)}
+    for name, (f, kw, od) in cases.items():
+        trace = []
+        for wl in (0, 1):
+            src = f(c, wl=wl, **kw) + push_src(c, 0x96, 1) + push_src(c, 0x35, 1) + ctl_src(1 << c, START) + "    HALT\n"
+            rx = not kw.get("dir")
+            host = 1 << (SCK - 8) | (up if rx else 0)
+            pads, mon = await boot(dut, src, {**rx_probes(dut, c), "q": lambda: sig(chan(dut, c), "q")}, host_oe=host,
+                                   host_val=up if rx else 0, od=od)
+            a = (await until_commit(dut, mon, is_ch(3), settle=1))[0] + 1
+            for j, v in enumerate(pattern(24, 11)):
+                if rx:
+                    set_uio(pads, WL_P, v)
+                else:
+                    pads.drive(target=0xFF & ~(up * v))
+                await tick(dut, 3)
+                set_uio(pads, SCK, j & 1)
+                await tick(dut, 5)
+            await tick(dut, 20)
+            assert sig(chan(dut, c), "wl") == wl, f"fixture: {name}: WL is not {wl}"
+            trace.append([(r["uo"], r["uio"], r["oe"], r["pv"], r["uv"], r["k"], r["slot0"], r["q"]) for r in mon.rows[a:]])
+            mon.stop()
+            pads.stop()
+        assert len(set(trace[0])) > 3, f"fixture: {name}: no activity"
+        d = [i for i, (x, y) in enumerate(zip(*trace)) if x != y]
+        assert not d, f"{name}: WL = 1 differs from WL = 0 at A + {d[:5]}: {trace[0][d[0]]} {trace[1][d[0]]}"

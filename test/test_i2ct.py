@@ -19,7 +19,7 @@ PROBES = ("qfull", "s", "k", "u", "hs", "pv", "q", "t", "wcm", "sh", "qwr", "ls"
           "P", "bw", "br", "rif", "tr", "rreq", "twr", "push", "fw")
 
 
-def src(e=0, nf=7, link=True, tail="", ge=False):
+def src(e=0, nf=7, link=True, tail="", ge=False, wl=0):
     """CFGA ch0 SDA/SCL/address, CFGB I2C mode (Rp[4] = 1, N field nf, E), CTL start (+ link on).
     ge: GE = 1, GPIN = uio4 (12), GPOL = 0 (act while uio4 = 0). R0 = 1 (ch0 mask) after it."""
     return f"""
@@ -29,7 +29,7 @@ def src(e=0, nf=7, link=True, tail="", ge=False):
     CFGA R1, R2, R3
     LDI  R2, 0
     LDI  R1, {0x10 | nf}
-    LDI  R3, {e << 5}
+    LDI  R3, {e << 5 | wl << 2}
     CFGB R1, R2, R3
     LDI  R0, 1
     LDI  R1, {0x41 if link else 0x01}
@@ -177,13 +177,13 @@ class BusMon:
                 f"min chip t_HD;DAT {self.hd} clk ({ns(self.hd)} ns)")
 
 
-async def bench(dut, e=0, nf=7, link=True, tail="", busy=False, low=20, high=20, hold=None, ge=False, rise=0):
+async def bench(dut, e=0, nf=7, link=True, tail="", busy=False, low=20, high=20, hold=None, ge=False, rise=0, wl=0):
     h = chan(dut, 0)
     probes = {n: (lambda n: lambda: sig(h, n))(n) for n in PROBES}
     probes["lk_rd"] = lambda: int(dut.DUT.datapath.chans.lk_rd.value)
     probes["qc"] = lambda: int(dut.DUT.datapath.chans.qc.value) & 0x3F
     host = 1 << 6 if link else 0
-    pads, mon = await boot(dut, src(e, nf, link, tail, ge), probes, host_oe=host, host_val=host, od=rx.I2C_OD)
+    pads, mon = await boot(dut, src(e, nf, link, tail, ge, wl), probes, host_oe=host, host_val=host, od=rx.I2C_OD)
     if rise:  # R16: swap in the rise-time pads after the load (the bus is idle, both lines high)
         pads.stop()
         pads = RisePads(dut, rx.I2C_OD, rise)
@@ -1830,3 +1830,21 @@ async def test_t2_ch3_push_in_ch0_port_clock(dut):
         if seen_bw:
             break
     assert seen_bw, "fixture: no PUSH 3 in a bank write clock"
+
+
+@cocotb.test(skip=GL)
+async def test_wl_ignored(dut):
+    """CFGB Rd[2] (WL, docs/channels.md section 2) has no effect on ch0 in I2C target mode: a write, a
+    combined read and the SCL holds are the same at every edge, pads and state, with WL = 0 and 1."""
+    trace = []
+    for wl in (0, 1):
+        pads, mon, hl, tasks, ctl = await bench(dut, e=2, tail=fill_src(WORDS[:4]), wl=wl)
+        await halted(dut, mon)
+        assert sig(chan(dut, 0), "wl") == wl, "fixture: WL"
+        w = await write(ctl, ADDR, [0x02, 0x5A, 0xC3])
+        acks, v = await read(ctl, 3, ptr=0x01)
+        assert w == (0, [0] * 3) and v[1:] == [0x5A, 0xC3] and ctl.stretched > 0, f"fixture: WL={wl}: {w} {acks} {v}"
+        trace.append([(r["uio"], r["oe"], r["uin"], r["s"], r["k"], r["hs"], r["q"], r["t"]) for r in mon.rows])
+        done(tasks)
+    d = [i for i, (x, y) in enumerate(zip(*trace)) if x != y]
+    assert not d and len(trace[0]) == len(trace[1]), f"WL = 1 differs from WL = 0 at edges {d[:5]}"

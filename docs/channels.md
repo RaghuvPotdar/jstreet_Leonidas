@@ -50,6 +50,17 @@ Whose problem: **chip** = this design. **protocol** = the bus standard. **host**
 | A glitch on a clock pin | Each seen edge counts. No filter. | user / board | Clean the clock. |
 | An edge in the same clock as the gate going inactive | Not counted (same s1 sample). | protocol | A compliant CS changes away from SCK edges. |
 | Core-made reply: the first byte of a frame is the reply to the last byte of the frame before (`ch_spi_fb_reply.asm`) | The core also queues a reply to the last byte of a frame. No clock edge is left to send it, so it stays in the TX queue. | user | If this is not wanted: while CS is high, and after that last `PUSH`, flush the TX channel (`CTL` Rs[3]) and `PUSH` the first byte again. |
+| I2C controller on channels: SDA changes 50 to 70 ns after our SCL falls | ch1 launches on the SCL edge it sees at the pin: 3 to 4 clocks. I2C asks a device for 300 ns inside, to bridge the SCL fall time. | chip | **Rule:** the SCL fall must be fast (short lines, low capacitance). Later item: launch delay. |
+| I2C controller on channels: 400 kHz mode runs below 400 kHz | SCL low must be ≥ 1.3 µs, and the high time counts from the high level at the pin. | user | Accept: 400 kHz is a maximum. Measured speeds: section 5. |
+| I2C controller on channels: 3 channels per bus | Clock, data out, data in. | chip | Accept. 5 channels are left. |
+| I2C controller on channels: more than one controller on the bus: will not work | No arbitration. The listings check only that both lines are high just before START. | chip | Out of scope (I10). |
+| I2C controller on channels: a received unit is 9 bits, {byte, ACK} | The byte is split over `RCV` b = 0 and b = 1. With NB = 0 the host gets 2 bytes per unit. | chip | The core or the host shifts it by 1. |
+| I2C controller on channels: SCL stuck low at STOP or at a repeated START: the listings wait forever | There the core polls SCL with `JL`. The `WAIT` timeout covers only the 9 pulses of a byte. | user | Add a poll counter if the bus can lock up there. |
+| I2C controller on channels: SDA that gets stuck low during a transfer reads as an ACK. The written data is lost and the program does not see it | An ACK is SDA = 0; the 9th bit cannot tell a target from a stuck line. The listings check SDA and SCL only before each START. | protocol / user | **Rule:** before START, check that both lines read high; if not, do not start. Check the SDA level again after STOP, or read important data back. |
+| I2C controller on channels: SDA can stay low after the `WAIT` timeout | The chip releases both lines, but a target that was sending a 0 bit waits for more SCL pulses and holds SDA. The next run of a listing then halts before START. | protocol / user | Bus recovery: up to 9 SCL pulses with SDA released, then STOP. The listings do not do this. |
+| I2C controller on channels: a short SCL high pulse can come out at the `WAIT` timeout | The target lets go of SCL just before the program stops the channels (down to 2 clocks seen in simulation). The transfer is already given up. | user | Free the bus (up to 9 SCL pulses, then STOP) before the next START. |
+| I2C controller on channels, B = 79: only 17 ns of SCL low margin | SCL low is 1,317 ns with an instant fall, the minimum is 1,300 ns. The SCL fall time makes the low time at the pin shorter. | board / user | **Rule:** add the SCL fall time to the low time: raise B by 1 for each 17 ns. |
+| WL = 1 and a line that never goes high | The bit does not end. The channel waits forever. | user | `WAIT` type E with a timeout, then `CTL` stop. |
 | Only ch0 can stretch SCL, and only in I2C target mode (2.2). Other channels never hold another pin. | Owner decision: one target. | chip | Accept. The core stretches with `PSET` for other cases. |
 | I2C target: SDA or SCL on `ui_in` or `uo`: will not work | ch0 drives SDA and SCL open drain (pad 0, oe toggles). `ui_in` cannot drive. `uo` cannot tri-state. | user | **Rule:** DPIN (SDA) and CPIN (SCL) on uio (8..15), not uio[7:6] while the link is on (the link wins the pad). The board must have pull-ups on SDA and SCL. |
 | I2C target: address outside 0x08..0x77 | 0x00..0x07 and 0x78..0x7F are reserved by the I2C standard (general call, 10-bit, high speed). The chip compares all 7 bits and does not check the range. | user | **Rule:** CFGA Rd[6:0] in 0x08..0x77. |
@@ -96,7 +107,8 @@ Status: The TX queue is built (U7, section 2.1). The RX queue pointers are built
 | OD | 1 | TX and response drive: open drain (uio only) |
 | NB | 1 | RX: 1 = core only. Units are never written to the store and never sent to the host. |
 | PD | 1 | TX clock mode: drive bit 0 of the TX queue head while the gate is inactive (unshared lines only) |
-| RS, RV | 1, 1 | Stored by CFGB, RV written by `CTL` Rs[4]. No effect: the response slot is removed. The I2C ACK is in 2.2. |
+| WL | 1 | TX period mode, OD = 1, DPIN on uio: wait for line (Wait for line, below). Ignored in every other case. |
+| RV | 1 | Stored by CFGB, written by `CTL` Rs[4]. No effect: the response slot is removed. The I2C ACK is in 2.2. |
 | FB | 1 | TX clock mode: bit 0 of each unit launches on the edge opposite to MODE; bits 1..N-1 launch on the MODE edge |
 | lp, ls, rq | 1, 1, 1 | RX, NB = 0. lp = a loss not yet reported. ls = stopped by a loss, waiting for a restart point. rq = `CTL` start seen during ls. |
 | state | | run, k, t, ph, shifter 16, q, cprev, dprev, uv, pv, L, UR. ch0 adds the I2C target state (2.2). |
@@ -135,6 +147,12 @@ A unit that is not complete is never stored or delivered. The old meta bits P an
 - Gate inactive: nothing is peeked, so the next `PUSH` is the first unit of the next frame and UR stays 0. With `PD` the pad shows the old head until C + 1 and IL from C + 2; a push at P puts its bit 0 on the pad at P + 2.
 
 **Ownership.** A channel owns DPIN when TX && run && (act || PD). Push-pull: pad = q, oe = 1. OD on uio: pad 0, oe = !q. RX channels never drive. ch0 in I2C mode owns DPIN (SDA: pad 0, oe = !q) and CPIN (SCL: pad 0, oe = hs) while the mode is on, each only if the pin is on uio (2.2).
+
+**Wait for line** (WL = 1, CFGB Rd[2]). Built. For a channel that is TX, period mode, OD = 1 and has DPIN on uio. While the channel has released the line (q = 1) and s1(DPIN) = 0, the bit timer does not count and the bit does not end. So a released bit gets its B clocks only when the line is really high: a slow rise or another device that holds the line low (I2C clock stretching) makes the bit longer.
+- The line is pulled low again in the same released bit: the timer stops again until the line is high.
+- `CTL` stop or start, CFGA, CFGB and !running act in the wait as at any other time. They end the wait.
+- `WAIT` type E stays 0 in the wait. A line that is stuck low waits forever: use the `WAIT` timeout.
+- WL is ignored in the clock modes, for RX, with OD = 0, with DPIN on uo and for ch0 in I2C target mode. WL = 0: the timer always counts.
 
 **Response slot.** Removed (never built). RB is 0 on every channel (`WAIT` type 101 and `JC` 27 read 0). The I2C target (2.2) has its own ACK.
 
@@ -179,7 +197,7 @@ ch0 is an I2C target in hardware. It decodes START, STOP, the address and the bi
 | CFGA Rs GE, GPIN, CFGB Rs[1] GPOL | Gate as usual. The target runs while act = 1. |
 | CFGB Rp[3] (N field bit 3) | 0: the host gets one byte per write byte. 1: the host gets a 2-byte unit {7'b0, F, byte}. Rp[2:0] are not used. |
 | CFGB Rd[7:5] E | Hold exponent. The SDA update waits 2^E clocks (1..128) after the SCL fall is seen. |
-| MODE, MSB, PD, RS, RV, FB, CFGB Rd[3:0] | Ignored. Bits go MSB first. |
+| MODE, MSB, PD, WL, RV, FB, CFGB Rd[3:0] | Ignored. Bits go MSB first. |
 
 DPIN and CPIN must be uio pins (field 8..15). The drive and the hold act only when the pin field has bit 3 = 1. Pull-ups are on the board.
 
@@ -283,7 +301,7 @@ Status: `CTL Rp,Rs,Rd` link load (enable, rate, W stored) and the read set 1111 
 | fn | Asm | [11:9] | [8:6] | [5:3] | Effect |
 |---|---|---|---|---|---|
 | 000 | `CFGA Rp,Rs,Rd` | Rp | Rs | Rd | Rp[3:0] DPIN, Rp[7:4] CPIN. Rs[3:0] GPIN, Rs[4] GE, Rs[7:5] c. Rd = B mantissa (0 = 256); ch0 in I2C mode: Rd[6:0] = target address (2.2). Channel c stops. TX queue (2.1), pv, uv, k, L, UR clear. Store pointers, lp, ls and rq as in 3.5. |
-| 001 | `CFGB Rp,Rs,Rd` | Rp | Rs | Rd | Rp[3:0] N-1, Rp[4]: c = 0: I2C target mode (2.2); c = 1..7: reserved (ignored), Rp[5] MSB, Rp[7:6] MODE. Rs[0] DIR, Rs[1] GPOL, Rs[2] SE, Rs[3] IL, Rs[4] OD, Rs[7:5] c. Rd[0] NB, Rd[1] PD, Rd[2] RS, Rd[3] RV, Rd[4] FB, Rd[7:5] E, B exponent: B = mantissa << E. Old listings have E = 0, unchanged. Same clear as CFGA. |
+| 001 | `CFGB Rp,Rs,Rd` | Rp | Rs | Rd | Rp[3:0] N-1, Rp[4]: c = 0: I2C target mode (2.2); c = 1..7: reserved (ignored), Rp[5] MSB, Rp[7:6] MODE. Rs[0] DIR, Rs[1] GPOL, Rs[2] SE, Rs[3] IL, Rs[4] OD, Rs[7:5] c. Rd[0] NB, Rd[1] PD, Rd[2] WL (wait for line, section 2), Rd[3] RV, Rd[4] FB, Rd[7:5] E, B exponent: B = mantissa << E. Old listings have E = 0, unchanged. Same clear as CFGA. |
 | 010 | `PUSH c,Rs,b,l` | c | Rs | [5:4] b, [3] l | Byte b of the shared 16-bit staging register ← Rs. b = 2, 3: the staging register does not change (l acts as usual). l = 1: push staging as one entry into channel c's TX queue, then clear staging. Full TX queue: the `PUSH` stalls (2.1). It never drops. Until U8: a `PUSH` in a `stall_c` case (count 34, or the entry must go to txstore and a refill read takes the port) is dropped and sets L. RX channel: ignored, no stall. ch0 in I2C mode, l = 1: writes the staging register to bank entry fill (2.2), no stall, no L. Rs is forwarded (section 4, Rs forwarding). |
 | 011 | `CTL Rp,Rs,Rd` | Rp | Rs | Rd | Rp = channel mask. Rs[0] start (start on a running channel = restart), [1] stop (stop wins), [2] clear uv, L, UR, [3] flush the TX queue (ch0 in I2C mode: fill ← 0 only), [4] RV ← Rs[5], [6] link load, [7] reserved, 0. All channels in the mask act in one clock. Rs[6] = 1: load the link settings from Rd (below). Rs[6] = 0: the link does not change and Rd is ignored. The channel actions and the link load take effect at the same commit edge C. `CTL Rp,Rs` is still valid in the assembler (Rd field 000). |
 | 100 | `WAIT Rp,Rs,Rd` | Rp | Rs | Rd | Wait until any channel in Rp meets type Rd[2:0], or any channel in Rs meets type Rd[5:3], or the timeout ends. Rd[7:6] timeout: 00 none, 01 256, 10 4,096, 11 65,536 clocks. |
@@ -351,6 +369,8 @@ Status: Host link start, transfers, last toggle, busy, ACK window and quiet time
 
 **Period TX.** SE = 0: bit j on the pad from A+2+B·j to A+2+B·(j+1). SE = 1: start, N bits, stop, each B. A push into idle with channel edge Q puts the start bit on the pad at Q + 2.
 
+**Period TX with WL = 1** (section 2). A low bit is B clocks on the pad. A released bit after a low bit ends B + 3 clocks after the line goes high at the pin (1 pad clock + 2 sync clocks), for any rise time and any hold. A second released bit in a row is B clocks. The line pulled low again for n clocks in the same bit adds n clocks, if the pull comes at most B - 1 clocks after the line went high. **Rule:** B ≥ 4. Hold the line low for at least 3 clocks before the first released bit, else the first pulse is up to 2 clocks shorter (the channel still reads the old high level).
+
 **Store write.** pv at X. Written at X + 1 + j, j = higher-priority users in that clock (j ≤ 9).
 
 **WAIT.** Condition true from edge X: a buffered non-timed op commits at X + 2; a buffered timed op moves its pad at X + 3; a timeout counts from the WAIT commit. A condition already true at the first check: section 4. Phase 1 detail: a timeout T ends the wait as a condition true at X = C + T (C = the WAIT commit edge). The woken op commits at hold == 1 and does not issue its successor (the INW wake path), so the op after it commits at X + 5; then one op per 2 clocks (approved 2026-12-19).
@@ -395,6 +415,17 @@ Bus timing at the pins (I16, E = 4, open-drain bench with rise time ceil(t_r / T
 | Fm 400 kHz, controller relies on the SCL hold | t_r 300 ns, SCL low 26, high 52, SDA at the SCL fall | 133 ns (100 ns), from the controller's own bits | 300 ns | 633 ns (900 ns) | 333 ns (≥ 0) |
 
 t_VD;DAT = 20 clocks (SDA update) + the rise time. In the first two rows the SCL hold of each update is shorter than the SCL low time, so the controller does not see it. In the last two rows the chip holds SCL until it sees SDA at its level in 15 samples (2.2), so the chip-driven t_SU;DAT is 18 clocks (300 ns) when the SDA rise time is ≤ 110 clocks (1.83 µs): U + 1 pad + 2 sync + rise + 15 matches ≤ U + 128 (cap).
+
+I2C controller on channels (section 8), measured at the pins by `test_i2c_ch.py` (T = 16.67 ns, falls at once, `ch_i2c_write.asm` and `ch_i2c_read.asm`; worst value of both, UM10204 minimum in brackets):
+
+| Speed | B | t_r | Highest f_SCL | SCL low | SCL high | t_SU;DAT | t_HD;STA | t_SU;STA | t_SU;STO |
+|---|---|---|---|---|---|---|---|---|---|
+| 100 kHz | 300 | 1,000 ns | 90.5 kHz | 5,000 ns (4,700) | 5,033 ns (4,000) | 1,483 ns (250) | 5,000 ns (4,000) | 6,733 ns (4,700) | 6,483 ns (4,000) |
+| 100 kHz | 300 | none | 99.5 kHz | 5,000 ns | 5,033 ns | 2,483 ns | 5,000 ns | 7,733 ns | 7,483 ns |
+| 400 kHz | 79 | 300 ns | 335 kHz | 1,317 ns (1,300) | 1,350 ns (600) | 350 ns (100) | 1,333 ns (600) | 1,933 ns (600) | 1,683 ns (600) |
+| 400 kHz | 79 | none | 373 kHz | 1,317 ns | 1,350 ns | 650 ns | 1,333 ns | 2,233 ns | 1,983 ns |
+
+A high time counts from the end of the rise, a low time and a setup time end at the start of the SCL rise. "None" is 1 clock in the bench. SDA changes 4 clocks (67 ns) after the SCL fall. The bus free time t_BUF is not measured: each listing makes one transfer.
 
 ## 6. Host link
 
@@ -480,6 +511,22 @@ I2C target listings: built (I6). Both use the hardware target on ch0 (2.2): SDA 
 - `i2c_target_burst.asm`: fills the bank (entry i = {0xA5, 0x20 - i}), starts ch0 and halts. Writes of any length, reads, store full (hold, then NACK at the timeout).
 - `i2c_target_rt.asm`: a register map (ID 0x4C, VERSION 0x06, TICKS, STATUS 0x5A, general registers 0x04..0x3F). The core refreshes registers 0x00..0x03 about every 4,100 clocks (`WAIT` timeout). The host gets the write log.
 
+I2C controller on three channels: built. No I2C hardware: ch2 makes the clock with WL (section 2), ch1 sends, ch0 receives. SDA uio2, SCL uio3, address 0x50. Tests: `test_i2c_ch.py`.
+
+| Channel | Setup |
+|---|---|
+| ch2 clock | TX, period, SE = 1, IL = 0, OD, WL, N = 16, LSB first, DPIN SCL. One `PUSH` of 0xAAAA = 9 SCL pulses, then SCL stays low. |
+| ch1 data out | TX, CPIN SCL, fall, MSB first, N = 9, OD, IL = 1, DPIN SDA. Unit = byte × 2 + 1 to write, 0x1FE (ACK) or 0x1FF (NACK) to read. |
+| ch0 data in | RX, CPIN SCL, rise, MSB first, N = 9, NB = 1, DPIN SDA. Bits 8..1 = the byte, bit 0 = the ACK bit. |
+
+- Per byte: `PUSH` the unit to ch1 (the listings queue all units of a frame first), `CTL` start all three, wait the SDA rise + setup time, `PUSH` 0xAAAA to ch2, `WAIT` type E on ch2, `JC` on ch0 bit 0. The core is free while the 9 pulses run.
+- START, repeated START and STOP are `PSET` / `REL` by the core. **Rule:** `CTL` stop all three first, else their SCL edges count as bits.
+- **Rule:** before START, both lines must read high. The listings check this (also at the repeated START) and `HALT` without driving if one is low.
+- **Rule:** after STOP wait at least t_BUF before the next START: 4.7 µs at 100 kHz, 1.3 µs at 400 kHz. The listings make one transfer and do not wait. A loop that starts again at once measured 2,167 ns and 1,033 ns: too short.
+- `ch_i2c_write.asm`: address and 2 data bytes. A NACK goes to STOP.
+- `ch_i2c_read.asm`: 2 bytes (ACK, NACK), repeated START, 1 byte (NACK), STOP. The received units go to a UART TX (ch3, uo4).
+- Both: SCL held low for 65,536 clocks from the ch2 unit: the `WAIT` timeout. The core then holds SCL low for a full low time, releases SCL, then SDA, and halts. The speed is set by three `.equ` constants (100 kHz in the file, 400 kHz in the comment).
+
 Phase 1 delivers assembled and simulated versions of:
 1. SPI target, mode 0, full duplex (CS uio2, SCK uio3, MOSI uio4, MISO uio5).
 2. SPI target with a core-made dmem-table reply in byte k+1 (`FB` = 1).
@@ -498,7 +545,7 @@ Each test checks exact edges, uses non-reset data, and states its failure reason
 - **SPI:** target modes 0 to 3, full duplex, ±1 clock skew per pin: 6T passes, 5T passes without skew and is only reported with skew (SCK 1 clock late fails), 4T expected failure (MISO one sample late). CS lead 5 passes, 3 fails (shared); PD passes. CS rise mid-byte gives a loss (cause 2) and releases MISO. Foreign CS traffic ignored. FB core reply in byte k+1 at SCK high ≥ 9. Controller modes 0 to 3: B = 3 passes, B = 2 expected setup failure. Two SPI targets and the host at once.
 - **Regression:** every existing test and listing passes unchanged, except the tests that RXPHASE1 makes obsolete: the old link tests of test_hlink.py and the RX Stage 1 tests of test_rx.py (removed ops); in test_chan.py test_rx_gate_partial (becomes a loss), test_fifo_full_flush (drop becomes a stall), test_store_queue_full (on the push link), test_chstat_loss_empty_queue (removed), test_pad_priority_link_hcfg (now test_pad_priority_link); in test_spi_ch.py every READ/WRITE use (now dmem and the push link) and test_spi_target_partial_and_foreign (becomes a loss).
 
-Phase 1 files: `src/chan.sv` (one channel), `src/chans.sv` (channels, queues, staging, pad overlay), `src/chstore.sv`, `src/txstore.sv` (new), `src/hlink.sv` (new, host link), `src/datapath.sv` (`PUSH` stall), `test/chtb.py` (bench and host model), `test/test_chan.py` (Channel, Store, Ops, Pads), `test/test_spi_ch.py` (SPI and the section 8 listings `asm/examples/ch_spi_target.asm`, `ch_spi_fb_reply.asm`, `ch_spi_controller.asm`, `ch_spi_uart.asm`). The response slot (RS, RV, RB) is removed.
+Phase 1 files: `src/chan.sv` (one channel), `src/chans.sv` (channels, queues, staging, pad overlay), `src/chstore.sv`, `src/txstore.sv` (new), `src/hlink.sv` (new, host link), `src/datapath.sv` (`PUSH` stall), `test/chtb.py` (bench and host model), `test/test_chan.py` (Channel, Store, Ops, Pads), `test/test_spi_ch.py` (SPI and the section 8 listings `asm/examples/ch_spi_target.asm`, `ch_spi_fb_reply.asm`, `ch_spi_controller.asm`, `ch_spi_uart.asm`). The response slot (RS, RV, RB) is removed. Its CFGB bit Rd[2] is now WL (section 2).
 
 Phase 2: UART on channels. I2C target: built in hardware on ch0 (I6, section 2.2).
 
