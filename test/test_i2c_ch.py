@@ -2,7 +2,7 @@
 """I2C controller on three channels: asm/examples/ch_i2c_write.asm and ch_i2c_read.asm
 (docs/channels.md section 8; the clock channel uses WL, section 2).
 
-Bench: SDA uio2, SCL uio3, open drain with pull-ups and the rise time of the speed (test_i2ct.RisePads),
+Bench: SDA uio2, SCL uio3, open drain with pull-ups and the rise time of the speed (i2cbus.RisePads),
 a pad-level target, a bus recorder. Bus times are checked against UM10204 table 10 at T = 16.67 ns.
 Pads only, no RTL handle: every test here also runs at gate level, except test_i2c_ch_stuck_scl
 (run time)."""
@@ -12,7 +12,7 @@ import cocotb
 import test_rx as rx
 from chtb import boot, tick
 from test_hlink import listing
-from test_i2ct import CLK_NS, RisePads
+from i2cbus import CLK_NS, RisePads
 
 SDA, SCL = rx.SDA, rx.SCL
 UART, UART_B = 4, 520  # ch_i2c_read.asm: uo4, 65 << 3

@@ -10,6 +10,7 @@ from pathlib import Path
 
 import cocotb
 from cocotb.handle import Force, Release
+from cocotb.triggers import Timer
 
 from chtb import (CLR, FLUSH, START, STOP, HostLink, boot, cfg_src, chan, ctl_src, is_ch, rtl, set_uio, sig,
                   tick, until_commit)
@@ -119,8 +120,7 @@ async def test_rx_clock_units(dut):
 async def test_cfgb_nm1_bit4_reserved(dut):
     """Section 4: CFGB Rp[3:0] = N - 1, Rp[4] is reserved and ignored. Rp = N - 1 + 16 gives the
     same unit as Rp = N - 1: done at X = S + 1 of the N-th edge, same value, LSB and MSB first."""
-    c = 2
-    for n, msb in ((8, 0), (16, 1)):
+    for c, n, msb in ((2, 8, 0), (2, 16, 1), (0, 8, 0), (0, 16, 1)):
         src = cfg_src(c, MOSI, cpin=SCK, nm1=0x10 | (n - 1), msb=msb, mode=1) + ctl_src(1 << c, START) + "    HALT\n"
         pads, mon = await boot(dut, src, rx_probes(dut, c), host_oe=0x18, host_val=0)
         await until_commit(dut, mon, is_ch(3))
@@ -128,7 +128,7 @@ async def test_cfgb_nm1_bit4_reserved(dut):
         e0 = await clock_bits(dut, pads, mon, bits, 1, 2, 2)
         await tick(dut, 6)
         x, want = e0[-1] + 3, unit_value(bits, msb)
-        tag = f"Rp[4] = 1, N = {n}, msb = {msb}"
+        tag = f"ch{c} Rp[4] = 1, N = {n}, msb = {msb}"
         assert mon.rises("pv") == [x], f"{tag}: pv rise {mon.rises('pv')}, want X = {x}"
         assert mon.rows[x]["slot0"] == want, f"{tag}: slot 0 {mon.rows[x]['slot0']:#x} want {want:#x}"
         mon.stop()
@@ -4357,6 +4357,52 @@ async def test_txq_port_rule(dut):
     pads.stop()
 
 
+@cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
+async def test_txq_port_drop(dut):
+    """2.1 until U8: a PUSH that must go to txstore in the clock of a refill read is dropped and sets L of
+    its own channel only; count and entries of that channel do not change. Both ways round for ch0 and ch5."""
+    vals = [0x66, 0x1B, 0xE4, 0x72]
+    for a, b in ((0, 5), (5, 0)):
+        src = (cfg_src(a, MISO, cpin=SCK, nm1=0, mode=1, dir=1, il=1) + cfg_src(b, 2, mode=0, dir=1, il=1)
+               + "".join(push_src(a, v, 1) for v in vals) + push_src(b, 0x81, 1) + push_src(b, 0x42, 1)
+               + ctl_src(1 << a, START) + "    LDI  R5, 8\nd:\n    DJNZ R5, d\n" + push_src(b, 0xBD, 1)
+               + push_src(b, 0x9E, 1) + "    HALT\n")
+        pads, mon = await boot(dut, src, txq_probes(dut, [a, b]), host_oe=0x08, host_val=0)
+        P = (await until_commit(dut, mon, is_ch(2), n=8))[6] + 1  # channel edge Q of the 0xBD PUSH
+        mon.stop()
+        pads.stop()
+        pads, mon = await boot(dut, src, txq_probes(dut, [a, b]), host_oe=0x08, host_val=0)
+        await rise_at(dut, pads, mon, P - 4)
+        await until_commit(dut, mon, is_ch(2), n=8, settle=4)
+        r = mon.rows
+        assert (r[P - 1]["g"], r[P - 1]["wen"]) == (a, 0), "fixture: no refill read in the PUSH clock"
+        assert (r[P - 1][f"fc{b}"], r[P][f"fc{b}"]) == (2, 2), f"count {r[P][f'fc{b}']}, want 2 (dropped)"
+        assert mon.rises(f"l{b}") == [P] and not mon.rises(f"l{a}"), f"L rises {mon.rises(f'l{b}')}, want [{P}]"
+        assert r[-1][f"fc{b}"] == 3 and int(rtl(dut).chans.txstore.mem[b << 5].value) == 0x9E, "next PUSH not at entry 0"
+        mon.stop()
+        pads.stop()
+
+
+@cocotb.test(skip=GL)  # RTL probes
+async def test_reset_releases_pads(dut):
+    """Reset while ch0 (open drain, uio2) and ch7 (push-pull, uio5) drive low: both pads are released at once,
+    without a clock edge, and the channels are stopped."""
+    src = (cfg_src(0, 10, mode=0, dir=1, od=1, il=0) + cfg_src(7, 13, mode=0, dir=1, il=0)
+           + ctl_src(0x81, START) + "    HALT\n")
+    pads, mon = await boot(dut, src)
+    await until_commit(dut, mon, lambda w: w == 0x4000, settle=6)
+    mon.stop()
+    assert (int(dut.uio_oe.value) & 0x24, int(dut.uio_out.value) & 0x24) == (0x24, 0), "fixture: pads not driven low"
+    dut.rst_n.value = 0
+    await Timer(2, unit="ns")
+    assert int(dut.uio_oe.value) == 0, f"oe {int(dut.uio_oe.value):#x} in reset"
+    await tick(dut)
+    dut.rst_n.value = 1
+    await tick(dut)
+    assert [sig(chan(dut, c), "run") for c in (0, 7)] == [0, 0], "channel runs after reset"
+    pads.stop()
+
+
 @cocotb.test(skip=GL, timeout_time=900, timeout_unit="sec")
 async def test_txq_uart_hello(dut):
     """Check 17: "HELLO!" + 30 bytes, UART 1 Mbaud (B = 60 at 60 MHz), SE = 1, IL = 1, LSB first.
@@ -4387,150 +4433,28 @@ async def test_txq_uart_hello(dut):
     assert not any(r[f"ur{c}"] or r[f"l{c}"] for r in mon.rows), "UR or L set"
 
 
-# ------------------------------------------------------------- I6-U1: I2C target mode plumbing (2.2)
-SDA_P, SCL_P = 10, 11  # uio2, uio3
-I2C_F = ("i2c", "dir", "nb", "se", "od", "il", "q", "run", "fc", "ty", "lflag", "hs", "b", "e", "nm1", "mode", "msb", "gpol",
-         "tr", "rreq", "stl", "P")
-
-
-def i2c_probes(dut, c=0):
-    h = chan(dut, c)
-    return {n: (lambda n: lambda: sig(h, n))(n) for n in I2C_F if hasattr(h, n)} | {"f": lambda: int(h.f.value)}
-
-
+# ------------------------------------------------------------- CFGB Rp[4] is reserved
 def cfgb_raw(c, rp, rs, rd):
     return f"    LDI  R1, {rp}\n    LDI  R2, {(c << 5) | rs}\n    LDI  R3, {rd}\n    CFGB R1, R2, R3\n"
 
 
-# CFGB fields opposite to the forced ones: DIR 1, NB 1, SE 1, OD 0, IL 0. MODE 10, MSB 1, N field 8, GPOL 1, E 5.
-I2C_RP, I2C_RS, I2C_RD = 0x80 | 0x20 | 0x10 | 0x08, 0x07, 0xA1
-
-
-def ty_bits(t):
-    return {"D": t & 1, "E": t >> 1 & 1, "F": t >> 4 & 1, "RB": t >> 5 & 1}
-
-
 @cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
-async def test_i2c_enter_during_tx(dut):
-    """2.2 Select, R10, R11: CFGB on ch0 with Rp[4] = 1 while a TX unit shifts and the core drives
-    the CPIN pad. At Q + 1 (Q = channel edge): I2C = 1, DIR 0, NB 0, SE 0, OD 1, IL 1, q = 1, queue empty, other fields
-    as written, B (address) kept. SDA and SCL released (oe = 0) and stay released through CTL start."""
-    core = f"    LDI  R5, {SCL_P | (SCL_P << 4)}\n    LDI  R4, 1\n    PSET R5, 0, R4\n    PSET R5, 1, R4\n"
-    src = (core + cfg_src(0, SDA_P, cpin=SCL_P, b=0xD0, nm1=7, mode=0, dir=1, se=1, il=0, od=0)
-           + push_src(0, 0x96, 1) + push_src(0, 0x3C, 1) + push_src(0, 0xE1, 1) + ctl_src(1, START)
-           + DELAY.format(l="a") + cfgb_raw(0, I2C_RP, I2C_RS, I2C_RD)
-           + ctl_src(1, START) + DELAY.format(l="b") + "    HALT\n")
-    pads, mon = await boot(dut, src, i2c_probes(dut))
-    await until_commit(dut, mon, lambda w: w == 0x4000, settle=4)
-    c = mon.chq(is_ch(1))[1]
-    b, a = mon.rows[c - 1], mon.rows[c]
-    assert b["i2c"] == 0 and b["run"] == 1 and b["fc"] >= 1 and mon.oe(c, SDA_P) == 1, f"fixture: TX not running at C: {b}"
-    assert (mon.pad(c, SCL_P), mon.oe(c, SCL_P)) == (1, 1), "fixture: core does not drive SCL before C"
-    got = {k: a[k] for k in ("i2c", "dir", "nb", "se", "od", "il", "q", "run", "fc", "hs")}
-    assert got == dict(i2c=1, dir=0, nb=0, se=0, od=1, il=1, q=1, run=0, fc=0, hs=0), f"after CFGB at C = {c}: {got}"
-    got = {k: a[k] for k in ("b", "e", "nm1", "mode", "msb", "gpol")}
-    assert got == dict(b=0xD0, e=5, nm1=8, mode=2, msb=1, gpol=1), f"fields not as written: {got}"
-    assert ty_bits(a["ty"]) == dict(D=1, E=1, F=0, RB=0), f"status after entry {ty_bits(a['ty'])}"
-    for e in range(c + 1, mon.e):
-        assert (mon.oe(e, SDA_P), mon.oe(e, SCL_P)) == (0, 0), \
-            f"edge {e}: SDA/SCL oe {(mon.oe(e, SDA_P), mon.oe(e, SCL_P))}, want released"
-    s = mon.chq(is_ch(3))[1]
-    assert mon.rows[s]["run"] == 1 and mon.rows[s]["i2c"] == 1, "CTL start in I2C mode"
-    mon.stop()
-    pads.stop()
-
-
-def txs_probes(dut):
-    """ch0 I2C probes plus the txstore write of the clock (entry or None)."""
-    ts = rtl(dut).chans.txstore
-    return i2c_probes(dut) | {"wa": lambda: int(ts.A_ADDR.value) if int(ts.A_MEN.value) and int(ts.A_WEN.value) else None}
-
-
-@cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
-async def test_i2c_fill_and_exit(dut):
-    """R20c, R26a: in I2C mode each PUSH to ch0 writes txstore entry {0, fill} in the clock after its
-    channel edge Q (from the f[0] copy), fill + 1 at Q; no flop
-    path, no count (fc 0), no refill read; WAIT D = 1, E = (fill = 0), F = (fill != 0); WAIT F wakes. CTL
-    flush sets fill 0 and keeps the entries (the next PUSH writes entry 0). CTL stop keeps the mode (R10).
-    CFGB Rp[4] = 0 ends the mode: fields as written (bit-exact ch0)."""
-    words = (0xA71B, 0x0C5E, 0x5EE1)
-    src = (cfg_src(0, SDA_P, cpin=SCL_P, b=0x50) + cfgb_raw(0, I2C_RP, I2C_RS, I2C_RD) + ctl_src(1, START)
-           + "".join(push_src(0, w, 2) for w in words)
-           + wait_src("", 0x01, 0, 0o04, after="    LDI  R7, 0x5A\n").replace("    HALT\n", "")
-           + ctl_src(1, FLUSH) + push_src(0, 0x3C96, 2) + ctl_src(1, STOP) + DELAY.format(l="a")
-           + cfgb_raw(0, 0x07, 0x07, 0x00) + "    HALT\n")
-    pads, mon = await boot(dut, src, txs_probes(dut))
-    await until_commit(dut, mon, lambda w: w == 0x4000, settle=4)
-    ps = mon.chq(is_ch(2))[1::2]  # the l = 1 byte of each 2-byte PUSH
-    assert len(ps) == 4, f"fixture: push commits {mon.commits(is_ch(2))}"
-    fl, st = mon.chq(is_ch(3))[1:3]
-    for j, p in enumerate(ps):
-        r0, r = mon.rows[p - 1], mon.rows[p]
-        f0 = j if j < 3 else 0
-        # R26a: the PUSH is copied at its channel edge p and written in the next clock (row p)
-        assert (r0["wa"], r["wa"], r0["tr"], r["tr"]) == (None, f0, f0, f0 + 1), \
-            f"push {j} at {p}: entries {r0['wa']} {r['wa']}, fill {r0['tr']} -> {r['tr']}"
-        assert r["fc"] == 0 and ty_bits(r["ty"]) == dict(D=1, E=0, F=1, RB=0), f"push {j}: count {r['fc']} status {ty_bits(r['ty'])}"
-    assert ty_bits(mon.rows[ps[0] - 1]["ty"]) == dict(D=1, E=1, F=0, RB=0), "status before the first push"
-    assert mon.commits(lambda w: w == L1), "WAIT F did not wake"
-    assert (mon.rows[fl - 1]["tr"], mon.rows[fl]["tr"]) == (3, 0), f"CTL flush at {fl}: fill {mon.rows[fl]['tr']}"
-    assert ty_bits(mon.rows[fl]["ty"]) == dict(D=1, E=1, F=0, RB=0), "status after flush"
-    mem = rtl(dut).chans.txstore.mem
-    assert [int(mem[i].value) for i in range(3)] == [0x3C96, words[1], words[2]], "entries"
-    assert not any(r["rreq"] or r["lflag"] or r["fc"] for r in mon.rows), "refill read, L or count in I2C mode"
-    assert (mon.rows[st]["run"], mon.rows[st]["i2c"]) == (0, 1), "CTL stop: run 0, mode kept"
-    assert all(mon.oe(e, SDA_P) == 0 and mon.oe(e, SCL_P) == 0 for e in range(st, mon.e)), "pads after stop"
-    x = mon.chq(is_ch(1))[-1]
-    got = {k: mon.rows[x][k] for k in ("i2c", "dir", "se", "il", "od", "nb", "q")}
-    assert got == dict(i2c=0, dir=1, se=1, il=0, od=0, nb=0, q=0), f"CFGB Rp[4] = 0 at {x}: {got}"
-    mon.stop()
-    pads.stop()
-
-
-@cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
-async def test_i2c_fill_wrap_and_reset(dut):
-    """I13' (R20c): 33 one-byte PUSHes in I2C mode: entries 0..31 then 0 again (fill wraps 31 -> 0),
-    no stall_c, no L, no refill read; E = 1 exactly when fill = 0, F the opposite, D = 1. Reset clears
-    the mode (R10) and P (R20g)."""
-    vals = [(0x2B + 0x35 * i) & 0xFF for i in range(33)]
-    src = (cfg_src(0, SDA_P, cpin=SCL_P, b=0x50) + cfgb_raw(0, I2C_RP, I2C_RS, I2C_RD)
-           + "".join(push_src(0, v, 1) for v in vals) + "    HALT\n")
-    pads, mon = await boot(dut, src, txs_probes(dut))
-    await until_commit(dut, mon, lambda w: w == 0x4000, settle=4)
-    ps = mon.chq(is_ch(2))
-    assert len(ps) == 33, "fixture: push commits"
-    for j, p in enumerate(ps):
-        r0, r = mon.rows[p - 1], mon.rows[p]
-        f = (j + 1) % 32
-        assert (r0["wa"], r["wa"], r["tr"]) == (None, j % 32, f), f"push {j}: entries {r0['wa']} {r['wa']}, fill {r['tr']}"
-        assert ty_bits(r["ty"]) == dict(D=1, E=int(f == 0), F=int(f != 0), RB=0), f"push {j}: {ty_bits(r['ty'])}"
-    assert not any(r["stl"] or r["rreq"] or r["lflag"] or r["fc"] for r in mon.rows), "stall_c, refill, L or count"
-    mem = rtl(dut).chans.txstore.mem
-    assert [int(mem[i].value) for i in range(32)] == [vals[32]] + vals[1:32], "entries"
-    h = chan(dut, 0)
-    assert sig(h, "i2c") == 1, "fixture: not in I2C mode"
-    dut.rst_n.value = 0
-    await tick(dut)
-    assert sig(h, "i2c") == 0 and sig(h, "P") == 0 and (int(dut.uio_oe.value) >> 2) & 3 == 0, "reset: mode, P, pads"
-    dut.rst_n.value = 1
-    mon.stop()
-    pads.stop()
-
-
-@cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
-async def test_i2c_rp4_ignored_ch1_7(dut):
-    """I18: CFGB Rp[4] = 1 on ch1..ch7: fields as written (no forcing), RB = 0, no SCL pad."""
-    src = "".join(cfg_src(c, SDA_P + (c & 1) * 3, cpin=SCL_P, b=0x50) + cfgb_raw(c, I2C_RP, I2C_RS, I2C_RD)
-                  for c in range(1, 8)) + ctl_src(0xFE, START) + DELAY.format(l="a") + "    HALT\n"
+async def test_cfgb_rp4_ignored(dut):
+    """CFGB Rp[4] = 1 on ch0..ch7: every field as written, RB = 0, the CPIN pad is never driven."""
+    src = "".join(cfg_src(c, 10 + (c & 1) * 3, cpin=11, b=0x50) + cfgb_raw(c, 0xB8, 0x07, 0xA1)
+                  for c in range(8)) + ctl_src(0xFF, START) + DELAY.format(l="a") + "    HALT\n"
     pads, mon = await boot(dut, src)
     await until_commit(dut, mon, lambda w: w == 0x4000, settle=4)
-    for c in range(1, 8):
+    for c in range(8):
         h = chan(dut, c)
-        got = {n: sig(h, n) for n in ("dir", "nb", "se", "od", "il")}
-        assert got == dict(dir=1, nb=1, se=1, od=0, il=0), f"ch{c}: Rp[4] = 1 changed fields {got}"
-        assert sig(h, "ty") >> 5 == 0 and sig(h, "cown") == 0 and sig(h, "hs") == 0, f"ch{c}: RB / SCL"
+        got = {n: sig(h, n) for n in ("dir", "nb", "se", "od", "il", "b", "e", "nm1", "mode", "msb", "gpol")}
+        want = dict(dir=1, nb=1, se=1, od=0, il=0, b=0x50, e=5, nm1=8, mode=2, msb=1, gpol=1)
+        assert got == want, f"ch{c}: Rp[4] = 1 changed fields {got}"
+        assert sig(h, "ty") >> 5 == 0, f"ch{c}: RB"
+    assert not any(mon.oe(e, 11) for e in range(mon.e)), "CPIN pad driven"
     mon.stop()
     pads.stop()
+
 
 # ------------------------------------------------------------------ CH stage (section 4, CH stage; section 5, channel edge)
 
@@ -5186,7 +5110,7 @@ async def test_ld_pending_dropped(dut):
 @cocotb.test(skip=GL)
 async def test_ld_ignored(dut):
     """LD = 1 changes nothing for RX (clock mode, period SE 0 and 1), period TX (SE 0 and 1) and FB = 1:
-    pads and state are the same at every edge as with LD = 0. (I2C target mode: test_i2ct.py.)"""
+    pads and state are the same at every edge as with LD = 0."""
     c = 5
     tx, rx = dict(dpin=MISO, dir=1, il=1, nm1=7), dict(dpin=MOSI, nm1=4, il=1, nb=1)
     line = [1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0, 1, 0, 1, 1]  # frames of 5 bits, 8 clocks per bit

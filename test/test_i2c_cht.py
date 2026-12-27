@@ -8,7 +8,7 @@ import cocotb
 import test_rx as rx
 from chtb import HostLink, boot, chan, sig, tick
 from test_hlink import listing
-from test_i2ct import RisePads, BusMon, SPEED, Ctl
+from i2cbus import RisePads, BusMon, SPEED, Ctl
 
 # clocks at 60 MHz: SCL low, SCL high, rise, at the UM10204 minimum times
 SP = {"400k": (78, 36, 18, "Fm"), "100k": (282, 240, 60, "Sm")}

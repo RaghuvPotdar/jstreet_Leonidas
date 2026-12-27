@@ -1,6 +1,6 @@
 # Listings (what the chip does today)
 
-Every protocol below is a **program** on the verbs in [isa.md](isa.md). There is no protocol opcode. RX is `IN` / `INW` (`uart_rx_echo.asm`, `eth_10t_rx_echo.asm`) or a channel with the push host link (`i2c_target_burst.asm`, `spi_target_rx.asm`, and the listings in [channels.md](channels.md) section 8).
+Every protocol below is a **program** on the verbs in [isa.md](isa.md). There is no protocol opcode. RX is `IN` / `INW` (`uart_rx_echo.asm`, `eth_10t_rx_echo.asm`) or a channel with the push host link (`ch_i2c_target.asm`, `spi_target_rx.asm`, and the listings in [channels.md](channels.md) section 8).
 
 Clock target 60 MHz. `Rd` is clocks per level (or per Manchester bit for `OUTM`).
 
@@ -46,14 +46,6 @@ I2C target at address 0x50 on `uio[2]` (SDA) and `uio[3]` (SCL), external pull-u
 - Speed: `BM`, `BE`, `T` in the file. 100 kHz: 75, 0x44, 150. 400 kHz: 79, 0x04, 40. Measured in the cocotb model (`test_i2c_ch.py`) at 60 MHz: 90.5 to 99.5 kHz and 335 to 373 kHz, for the maximum rise time and for none. The bus times are in [channels.md](channels.md) section 5.
 - ch1 uses the launch delay (LD, B = 17): SDA changes 20 clocks (333 ns) after the SCL fall, at both speeds ([channels.md](channels.md) section 2).
 - `i2c_write.asm` and `i2c_read.asm` do the same job with the core driving SCL.
-
-## I2C target with a register bank: `asm/examples/i2c_target_burst.asm`, `i2c_target_rt.asm`
-
-- ch0 is the I2C target in hardware ([channels.md](channels.md) section 2.2). Address `0x50`, SDA `uio[2]`, SCL `uio[3]`, external pull-ups. The core sets it up, fills the 64-register bank with `PUSH` and does not poll the bus.
-- Write: the first byte sets the register pointer, the next bytes go to the registers. Read: the registers from the pointer on. Each write byte also goes to the host by the push link as a {F, byte} unit (F = 1 on the pointer byte).
-- `i2c_target_burst.asm` fills the bank and halts. `i2c_target_rt.asm` shows a register map (ID, VERSION, TICKS, STATUS) and refreshes it about every 4,100 clocks.
-- A full store (host busy, 32 units) holds SCL up to about 4,096 clocks, then NACKs the byte. Limits: [channels.md](channels.md) section 1.
-- Measured in the cocotb model (`test_hlink.py`, `test_i2ct.py`): 100 kHz and 400 kHz with rise times and a bus timing monitor; SCL low 11 and high 11 clocks work with clock stretching.
 
 ## SPI target receive — `asm/examples/spi_target_rx.asm`
 
