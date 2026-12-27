@@ -23,7 +23,8 @@ module rf (
     input  wire [2:0] raddr_d,
     output wire [7:0] rdata_p,
     output wire [7:0] rdata_s,
-    output wire [7:0] rdata_d
+    output wire [7:0] rdata_d,
+    output wire [7:0] one      // one[r]: register r is 1. Ready before the op word is (DJNZ)
 );
 
   logic [7:0] mem [0:7];
@@ -31,6 +32,9 @@ module rf (
   assign rdata_p = mem[raddr_p];
   assign rdata_s = mem[raddr_s];
   assign rdata_d = mem[raddr_d];
+  for (genvar r = 0; r < 8; r++) begin : g_one
+    assign one[r] = mem[r] == 8'd1;
+  end
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin

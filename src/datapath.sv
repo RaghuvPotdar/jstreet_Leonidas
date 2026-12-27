@@ -188,6 +188,7 @@ module datapath (
   wire  [7:0]  rf_rdata_p;
   wire  [7:0]  rf_rdata_s;
   wire  [7:0]  rf_rdata_d;
+  wire  [7:0]  rf_one;
 
   logic        do_start;
   logic        do_one;
@@ -222,7 +223,8 @@ module datapath (
       .raddr_d (rf_raddr_d),
       .rdata_p (rf_rdata_p),
       .rdata_s (rf_rdata_s),
-      .rdata_d (rf_rdata_d)
+      .rdata_d (rf_rdata_d),
+      .one     (rf_one)
   );
 
   function automatic logic is_pin(input logic [15:0] word);
@@ -303,6 +305,9 @@ module datapath (
   assign rf_raddr_p = field_rp(rd_word);
   assign rf_raddr_s = field_rs(rd_word);
   assign rf_raddr_d = field_rd(rd_word);
+  // DJNZ: the count is 1, so this is the last pass. Same as rn_dec == 0, but it only picks
+  // one ready bit: this is the slowest path (imem word to imem address).
+  wire djnz_last = rf_one[rd_word[10:8]];
 
   // Interlock (docs/isa.md, Register file): hz = the op reads a register whose write has
   // not landed. IN: not sampled yet, or sampled and waiting for the write port. OUTM
@@ -544,7 +549,7 @@ module datapath (
         hold_n = hold - 8'd1;
         rn     = buf_word[10:8];
         rn_dec = rf_rdata_s - 8'd1;
-        if (buf_word[15:12] == OP_DJNZ && rn_dec != 8'h00)
+        if (buf_word[15:12] == OP_DJNZ && !djnz_last)
           next_addr_n = buf_word[7:0];
         else if (buf_word[15:12] == OP_JL && pin_low(rf_rdata_p[3:0]))
           next_addr_n = buf_word[7:0];
@@ -599,7 +604,7 @@ module datapath (
           rf_we    = 1'b1;
           rf_waddr = rn;
           rf_wdata = rn_dec;
-          if (rn_dec != 8'h00)
+          if (!djnz_last)
             next_addr_n = op_word[7:0];
           else
             next_addr_n = op_addr + 8'd1;
