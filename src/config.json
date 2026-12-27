@@ -33,6 +33,9 @@
   "GRT_RESIZER_SETUP_SLACK_MARGIN": 2.5,
   "PL_TIMING_DRIVEN": 1,
 
+  "//": "No delay buffers in the memory clock: the memories tick before the flops, so the address needs fewer hold cells",
+  "CTS_DELAY_BUFFER_DERATE_PCT": 0,
+
   "//": "RUN_LINTER, LINTER_INCLUDE_PDK_MODELS - Disabling the linter is not recommended!",
   "RUN_LINTER": 1,
   "LINTER_INCLUDE_PDK_MODELS": 1,
