@@ -24,7 +24,7 @@
 
     LDI  R1, 0xBA        # CPIN SCL, DPIN SDA
     LDI  R2, 0x00        # ch0
-    LDI  R3, 0
+    LDI  R3, 17          # ch1: B = 17, SDA changes 16 clocks later (LD). ch0: not used
     CFGA R1, R2, R3
     LDI  R2, 0x20        # ch1
     CFGA R1, R2, R3
@@ -42,7 +42,7 @@
     CFGB R1, R2, R3
     LDI  R1, 0xA8        # fall, MSB first, N = 9
     LDI  R2, 0x39        # ch1, OD, IL = 1, TX
-    LDI  R3, 0
+    LDI  R3, 0x08        # LD (launch delay)
     CFGB R1, R2, R3
     LDI  R1, 0x0F        # period, LSB first, N = 16
     LDI  R2, 0x55        # ch2, OD, IL = 0, SE, TX

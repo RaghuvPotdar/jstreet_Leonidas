@@ -189,7 +189,7 @@ def check_times(m, sp, tag):
     assert not bad, f"{tag}: below UM10204 {bad}, need {s}"
     assert {"low", "high", "su_dat", "hd_sta", "su_sto"} <= set(ns), f"{tag}: not measured, got {sorted(ns)}"
     assert f <= s["f"], f"{tag}: SCL is {f:.0f} Hz"
-    assert ns["hd_chip"] > 0, f"{tag}: SDA changes at the SCL fall"  # known limit 50 to 70 ns, section 1
+    assert ns.get("hd_chip", 0) >= 300, f"{tag}: SDA changes {ns.get('hd_chip')} ns after the SCL fall, need 300"  # LD
 
 
 def idle(bus, tag):

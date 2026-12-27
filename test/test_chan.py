@@ -2259,7 +2259,7 @@ async def test_period_rx_se0_no_edges(dut):
 # ------------------------------------------------------------------ interlock (docs/isa.md, Register file)
 
 ARCH = "uo_q uio_q oe_q halted wto wt_on wt_mp wt_ms wt_tp wt_ts".split()  # RX/host-read state removed (U9)
-CH_ARCH = "run dir dpin cpin gpin ge gpol b nm1 msb mode se il od nb pd wl rv fb fc".split()
+CH_ARCH = "run dir dpin cpin gpin ge gpol b nm1 msb mode se il od nb pd wl ld fb fc".split()
 
 
 def raw(word):
@@ -2343,7 +2343,7 @@ IL_OPS = [
     ("CFGA P", "CFGA {x}, R3, R5", 0x4C, 0x98, 0), ("CFGA S", "CFGA R1, {x}, R5", 0x4C, 0x98, 1),
     ("CFGA D", "CFGA R1, R3, {x}", 0x4C, 0x98, 0), ("CFGB P", "CFGB {x}, R3, R5", 0x4C, 0x98, 0),
     ("CFGB S", "CFGB R1, {x}, R5", 0x4C, 0x98, 1), ("CFGB D", "CFGB R1, R3, {x}", 0x02, 0x05, 0),
-    ("PUSH S", "PUSH 0, {x}, 0, 1", 0x4C, 0x98, 1), ("CTL P", "CTL  {x}, R1, R5", 0x02, 0x04, 0),
+    ("PUSH S", "PUSH 0, {x}, 0, 1", 0x4C, 0x98, 1), ("CTL P", "CTL  {x}, {x}, R5", 0x01, 0x02, 0),
     ("CTL S", "CTL  R3, {x}, R5", 0x01, 0x02, 1),
     # CTL reads Rd (section 4, read set 1111). Rs = Rd = x: Rs[6] = 1 in both values; Rd differs in R and W.
     ("CTL D", "CTL  R3, {x}, {x}", 0x62, 0xC4, 0), ("WAIT P", "WAIT {x}, R5, R1", 0x01, 0x02, 0),
@@ -2433,7 +2433,7 @@ IL_PATHS = ([("in", rd, st, "") for rd in (1, 2, 3, 4, 5, 8) for st in (0, 1)]
 # The stream pointer R6: 1 after the LD, 2 after the refill write-back.
 IL_PTR = [("PSET P", "PSET {x}, 0, R3", 0), ("PSET D", "PSET R1, 0, {x}", 0), ("OUT S", "OUT  R1, {x}, R3", 0),
           ("DJNZ", "DJNZ {x}, t", 0), ("LD S", "LD   R5, [{x}]", 0),
-          ("CTL P", "CTL  {x}, R1", 0), ("CTL S", "CTL  R1, {x}", 0)]
+          ("CTL P", "CTL  {x}, {x}", 0), ("CTL S", "CTL  R1, {x}", 0)]
 
 
 @cocotb.test(skip=GL, timeout_time=20000, timeout_unit="sec")
@@ -5010,3 +5010,359 @@ async def test_wl_ignored(dut):
         assert len(set(trace[0])) > 3, f"fixture: {name}: no activity"
         d = [i for i, (x, y) in enumerate(zip(*trace)) if x != y]
         assert not d, f"{name}: WL = 1 differs from WL = 0 at A + {d[:5]}: {trace[0][d[0]]} {trace[1][d[0]]}"
+
+
+# ------------------------------------------------------------------ launch delay (LD, docs/channels.md section 2)
+
+def ld_probes(dut, c):
+    h = chan(dut, c)
+    return {**tx_probes(dut, c), **{n: (lambda n: lambda: sig(h, n))(n) for n in ("t", "ld", "rif")}}
+
+
+def ld_src(c, words, n, b, ld=1, tail="", start=START, **kw):
+    """TX clock mode on MISO, MSB first, IL = 1, the words in the queue, CTL start, tail."""
+    kw = dict(cpin=SCK, gpin=CS, b=b, nm1=n - 1, msb=1, mode=1, dir=1, il=1, ld=ld) | kw
+    return (cfg_src(c, MISO, **kw) + "".join(push_src(c, w, 2) for w in words) + ctl_src(1 << c, start) + tail
+            + "    HALT\n")
+
+
+async def ld_boot(dut, c, src, ctls=1):
+    pads, mon = await boot(dut, src, ld_probes(dut, c), host_oe=0x0C, host_val=1 << (CS - 8))
+    await until_commit(dut, mon, is_ch(3), n=ctls)
+    return pads, mon
+
+
+def ld_units(n, count, seed):
+    """count units of n bits: (words, all bits in send order, MSB first)."""
+    bits = pattern(n * count, seed)
+    return [unit_value(bits[i * n:i * n + n], 1) for i in range(count)], bits
+
+
+async def ld_clock(dut, pads, mon, mode, count, half):
+    """count MODE edges on SCK, a level change every `half` clocks. Returns their input-change edges e0."""
+    e0, lv = [], 0
+    while len(e0) < count:
+        lv ^= 1
+        set_uio(pads, SCK, lv)
+        if mode >> (1 - lv) & 1:
+            e0.append(mon.e)
+        await tick(dut, half)
+    return e0
+
+
+def ld_check(mon, first, bits, e0, d, end, tag):
+    """Section 2: bit 0 on the pad from `first`, bit k from MODE edge k (e0) + 4 + d, d = B - 1 (LD = 0: 0)."""
+    check_wave(mon, MISO, expect_wave([(first, bits[0])] + [(e + 4 + d, bits[k + 1]) for k, e in enumerate(e0)]),
+               first, end, tag)
+
+
+@cocotb.test(skip=GL, timeout_time=2000, timeout_unit="sec")
+async def test_ld_shift(dut):
+    """LD = 1: pad, pop, peek of the next unit and UR are those of LD = 0, B - 1 clocks later (both runs are
+    checked against the same edges, d = 0 and d = B - 1). MODE 01, 10, 11, N 1..16, gate and no gate,
+    B = 2, 3, 4, P, P + 1. The first bit after the activation is not delayed; the gate end is not delayed."""
+    c, half = 6, 4
+    for gate in (0, 1):
+        for mode in (1, 2, 3):
+            p = half if mode == 3 else 2 * half
+            for n in range(1, 17):
+                count = 8 if n < 3 else 3
+                words, bits = ld_units(n, count, n + mode)
+                bits += [1] * 4
+                for b in [0] + sorted({2, 3, 4, p, p + 1}):  # 0: the plain run
+                    d = max(b - 1, 0)
+                    tag = f"gate={gate} mode={mode} n={n} P={p} B={b}"
+                    pads, mon = await ld_boot(dut, c, ld_src(c, words, n, b or 9, int(b > 0), ge=gate, mode=mode))
+                    a = mon.chq(is_ch(3))[0]
+                    if gate:
+                        set_uio(pads, CS, 0)
+                        a = mon.e + 2
+                    await tick(dut, 5)
+                    e0 = await ld_clock(dut, pads, mon, mode, n * count + 2, half)
+                    await tick(dut, d + 6)
+                    up = mon.e
+                    set_uio(pads, CS, 1)
+                    await tick(dut, 6)
+                    ld_check(mon, a + 2, bits, e0, d, up + 3, tag)
+                    assert not gate or [mon.oe(up + i, MISO) for i in (2, 3)] == [1, 0], f"{tag}: release at the gate end"
+                    r = mon.rows
+                    got = [e for e in range(a, mon.e) if r[e]["fc"] < r[e - 1]["fc"]]
+                    assert got == [e0[u * n] + 3 + d for u in range(count)], f"{tag}: pops {got}"
+                    assert mon.rises("ur") == [e0[n * count] + 3 + d], f"{tag}: UR {mon.rises('ur')}"
+                    mon.stop()
+                    pads.stop()
+
+
+@cocotb.test(skip=GL)
+async def test_ld_limits(dut):
+    """Section 1: B = 1: no MODE edge ever acts, only the first bit is on the pad. B = P + 2: bits are lost."""
+    c, n, half = 3, 5, 4
+    words, bits = ld_units(n, 3, 4)
+    for b in (1, 2 * half + 2):
+        pads, mon = await ld_boot(dut, c, ld_src(c, words, n, b))
+        a = mon.chq(is_ch(3))[0]
+        e0 = await ld_clock(dut, pads, mon, 1, 3 * n, half)
+        await tick(dut, 20)
+        if b == 1:
+            check_wave(mon, MISO, expect_wave([(a + 2, bits[0])]), a + 2, mon.e, "B = 1")
+            assert (mon.rows[-1]["fc"], mon.rows[-1]["ur"]) == (3, 0), "B = 1: a unit was committed"
+        else:
+            got = [mon.pad(e + 3 + b, MISO) for e in e0]
+            assert got != (bits + [1])[1:] and mon.rows[-1]["fc"] > 0, "B = P + 2: no bit was lost"
+        mon.stop()
+        pads.stop()
+
+
+@cocotb.test(skip=GL, timeout_time=1000, timeout_unit="sec")
+async def test_ld_pending_dropped(dut):
+    """An edge that is pending when the channel goes inactive never acts. B = 100, so the edge acts at X = e0 +
+    3 + 99. Events `off` clocks before X: CTL stop, CTL start, CFGA, CFGB with channel edge X - off, or the gate
+    seen inactive in the clock that ends at X - off. The channel is active again before X (off = 60): the
+    first bit comes at once, nothing happens at X, the next edge is delayed as usual. Pending edge = the commit
+    of a unit (it stays in the queue) or an edge in a unit (that unit is dropped). off = 0: a CTL acts at
+    the edge X itself, the commit counts (as LD = 0); the gate is inactive in the clock before X: dropped.
+    The SCK edge in the first active clock after the gate pulse is not counted."""
+    c, n, b = 2, 8, 100
+    d = b - 1
+    words, bits = ld_units(n, 3, 9)
+    kw = dict(cpin=SCK, gpin=CS, b=b, nm1=n - 1, msb=1, mode=1, dir=1, il=1, ld=1)
+    again = "".join(push_src(c, w, 2) for w in words) + ctl_src(1 << c, START)
+    ops = {"gate": "", "stop": ctl_src(1 << c, STOP) + ctl_src(1 << c, START), "start": ctl_src(1 << c, START),
+           "cfga": cfga_only(c, MISO, **kw) + again, "cfgb": cfgb_only(c, MISO, **kw) + again}
+    wait = "".join(DELAY.format(l=f"d{i}").replace("12", "250") for i in range(2))
+    for op, code in ops.items():
+        fn = {"cfga": 0, "cfgb": 1}.get(op, 3)
+        nct = {"gate": 1, "stop": 3}.get(op, 2)
+        src = ld_src(c, words, n, b, tail=wait + code if code else "", ge=int(op == "gate"))
+        if code:  # first run: the channel edge of the event
+            pads, mon = await ld_boot(dut, c, src, nct)
+            q0 = mon.chq(is_ch(fn))[1]
+            mon.stop()
+            pads.stop()
+        for edges in (1, 3):
+            for off in (60, 10, 1, 0):
+                tag = f"{op}, edge {edges} pending, {off} clocks before X"
+                pads, mon = await ld_boot(dut, c, src)
+                if not code:
+                    set_uio(pads, CS, 0)
+                    q0 = mon.e + 500
+                x = q0 + off
+                last = x - 3 - d
+                assert last - (edges - 1) * 110 > mon.e + 3, f"fixture: {tag}: too early {mon.e} {last}"
+                for i in range(edges):
+                    await rise_at(dut, pads, mon, last - (edges - 1 - i) * 110, high=3)
+                if not code:
+                    while mon.e < q0 - 3:
+                        await tick(dut)
+                    set_uio(pads, CS, 1)  # sampled at q0 - 1, inactive in the clock that ends at q0
+                    await tick(dut, 6)
+                    set_uio(pads, CS, 0)
+                    set_uio(pads, SCK, 1)
+                    a = mon.e + 2
+                    await tick(dut, 3)
+                    set_uio(pads, SCK, 0)
+                else:
+                    await until_commit(dut, mon, is_ch(3), n=nct)
+                    a = mon.chq(is_ch(3))[nct - 1]
+                    assert mon.chq(is_ch(fn))[1] == q0, f"fixture: {tag}: the event moved"
+                e1 = max(x, a + d) + 12
+                assert off < 60 or x > a + 4, f"fixture: {tag}: not active again before X"
+                await rise_at(dut, pads, mon, e1, high=3)
+                await tick(dut, d + 8)
+                r = mon.rows
+                assert (r[q0 - 1]["t"], r[q0]["t"]) == (off + 1, 0), f"{tag}: t {r[q0 - 1]['t']}, {r[q0]['t']}: not pending"
+                popped = int(edges == 3 or (off == 0 and op in ("stop", "start")))
+                left = 3 if fn != 3 else 3 - popped
+                u = bits[(3 - left) * n:]
+                ld_check(mon, a + 2, u, [e1], d, mon.e, tag)
+                fc = [r[e]["fc"] for e in range(a, mon.e)]
+                want = [left if e < e1 + 3 + d else left - 1 for e in range(a, mon.e)]
+                assert fc == want, f"{tag}: count {sorted(set(fc))}, want {left} until the next edge acts"
+                assert not any(y["ur"] for y in r[a:]), f"{tag}: UR"
+                mon.stop()
+                pads.stop()
+
+
+@cocotb.test(skip=GL)
+async def test_ld_ignored(dut):
+    """LD = 1 changes nothing for RX (clock mode, period SE 0 and 1), period TX (SE 0 and 1) and FB = 1:
+    pads and state are the same at every edge as with LD = 0. (I2C target mode: test_i2ct.py.)"""
+    c = 5
+    tx, rx = dict(dpin=MISO, dir=1, il=1, nm1=7), dict(dpin=MOSI, nm1=4, il=1, nb=1)
+    line = [1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0, 1, 0, 1, 1]  # frames of 5 bits, 8 clocks per bit
+    cases = {"clock RX": dict(cpin=SCK, mode=3, **rx), "period RX": dict(mode=0, **rx),
+             "period RX SE": dict(mode=0, se=1, **rx), "period TX": dict(mode=0, **tx),
+             "period TX SE": dict(mode=0, se=1, **tx), "FB": dict(cpin=SCK, mode=1, fb=1, **tx),
+             "FB both": dict(cpin=SCK, mode=3, fb=1, **tx)}
+    for name, kw in cases.items():
+        trace = []
+        for ld in (0, 1):
+            src = (cfg_src(c, b=8, ld=ld, **kw) + push_src(c, 0x96, 1) + push_src(c, 0x35, 1) + ctl_src(1 << c, START)
+                   + "    HALT\n")
+            pads, mon = await boot(dut, src, {**rx_probes(dut, c), **ld_probes(dut, c)}, host_oe=0x18, host_val=0x10)
+            a = (await until_commit(dut, mon, is_ch(3), settle=1))[0] + 1
+            for j, v in enumerate(line):
+                set_uio(pads, MOSI, v)
+                await tick(dut, 3)
+                set_uio(pads, SCK, j & 1)
+                await tick(dut, 5)
+            assert mon.rows[-1]["ld"] == ld, f"fixture: {name}: LD is not {ld}"
+            trace.append([{k: v for k, v in r.items() if k != "ld"} for r in mon.rows[a:]])
+            mon.stop()
+            pads.stop()
+        keys = ("k", "slot0") if "RX" in name else ("q", "fc")
+        assert all(len({r[k] for r in trace[0]}) > 1 for k in keys), f"fixture: {name}: no activity"
+        diff = [i for i, (y, z) in enumerate(zip(*trace)) if y != z]
+        assert not diff, f"{name}: LD = 1 differs from LD = 0 at A + {diff[:5]}: {trace[0][diff[0]]} {trace[1][diff[0]]}"
+
+
+@cocotb.test(skip=GL)
+async def test_ld_ctl_reserved(dut):
+    """CTL Rs[4], Rs[5] are reserved: at the start, or alone on a running channel, they do not change LD."""
+    c, n, b = 1, 5, 7
+    words, bits = ld_units(n, 2, 6)
+    for ld in (0, 1):
+        for v in (0x10, 0x20, 0x30):
+            for start, tail, ctls in ((START | v, "", 1), (START, ctl_src(1 << c, v), 2)):
+                tag = f"LD={ld} CTL {start:#x}{' then ' + hex(v) if tail else ''}"
+                pads, mon = await ld_boot(dut, c, ld_src(c, words, n, b, ld, tail=tail, start=start), ctls)
+                a = mon.chq(is_ch(3))[0]
+                e0 = await ld_clock(dut, pads, mon, 1, 2 * n, 5)
+                await tick(dut, b + 6)
+                ld_check(mon, a + 2, bits + [1], e0, ld * (b - 1), mon.e, tag)
+                assert mon.rows[-1]["ld"] == ld, f"{tag}: LD changed"
+                mon.stop()
+                pads.stop()
+
+
+@cocotb.test(skip=GL)
+async def test_ld_refill(dut):
+    """A refill lands while an edge is pending: N = 1, 6 units (4 in txstore). P = 10, B = 11: every unit goes
+    out. P = 2, B = 2 and 3: a refill lands at the edge that peeks, the same idle unit and UR as with
+    LD = 0. The LD run is the plain run B - 1 clocks later: pad, count, UR."""
+    c = 4
+    bits = [0, 1, 0, 0, 1, 0]
+    for p, bs in ((10, (11,)), (2, (2, 3))):
+        base = None
+        for b in (0,) + bs:
+            d = max(b - 1, 0)
+            pads, mon = await ld_boot(dut, c, ld_src(c, bits, 1, b or 9, int(b > 0)))
+            await tick(dut, 8)
+            s = mon.e
+            for i in range(8):
+                await rise_at(dut, pads, mon, s + 2 + p * i)
+            await tick(dut, d + 12)
+            r = mon.rows
+            assert not b or any(x["rif"] and x["t"] for x in r[s:]), f"fixture: P={p} B={b}: no refill while pending"
+            got = [(mon.pad(e, MISO), r[e - 1]["fc"], r[e - 1]["ur"]) for e in range(s, s + 7 * p + d + 12)]
+            if p == 10:
+                ld_check(mon, s, bits + [1] * 3, [s + 2 + p * i for i in range(8)], d, mon.e, f"P={p} B={b}")
+            if not b:
+                base = got
+                ur = mon.rises("ur")[0]
+                assert p == 10 or r[ur]["fc"] > 0, "fixture: P = 2: no idle unit before the queue is empty"
+            else:
+                assert got[d:] == base[:len(got) - d], f"P={p} B={b}: not the plain run {d} clocks later"
+            mon.stop()
+            pads.stop()
+
+
+@cocotb.test(skip=GL)
+async def test_ld_push_flush(dut):
+    """PUSH while the edge that peeks the next unit is pending (B = 25, it acts at X4): channel edge Q < X4:
+    the unit goes out next. Q >= X4: the peek saw an empty queue: an idle unit, UR at the next edge, then the unit.
+    CTL flush while the commit edge of a peeked unit is pending (X1): pad IL from Q + 1, an idle unit, UR at X1."""
+    c, n, b, per = 7, 4, 25, 40
+    d = b - 1
+    (w0, w1), bits = ld_units(n, 2, 2)
+    assert 0 in bits[n:] and bits[n] == 0, "fixture: unit 2 must start with 0 (IL = 1)"
+    wait = DELAY.format(l="d").replace("12", "200")
+    for op, offs in (("push", (-20, -2, -1, 0, 1, 9)), ("flush", (-20, -1, 1))):
+        fn = 2 if op == "push" else 3
+        src = ld_src(c, [w0], n, b, tail=wait + (push_src(c, w1, 2) if op == "push" else ctl_src(1 << c, FLUSH)))
+        nq = 3 if op == "push" else 1
+        pads, mon = await ld_boot(dut, c, src)
+        await until_commit(dut, mon, is_ch(fn), n=nq + 1)
+        q = mon.chq(is_ch(fn))[nq]
+        mon.stop()
+        pads.stop()
+        for off in offs:
+            tag = f"{op} at X + {off}"
+            pads, mon = await ld_boot(dut, c, src)
+            a = mon.chq(is_ch(3))[0]
+            x = q - off  # the edge that peeks (push) or commits (flush)
+            e0 = [x - 3 - d + per * (i - (3 if op == "push" else 0)) for i in range(8)]
+            for e in e0:
+                await rise_at(dut, pads, mon, e, high=3)
+            await tick(dut, d + 8)
+            r = mon.rows
+            assert mon.chq(is_ch(fn))[nq] == q, f"fixture: {tag}: the op moved"
+            assert off >= 0 or r[q]["t"] == -off, f"fixture: {tag}: no edge pending"
+            act = [e + 3 + d for e in e0]
+            if op == "push":
+                late = off >= 0
+                want = bits[:n] + ([1] * n if late else []) + bits[n:] + [1]
+                ur = [act[4]] if late else []
+                ld_check(mon, a + 2, want, e0, d, mon.e, tag)
+            elif off < 0:
+                ur = [act[0]]
+                check_wave(mon, MISO, expect_wave([(a + 2, bits[0]), (q + 1, 1)]), a + 2, mon.e, tag)
+            else:  # committed at X: the unit goes out whole
+                ur = [act[4]]
+                ld_check(mon, a + 2, bits[:n] + [1] * 5, e0, d, mon.e, tag)
+            assert mon.rises("ur") == ur, f"{tag}: UR {mon.rises('ur')}, want {ur}"
+            mon.stop()
+            pads.stop()
+
+
+@cocotb.test(skip=GL, timeout_time=2000, timeout_unit="sec")  # cycle-exact RTL edges
+async def test_ld_big_b(dut):
+    """LD uses all of B = (Rd = 0 ? 256 : Rd) << E: 256, 5 << 3 = 40, and the largest, 32,768. 0x55 MSB first,
+    IL = 1: bits 0, 1, 0, so each of the two edges changes the pad, at e0 + B + 3."""
+    for e, rd, b in ((0, 0, 256), (3, 5, 40), (7, 0, 32768)):
+        src = cfg_src(2, 4, cpin=SCK, b=rd, nm1=7, msb=1, mode=1, dir=1, il=1, ld=1)
+        assert src.count("LDI  R3, 8\n") == 1, "fixture: CFGB Rd"
+        src = src.replace("LDI  R3, 8\n", f"LDI  R3, {8 | e << 5}\n") + push_src(2, 0x55, 1) + ctl_src(4, START) + "    HALT\n"
+        pads, mon = await boot(dut, src, {}, host_oe=0x0C, host_val=0)
+        await until_commit(dut, mon, is_ch(3))
+        await tick(dut, 6)
+        es = []
+        for _ in range(2):
+            set_uio(pads, SCK, 1)
+            es.append(mon.e)
+            await tick(dut, 3)
+            set_uio(pads, SCK, 0)
+            await tick(dut, b - 4)               # P = B - 1, the smallest P
+        await tick(dut, b + 10)
+        got = mon.changes(lambda x: mon.pad(x, 4), es[0])
+        assert got == [x + b + 3 for x in es], f"B {b}: changes at {[x - es[0] for x in got]}, want {[x + b + 3 - es[0] for x in es]}"
+        mon.stop()
+        pads.stop()
+
+
+@cocotb.test(skip=GL)  # cycle-exact RTL edges
+async def test_ld_pd(dut):
+    """LD with PD = 1: with the gate inactive the pad is driven and shows bit 0 of the queue head, IL if the
+    queue is empty. Two units of 4 bits (heads 0 and 1), IL = 0 and 1."""
+    for il in (0, 1):
+        src = (cfg_src(2, MISO, cpin=SCK, gpin=CS, ge=1, b=6, nm1=3, msb=1, mode=1, dir=1, il=il, pd=1, ld=1)
+               + push_src(2, 0x5, 1) + push_src(2, 0xA, 1) + ctl_src(4, START) + "    HALT\n")
+        pads, mon = await boot(dut, src, {}, host_oe=0x0C, host_val=1 << (CS - 8))
+        await until_commit(dut, mon, is_ch(3))
+        await tick(dut, 6)
+        for i, head in enumerate((0, 1, il)):
+            got = mon.pad(mon.e, MISO), mon.oe(mon.e, MISO)
+            assert got == (head, 1), f"IL {il}, gate off after {i} units: pad/oe {got}, want ({head}, 1)"
+            if i == 2:
+                break
+            set_uio(pads, CS, 0)
+            await tick(dut, 6)
+            for _ in range(3):                   # bits 1..3: 3 edges, then the gate goes off with all of them done
+                set_uio(pads, SCK, 1)
+                await tick(dut, 6)
+                set_uio(pads, SCK, 0)
+                await tick(dut, 6)
+            set_uio(pads, CS, 1)
+            await tick(dut, 6)
+        mon.stop()
+        pads.stop()

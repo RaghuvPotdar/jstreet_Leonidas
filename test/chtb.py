@@ -14,7 +14,7 @@ from test_rx import Pads, asm, clock_edge, load, reset, rtl  # noqa: F401
 
 
 def cfg_src(c, dpin, cpin=0, gpin=0, ge=0, b=8, nm1=7, msb=0, mode=1, dir=0, gpol=0, se=0, il=0,
-            od=0, nb=0, pd=0, wl=0, rv=0, fb=0):
+            od=0, nb=0, pd=0, wl=0, ld=0, fb=0):
     """CFGA + CFGB of channel c (section 4 field layout). Uses R1..R3."""
     return f"""
     LDI  R1, {(cpin << 4) | dpin}
@@ -23,7 +23,7 @@ def cfg_src(c, dpin, cpin=0, gpin=0, ge=0, b=8, nm1=7, msb=0, mode=1, dir=0, gpo
     CFGA R1, R2, R3
     LDI  R1, {(mode << 6) | (msb << 5) | nm1}
     LDI  R2, {(c << 5) | (od << 4) | (il << 3) | (se << 2) | (gpol << 1) | dir}
-    LDI  R3, {(fb << 4) | (rv << 3) | (wl << 2) | (pd << 1) | nb}
+    LDI  R3, {(fb << 4) | (ld << 3) | (wl << 2) | (pd << 1) | nb}
     CFGB R1, R2, R3
 """
 

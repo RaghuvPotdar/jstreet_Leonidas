@@ -67,11 +67,11 @@ module chan #(
   logic [3:0]  gpin;
   logic [7:0]  b;
   logic [2:0]  e;          // B exponent: B = (b = 0 ? 256 : b) << e
-  logic        se, il, ge, gpol, msb, od, pd, wl, rv, fb;
+  logic        se, il, ge, gpol, msb, od, pd, wl, ld, fb;
   // State.
   logic        run;
   logic [4:0]  k;          // RX: bits in the unit. TX: bits launched.
-  logic [14:0] t;          // period counter
+  logic [14:0] t;          // period counter. TX clock mode, LD: launch delay counter
   logic [1:0]  ph;         // period SE: RX 0 start, 1 data, 2 stop. TX 0 start, 1 data, 2 stop.
   logic [15:0] sh;
   logic        q, cprev, dprev;
@@ -106,7 +106,7 @@ module chan #(
   logic [3:0]  dpin_n, cpin_n, gpin_n;
   logic [7:0]  b_n;
   logic [2:0]  e_n;
-  logic        dir_n, se_n, il_n, ge_n, gpol_n, msb_n, od_n, nb_n, pd_n, wl_n, rv_n, fb_n;
+  logic        dir_n, se_n, il_n, ge_n, gpol_n, msb_n, od_n, nb_n, pd_n, wl_n, ld_n, fb_n;
   logic [3:0]  nm1_n;
   logic        run_n;
   logic [4:0]  k_n;
@@ -122,7 +122,7 @@ module chan #(
   logic [4:0]  tr_n;
   logic        rreq_q, rreq_n, rreq_c;  // ch0 (I2C_EN): rreq from a flop, setup timing into the refill select (chans)
 
-  logic        din, cin, gin, act, rise, fall, medge, oedge, dedge;
+  logic        din, cin, gin, act, rise, fall, cedge, medge, oedge, dedge, dly;
   logic [15:0] bt;         // B, 1..32768
   logic [14:0] half, bm1;
   logic [4:0]  n;
@@ -148,7 +148,9 @@ module chan #(
   assign act   = run && (!ge || gin == gpol);
   assign rise  = cin && !cprev;
   assign fall  = !cin && cprev;
-  assign medge = (mode[0] && rise) || (mode[1] && fall);
+  assign cedge = (mode[0] && rise) || (mode[1] && fall);
+  assign dly   = ld && dir && !fb;           // launch delay: the MODE edge acts B - 1 clocks later (t)
+  assign medge = dly ? t == 15'd1 : cedge;
   assign oedge = (mode[1] && rise) || (mode[0] && fall);
   assign dedge = din != dprev;
   assign bt    = {7'd0, b == 8'h00, b} << e;
@@ -222,7 +224,7 @@ module chan #(
   always_comb begin
     mode_n = mode; dpin_n = dpin; cpin_n = cpin; gpin_n = gpin; b_n = b; e_n = e;
     dir_n = dir; se_n = se; il_n = il; ge_n = ge; gpol_n = gpol; msb_n = msb;
-    od_n = od; nb_n = nb; pd_n = pd; wl_n = wl; rv_n = rv; fb_n = fb; nm1_n = nm1;
+    od_n = od; nb_n = nb; pd_n = pd; wl_n = wl; ld_n = ld; fb_n = fb; nm1_n = nm1;
     run_n = run; k_n = k; t_n = t; ph_n = ph; sh_n = sh; q_n = q; st_n = st;
     txd_n = txd; pk_n = pk; pki_n = pki; uv_n = uv; pv_n = pv; lflag_n = lflag; ur_n = ur;
     lp_n = lpa; ls_n = ls; rq_n = rq; i2c_n = i2c_q;
@@ -389,6 +391,7 @@ module chan #(
         end
       end else if (!act) begin
         st_n  = 1'b0;
+        t_n   = 15'd0;                   // a delayed edge is dropped
         txd_n = 1'b0;
         pk_n  = 1'b0;                    // a peeked unit stays in the TX queue
         k_n   = 5'd0;
@@ -399,6 +402,10 @@ module chan #(
         // edge) only peeks: q = bit 0 of the head, or IL if the FIFO is empty.
         // The first MODE edge after it commits the unit: pop, or an idle unit and UR.
         peek = !st;
+        if (dly && st && cedge)
+          t_n = bm1;
+        else if (dly && t != 15'd0)
+          t_n = t - 15'd1;
         if (st && pk) begin
           if (medge) begin
             pk_n = 1'b0;
@@ -573,8 +580,6 @@ module chan #(
       s_n = S_IDLE; u_n = 1'b0; hs_n = 1'b0;  // I2C event 1 (R23e)
       if (i2c) pv_n = 1'b0;              // R18b: dropped, no loss
     end
-    if (ctl && ctl_v[4])
-      rv_n = ctl_v[5];
 
     if (cfga) begin
       dpin_n = vp[3:0]; cpin_n = vp[7:4]; gpin_n = vs[3:0]; ge_n = vs[4]; b_n = vd;
@@ -582,7 +587,7 @@ module chan #(
     if (cfgb) begin
       nm1_n = vp[3:0]; msb_n = vp[5]; mode_n = vp[7:6];
       dir_n = vs[0]; gpol_n = vs[1]; se_n = vs[2]; il_n = vs[3]; od_n = vs[4];
-      nb_n = vd[0]; pd_n = vd[1]; wl_n = vd[2]; rv_n = vd[3]; fb_n = vd[4]; e_n = vd[7:5];
+      nb_n = vd[0]; pd_n = vd[1]; wl_n = vd[2]; ld_n = vd[3]; fb_n = vd[4]; e_n = vd[7:5];
       i2c_n = vp[4];
       if (i2s) begin
         dir_n = 1'b0; nb_n = 1'b0; se_n = 1'b0; od_n = 1'b1; il_n = 1'b1;  // 2.2 Select
@@ -611,7 +616,7 @@ module chan #(
       dir <= 1'b0; dpin <= 4'd0; mode <= 2'b00; cpin <= 4'd0; b <= 8'h00; e <= 3'd0;
       se <= 1'b0; il <= 1'b0; ge <= 1'b0; gpol <= 1'b0; gpin <= 4'd0;
       nm1 <= 4'd0; msb <= 1'b0; od <= 1'b0; nb <= 1'b0; pd <= 1'b0;
-      wl <= 1'b0; rv <= 1'b0; fb <= 1'b0;
+      wl <= 1'b0; ld <= 1'b0; fb <= 1'b0;
       run <= 1'b0; k <= 5'd0; t <= 15'd0; ph <= 2'd0; sh <= 16'h0; q <= 1'b0;
       cprev <= 1'b0; dprev <= 1'b0; st <= 1'b0; txd <= 1'b0; uv <= 1'b0;
       pk <= 1'b0; pki <= 1'b0;
@@ -625,7 +630,7 @@ module chan #(
       dir <= 1'b0; dpin <= 4'd0; mode <= 2'b00; cpin <= 4'd0; b <= 8'h00; e <= 3'd0;
       se <= 1'b0; il <= 1'b0; ge <= 1'b0; gpol <= 1'b0; gpin <= 4'd0;
       nm1 <= 4'd0; msb <= 1'b0; od <= 1'b0; nb <= 1'b0; pd <= 1'b0;
-      wl <= 1'b0; rv <= 1'b0; fb <= 1'b0;
+      wl <= 1'b0; ld <= 1'b0; fb <= 1'b0;
       run <= 1'b0; k <= 5'd0; t <= 15'd0; ph <= 2'd0; sh <= 16'h0; q <= 1'b0;
       cprev <= 1'b0; dprev <= 1'b0; st <= 1'b0; txd <= 1'b0; uv <= 1'b0;
       pk <= 1'b0; pki <= 1'b0;
@@ -638,7 +643,7 @@ module chan #(
       dir <= dir_n; dpin <= dpin_n; mode <= mode_n; cpin <= cpin_n; b <= b_n; e <= e_n;
       se <= se_n; il <= il_n; ge <= ge_n; gpol <= gpol_n; gpin <= gpin_n;
       nm1 <= nm1_n; msb <= msb_n; od <= od_n; nb <= nb_n; pd <= pd_n;
-      wl <= wl_n; rv <= rv_n; fb <= fb_n;
+      wl <= wl_n; ld <= ld_n; fb <= fb_n;
       run <= run_n; k <= k_n; t <= t_n; ph <= ph_n; sh <= sh_n; q <= q_n;
       cprev <= cin; dprev <= din; st <= st_n; txd <= txd_n; uv <= uv_n;
       pk <= pk_n; pki <= pki_n;
@@ -656,6 +661,6 @@ module chan #(
     $fatal(1, "chan: rreq_q=%b != rreq_c=%b at %0t", rreq_q, rreq_c, $time);
 `endif
 
-  wire _unused = &{1'b0, rv, vs[7:5], ctl_v[7:6], vp[4], len, 1'b0};  // c and reserved bits: decoded in chans; vp[4], len: I2C_EN only
+  wire _unused = &{1'b0, vs[7:5], ctl_v[7:4], vp[4], len, 1'b0};  // c and reserved bits: decoded in chans; vp[4], len: I2C_EN only
 
 endmodule

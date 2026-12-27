@@ -36,7 +36,7 @@ No MISO. Duplex needs `IN` (not silicon).
 - `ch_i2c_read.asm`: 2 bytes (ACK, NACK), repeated START, 1 byte (NACK), STOP. Each received unit goes out on a UART, `uo[4]`, 115,200 baud: start, ACK bit, byte LSB first, stop (9 data bits).
 - SCL held low by the bus: after 65,536 clocks (`WAIT` timeout) the program releases both lines and halts. SDA or SCL low before START: it halts and drives nothing. SDA stuck low during a transfer reads as an ACK ([channels.md](channels.md) section 1).
 - Speed: `BM`, `BE`, `T` in the file. 100 kHz: 75, 0x44, 150. 400 kHz: 79, 0x04, 40. Measured in the cocotb model (`test_i2c_ch.py`) at 60 MHz: 90.5 to 99.5 kHz and 335 to 373 kHz, for the maximum rise time and for none. The bus times are in [channels.md](channels.md) section 5.
-- Known limit: SDA changes about 4 clocks (67 ns) after the SCL fall, so the SCL fall must be fast ([channels.md](channels.md) section 1).
+- ch1 uses the launch delay (LD, B = 17): SDA changes 20 clocks (333 ns) after the SCL fall, at both speeds ([channels.md](channels.md) section 2).
 - `i2c_write.asm` and `i2c_read.asm` do the same job with the core driving SCL.
 
 ## I2C target with a register bank: `asm/examples/i2c_target_burst.asm`, `i2c_target_rt.asm`

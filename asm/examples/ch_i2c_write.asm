@@ -3,7 +3,8 @@
 # SDA uio2 (10), SCL uio3 (11), external pull-ups on both.
 # ch2 clock:    period TX, start bit, IL = 0, open drain, WL (waits while SCL is held low), LSB first.
 #               One unit 0xAAAA = 9 SCL pulses. SCL then stays low until the next unit.
-# ch1 data out: TX, launches on the SCL fall, MSB first, N = 9, open drain, IL = 1.
+# ch1 data out: TX, launches on the SCL fall, MSB first, N = 9, open drain, IL = 1. Launch delay (LD, B = 17):
+#               SDA changes 20 clocks (333 ns) after the SCL fall at the pin.
 # ch0 data in:  RX, samples on the SCL rise, MSB first, N = 9, core only (NB).
 # A unit is 9 bits: the byte, then the ACK bit. We send ACK bit 1 (released), so the unit is
 # byte x 2 + 1. The received unit has the target's ACK in bit 0 (0 = ACK).
@@ -32,7 +33,7 @@
 
     LDI  R1, 0xBA        # CPIN SCL, DPIN SDA
     LDI  R2, 0x00        # ch0
-    LDI  R3, 0
+    LDI  R3, 17          # ch1: B = 17, SDA changes 16 clocks later (LD). ch0: not used
     CFGA R1, R2, R3
     LDI  R2, 0x20        # ch1
     CFGA R1, R2, R3
@@ -46,7 +47,7 @@
     CFGB R1, R2, R3
     LDI  R1, 0xA8        # fall, MSB first, N = 9
     LDI  R2, 0x39        # ch1, OD, IL = 1, TX
-    LDI  R3, 0
+    LDI  R3, 0x08        # LD (launch delay)
     CFGB R1, R2, R3
     LDI  R1, 0x0F        # period, LSB first, N = 16
     LDI  R2, 0x55        # ch2, OD, IL = 0, SE, TX
