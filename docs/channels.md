@@ -80,6 +80,11 @@ Whose problem: **chip** = this design. **protocol** = the bus standard. **host**
 | I2C target: 1 MHz (Fast-mode Plus): not supported | Out of scope of I6. Not tested. At E = 3 the SDA hold after the SCL fall is 200 ns. | chip | Use 100 kHz or 400 kHz with E = 4. |
 | I2C target: a ch1..ch7 `PUSH` that meets a ch0 bank write in the txstore port is dropped and sets L (until U8) | One txstore port. The ch0 bank write wins. A ch1..ch7 `PUSH` cannot meet a ch0 fill write (CH ops commit ≥ 2 clocks apart). | chip | Accept until U8 (the `PUSH` stall). |
 | I2C target: ch0 bank traffic delays ch1..ch7 refills | Port order: ch0 fill write > ch0 bank write > ch0 bank read > ch1..ch7 refills (2.1). j grows by 1 per ch0 bank op and by 1 per ch0 fill write (2 when they meet). | chip | **Rule:** TX units of ch1..ch7 ≥ 10 + f clocks, f = ch0 `PUSH`es in any 10 clocks while they run. Math: ch0 is not a TX channel in I2C mode, so at most 7 refills (ch1..ch7) follow a pop at E: granted E + 1 .. E + 7. One I2C byte makes at most 1 bank op in that window (bytes are ≥ 9 SCL periods apart): E + 8. Each ch0 fill write adds 1: E + 8 + f. The read of ch7 lands at E + 9 + f, which must be before the next commit (2.1 clock mode N = 1): units ≥ 10 + f. No ch0 `PUSH`: 10 clocks, as in 2.1. |
+| I2C target on channels: the core must answer in time | At 400 kHz with the bus minimum times the program has these clocks to spare: about 18 for the address (t_VD;ACK), 22 for the ACK of a byte, 72 for a read NACK, 110 for a START. Measured in simulation at 60 MHz. | chip / user | Give the core no other work during a 400 kHz transfer. At 100 kHz there is more time. A late ACK (address or byte) becomes a NACK for the rest of the transfer. **Will not work:** an address ACK that is 40 to 72 clocks later than normal (400 kHz, 300 ns rise). It meets the SCL rise: SDA changes while SCL rises or is high, which other devices can read as a START. The program cannot see this in time. A late stop after a read NACK can hold SDA low and block the STOP. A late START can shift the address bits. |
+| I2C target on channels: a NACKed byte can still reach the host | The byte was stored, but the ACK came too late, or a STOP or START came in the SCL high time of its 8th bit. The controller sends it again. | user / host | The host gets the byte twice. Bit 8 of a unit is the ACK bit of the byte before it, so 1 marks that byte. A controller that stops at the NACK, the normal case, gives no mark: use a sequence number or a register address in the data if this matters. |
+| I2C target on channels: SDA that changes before the SCL fall, as the chip sees it: false START or STOP | 1 clock early is enough. No filter on the lines. | board / controller | The byte is lost and NACKed. The controller must keep SDA until SCL is low. |
+| I2C target on channels: after a loss the next transfer can be NACKed | Data in starts again only after the host took the loss (3.4). The program turns it off if it does not listen at the 9th SCL rise, else it would start in the middle of a byte. | host | The controller sends again. |
+| I2C target on channels: read data is fetched 2 units ahead | The TX queue must have the next unit before the ACK of this one. | user | After a NACK 1 fetched byte was not sent, after a STOP or START without a NACK 2. The program must step its source back. |
 | Deferred: NRZI, bit stuffing, CRC, Manchester / 10BASE-T, CAN, JTAG / SWD, USB RX | Out of phases 1 to 3. | n/a | [future.md](future.md). |
 
 ## 2. Channel model
@@ -535,6 +540,21 @@ I2C controller on three channels: built. No I2C hardware: ch2 makes the clock wi
 - `ch_i2c_write.asm`: address and 2 data bytes. A NACK goes to STOP.
 - `ch_i2c_read.asm`: 2 bytes (ACK, NACK), repeated START, 1 byte (NACK), STOP. The received units go to a UART TX (ch3, uo4).
 - Both: SCL held low for 65,536 clocks from the ch2 unit: the `WAIT` timeout. The core then holds SCL low for a full low time, releases SCL, then SDA, and halts. The speed is set by three `.equ` constants (100 kHz in the file, 400 kHz in the comment).
+
+I2C target on four channels: built. No I2C hardware. SDA uio2, SCL uio3, address 0x50. Tests: `test_i2c_cht.py`. Listing: `ch_i2c_target.asm`.
+
+| Channel | Setup |
+|---|---|
+| ch0 watcher | RX, DPIN = CPIN = SDA, either edge, gate SCL high, N = 1, NB = 1. Bit 0 after a unit: 0 = START, 1 = STOP. |
+| ch1 address | RX, CPIN SCL, rise, MSB first, NB = 1. N = 8 for the address byte. For a read N = 9: bits 8..1 = the byte, bit 0 = the controller's ACK bit. |
+| ch2 data in | RX, CPIN SCL, rise, MSB first, N = 9, NB = 0. Bit 8 = the ACK bit we sent for the byte before, bits 7..0 = the byte. |
+| ch3 data out | TX, CPIN SCL, fall, MSB first, N = 9, OD, IL = 1, LD, B = 17. Bit 8 = the ACK slot, bits 7..0 = the byte. |
+
+- START or STOP: `CTL` stop, clear and flush ch1..ch3. START: start ch1.
+- Address match: wait for SCL low or START / STOP, `PUSH` the ACK unit, start the data channels in that low. ch1 type E = 0: the 9th rise is over, too late, no ACK. No match: SDA is not driven.
+- Write: one `PUSH` of 0x0FF (ACK, then released) per byte. A lost byte (ch2 L, store full) gets no `PUSH`: the idle unit is a NACK. **Rule:** `PUSH` an ACK only in the SCL high time of the 8th bit (ch0 type A = 1, then ch2 type E = 1). Later the unit could go out for the next byte: stop, NACK the rest.
+- After the 9th SCL rise ch2 must have 1 bit (`WAIT` type E = 0). If not, it still waits for its restart point (3.4): stop it until the next START.
+- Read: first unit 0x000 + byte, then 0x100 + byte, two units ahead. On a NACK stop ch3 before the next SCL fall. The listing sends a counter.
 
 Phase 1 delivers assembled and simulated versions of:
 1. SPI target, mode 0, full duplex (CS uio2, SCK uio3, MOSI uio4, MISO uio5).

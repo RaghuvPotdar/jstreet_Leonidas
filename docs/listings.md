@@ -29,6 +29,14 @@ No MISO. Duplex needs `IN` (not silicon).
 - Writes `0xB1` to the 7-bit address `0x50`. On each ACK slot, `JL` polls SCL for clock stretching and branches on SDA. A NACK takes the STOP path.
 - The short holds match the cocotb fixture. It checks START, the transmitted bytes, clock stretching, the ACK slots, and STOP. A second case NACKs the address and checks that the controller stops before sending the data byte. For a slow bench test with a physical target, start with a 1 MHz core clock.
 
+## I2C target on channels: `asm/examples/ch_i2c_target.asm`
+
+I2C target at address 0x50 on `uio[2]` (SDA) and `uio[3]` (SCL), external pull-ups, 100 kHz or 400 kHz. No I2C hardware: four channels and the core.
+
+- Write: each byte is ACKed and goes to the host by the push link as a 9-bit unit {our ACK bit for the byte before, byte}. Store full: NACK.
+- Read: sends a counter that starts at 0x42 and counts down.
+- The setup, the program steps and the limits: [channels.md](channels.md) sections 1 and 8.
+
 ## I2C controller on channels: `asm/examples/ch_i2c_write.asm`, `ch_i2c_read.asm`
 
 - SDA `uio[2]`, SCL `uio[3]`, external pull-ups. ch2 makes the SCL pulses and waits while a target holds SCL low (WL, [channels.md](channels.md) section 2), ch1 sends 9-bit units on SDA, ch0 receives them. The core does START, STOP and the ACK decision; it is free while the 9 pulses of a byte run.
