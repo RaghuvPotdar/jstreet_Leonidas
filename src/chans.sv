@@ -81,7 +81,8 @@ module chans #(
   wire  [NCH-1:0] stall_c = c_stl;
   logic [6*NCH-1:0] c_ty;
   logic [30*NCH-1:0] c_jst;
-  logic [4*NCH-1:0] c_dpin;
+  logic [4*NCH-1:0] c_dpin, c_cpin;
+  logic [NCH-1:0] c_hold;
 
   // Queue pointers.
   logic [QW*NCH-1:0] qw, qr;
@@ -152,6 +153,8 @@ module chans #(
         .jst    (c_jst[30*(i) +: 30]),
         .own    (c_own[i]),
         .dpin   (c_dpin[4*(i) +: 4]),
+        .cpin   (c_cpin[4*(i) +: 4]),
+        .hold   (c_hold[i]),
         .pval   (c_pval[i]),
         .poe    (c_poe[i])
     );
@@ -320,7 +323,7 @@ module chans #(
   assign c_lpclr = {NCH{lk_ack && mf_v && mf_lk}} & (NCH'(1) << mf_c);
 
   // -------------------------------------------------------------- pad overlay
-  // push link > ch0 > ... > ch7 > core (section 7). Flops only.
+  // push link > clock hold > ch0 > ... > ch7 > core (section 7). Flops only.
   always_comb begin
     pad_uo  = core_uo;
     pad_uio = core_uio;
@@ -333,6 +336,11 @@ module chans #(
         end
         if (c_own[i] && c_dpin[4 * i +: 4] == {1'b0, 3'(p)})
           pad_uo[p] = c_pval[i];
+      end
+    for (int i = 0; i < NCH; i++)     // clock hold: CPIN is a uio pin
+      if (c_hold[i]) begin
+        pad_uio[c_cpin[4*i +: 3]] = 1'b0;
+        pad_oe[c_cpin[4*i +: 3]]  = 1'b1;
       end
     if (lk_en) begin                    // 6.1: uo[3:0] data, uio[7] toggle out, uio[6] in
       pad_uo[3:0] = lk_nib;

@@ -281,3 +281,5 @@ async def test_i2c_read(dut):
     assert target.held >= 40, f"controller did not wait for the stretch ({target.held})"
     # Chip SDA changes with SCL high: only START (drive), Sr (drive), STOP (release).
     assert [oe for _, oe in rule.high] == [1, 1, 0], f"SDA changed with SCL high: {rule.high}"
+    m = rx.i2c_line_times([(rx.bit(r["uin"], rx.SDA), rx.bit(r["uin"], rx.SCL)) for r in mon.rows])
+    assert m["low"] >= 8 and m["high"] >= 8 and m["setup"] >= 4 and m["start"] >= 8, m  # the listing: PHASE = 8, SETUP = 4

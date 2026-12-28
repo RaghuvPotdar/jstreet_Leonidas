@@ -12,7 +12,7 @@ import cocotb
 from cocotb.handle import Force, Release
 from cocotb.triggers import Timer
 
-from chtb import (CLR, FLUSH, START, STOP, HostLink, boot, cfg_src, chan, ctl_src, is_ch, rtl, set_uio, sig,
+from chtb import (CLR, FLUSH, START, STOP, HostLink, boot, cfg_src, chan, ctl_src, is_ch, rtl, set_ui, set_uio, sig,
                   tick, until_commit)
 
 CS, SCK, MOSI, MISO = 10, 11, 12, 13  # uio2..uio5
@@ -118,7 +118,7 @@ async def test_rx_clock_units(dut):
 
 @cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
 async def test_cfgb_nm1_bit4_reserved(dut):
-    """Section 4: CFGB Rp[3:0] = N - 1, Rp[4] is reserved and ignored. Rp = N - 1 + 16 gives the
+    """Section 4: CFGB Rp[3:0] = N - 1, Rp[4] (CK) is ignored for RX. Rp = N - 1 + 16 gives the
     same unit as Rp = N - 1: done at X = S + 1 of the N-th edge, same value, LSB and MSB first."""
     for c, n, msb in ((2, 8, 0), (2, 16, 1), (0, 8, 0), (0, 16, 1)):
         src = cfg_src(c, MOSI, cpin=SCK, nm1=0x10 | (n - 1), msb=msb, mode=1) + ctl_src(1 << c, START) + "    HALT\n"
@@ -4433,27 +4433,40 @@ async def test_txq_uart_hello(dut):
     assert not any(r[f"ur{c}"] or r[f"l{c}"] for r in mon.rows), "UR or L set"
 
 
-# ------------------------------------------------------------- CFGB Rp[4] is reserved
-def cfgb_raw(c, rp, rs, rd):
-    return f"    LDI  R1, {rp}\n    LDI  R2, {(c << 5) | rs}\n    LDI  R3, {rd}\n    CFGB R1, R2, R3\n"
-
-
-@cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
-async def test_cfgb_rp4_ignored(dut):
-    """CFGB Rp[4] = 1 on ch0..ch7: every field as written, RB = 0, the CPIN pad is never driven."""
-    src = "".join(cfg_src(c, 10 + (c & 1) * 3, cpin=11, b=0x50) + cfgb_raw(c, 0xB8, 0x07, 0xA1)
-                  for c in range(8)) + ctl_src(0xFF, START) + DELAY.format(l="a") + "    HALT\n"
-    pads, mon = await boot(dut, src)
-    await until_commit(dut, mon, lambda w: w == 0x4000, settle=4)
-    for c in range(8):
-        h = chan(dut, c)
-        got = {n: sig(h, n) for n in ("dir", "nb", "se", "od", "il", "b", "e", "nm1", "mode", "msb", "gpol")}
-        want = dict(dir=1, nb=1, se=1, od=0, il=0, b=0x50, e=5, nm1=8, mode=2, msb=1, gpol=1)
-        assert got == want, f"ch{c}: Rp[4] = 1 changed fields {got}"
-        assert sig(h, "ty") >> 5 == 0, f"ch{c}: RB"
-    assert not any(mon.oe(e, 11) for e in range(mon.e)), "CPIN pad driven"
-    mon.stop()
-    pads.stop()
+# ------------------------------------------------------------- CFGB Rp[4] = CK
+@cocotb.test(skip=GL)  # RTL probes
+async def test_ck_ignored(dut):
+    """CK = 1 (CFGB Rp[4]) changes nothing for RX, period TX, FB = 1, a CPIN on ui, and with a unit always
+    queued: every pad and flag is the same as with CK = 0, and the CPIN pad is never driven."""
+    cases = {"rx": dict(dir=0, mode=1, cpin=11), "rx fall": dict(dir=0, mode=2, cpin=11),
+             "period": dict(dir=1, mode=0, cpin=11, b=9), "uart": dict(dir=1, mode=0, se=1, cpin=11, b=9),
+             "wl": dict(dir=1, mode=0, wl=1, od=1, il=1, cpin=11, b=9), "fb": dict(dir=1, mode=2, fb=1, cpin=11),
+             "fb rise": dict(dir=1, mode=1, fb=1, cpin=11),  # the only one with the clock low at a load
+             "ui": dict(dir=1, mode=2, cpin=3), "queued": dict(dir=1, mode=2, cpin=11)}
+    for c, (name, kw) in enumerate(cases.items()):
+        c %= 8
+        tr = []
+        for ck in (0, 1):
+            h = chan(dut, c)
+            nw = 8 if name == "queued" else 1
+            src = cfg_src(c, 10, **({"nm1": 4} | kw))
+            k = src.rindex("LDI  R1, ") + 9
+            e = src.index("\n", k)
+            src = src[:k] + str(int(src[k:e]) | ck << 4) + src[e:]
+            src += "".join(push_src(c, 0x15 ^ w, 1) for w in range(nw)) + ctl_src(1 << c, START) + "    HALT\n"
+            pads, mon = await boot(dut, src, {"jst": lambda h=h: sig(h, "jst")}, host_oe=0x08 | (0x04 if "rx" in name else 0),
+                                   od=0 if name != "wl" else 0x04)
+            q = (await until_commit(dut, mon, is_ch(3)))[0]
+            assert sig(h, "ck") == ck, "fixture: CK"
+            for x in range(24):
+                set_uio(pads, 11, x & 1)
+                set_ui(dut, 3, x & 1)
+                await tick(dut, 7)
+            assert not any(mon.oe(e, 11) for e in range(mon.e)), f"{name}: CPIN pad driven"
+            tr.append([(r["uo"], r["uio"], r["oe"], r["jst"]) for r in mon.rows[q:q + 170]])
+            mon.stop()
+            pads.stop()
+        assert tr[0] == tr[1], f"{name}: CK = 1 differs"
 
 
 # ------------------------------------------------------------------ CH stage (section 4, CH stage; section 5, channel edge)
@@ -5290,3 +5303,677 @@ async def test_ld_pd(dut):
             await tick(dut, 6)
         mon.stop()
         pads.stop()
+
+
+# ------------------------------------------------------------------ clock hold (CK, docs/channels.md section 2)
+
+CKD, CKC = 12, 13  # data uio4, clock uio5: not the pins of any listing
+
+
+def ck_src(c, n, b, x=0, ld=1, ge=0, od=1, **kw):
+    """TX on the clock fall, open drain, IL = 1, CK = 1, set-up time (b << kw e) << x."""
+    kw = dict(cpin=CKC, gpin=CS, b=b, nm1=n - 1, msb=1, mode=2, dir=1, il=1, od=od, ld=ld, ge=ge, se=x >> 1, wl=x & 1) | kw
+    s = cfg_src(c, CKD, **kw)
+    i = s.rindex("LDI  R1, ") + 9
+    j = s.index("\n", i)
+    return s[:i] + str(int(s[i:j]) | 0x10) + s[j:]
+
+
+def gap_src(n, tag):
+    """About 2 * n (n < 256) or 512 * (n >> 8) clocks."""
+    if n < 256:
+        return f"    LDI  R6, {max(n, 1)}\ng{tag}:\n    DJNZ R6, g{tag}\n"
+    return f"    LDI  R5, {n >> 8}\no{tag}:\n    LDI  R6, 0\ng{tag}:\n    DJNZ R6, g{tag}\n    DJNZ R5, o{tag}\n"
+
+
+@cocotb.test(timeout_time=2000, timeout_unit="sec")
+@cocotb.parametrize(case=[(5, 2)] if GL else [(c, x) for c, x in zip(range(8), (0, 1, 2, 3, 3, 2, 1, 0))])
+async def test_ck_made_up_protocol(dut, case):
+    """A protocol the chip was not made for: 5-bit units, no ACK, no address, own pins and set-up time.
+    The program pushes with random gaps. The controller waits for the clock line to go high. Pins only: it reads
+    exactly the pushed bits, however late the program is, with the set-up time after each hold."""
+    import random
+    c, x = case
+    g = random.Random(c)
+    b, words = 7 + c, [g.randrange(32) for _ in range(14)]
+    src = ck_src(c, 5, b, x) + push_src(c, words[0], 1) + ctl_src(1 << c, START)
+    for i, w in enumerate(words[1:]):
+        src += gap_src(g.choice([1, 1, 1024, 1536, 2048]), i) + push_src(c, w, 1)
+    from test_rx import Pads, asm, load, reset
+    await reset(dut)
+    pads = Pads(dut, od=0x30)
+    pads.drive(host_oe=0x01, host_val=0x01)
+    await load(dut, pads, asm(src + "    HALT\n"))
+    await tick(dut, 150)
+    line = lambda p: int(dut.uio_in.value) >> (p - 8) & 1  # noqa: E731
+    got, holds, since, last = [], 0, 0, line(CKD)
+    low, high = b + 12, 30
+    for _ in range(5 * len(words)):
+        pads.drive(target=0xFF)
+        n = 0
+        while not line(CKC):
+            await tick(dut)
+            since = since + 1 if line(CKD) == last else 0
+            last, n = line(CKD), n + 1
+            assert n < 5000, f"the clock never goes high after {len(got)} bits"
+        if n > 1:
+            holds += 1
+            assert since >= b << x, f"bit {len(got)}: data stable for {since} clocks, set-up {b << x}"
+        got.append(line(CKD))
+        await tick(dut, high)
+        pads.drive(target=0xFF & ~(1 << (CKC - 8)))
+        for _ in range(low):
+            await tick(dut)
+            since = since + 1 if line(CKD) == last else 0
+            last = line(CKD)
+    want = [w >> (4 - i) & 1 for w in words for i in range(5)]
+    cocotb.log.info(f"MADE-UP ch{c} x{1 << x}: {len(got)} bits, {holds} holds")
+    assert got == want, f"got {got}, want {want}"
+    assert holds >= 3, "fixture: the program was never late"
+    pads.stop()
+
+
+def ck_probes(dut, c):
+    h = chan(dut, c)
+    return {n: (lambda n: lambda: sig(h, n))(n) for n in ("hold", "ur", "ty", "fc")}
+
+
+async def ck_fall(dut, pads, mon):
+    """The controller pulls the clock low. Returns the input-change edge."""
+    pads.drive(target=0xFF & ~(1 << (CKC - 8)))
+    return mon.e
+
+
+async def ck_held(dut, c, src, n, b, ld):
+    """Boot, start with the clock high and one unit queued: the n-th fall is the load point of the empty queue.
+    Returns (pads, mon, expected first edge with the CPIN pad low)."""
+    pads, mon = await boot(dut, src, ck_probes(dut, c), host_oe=0x08, od=0x30)
+    await until_commit(dut, mon, is_ch(3))
+    await tick(dut, 6)
+    for i in range(n):
+        e0 = await ck_fall(dut, pads, mon)
+        if i < n - 1:
+            await tick(dut, b + 10)
+            pads.drive(target=0xFF)
+            await tick(dut, 12)
+    return pads, mon, e0 + 4 + (b - 1 if ld else 0)
+
+
+@cocotb.test(skip=GL, timeout_time=2000, timeout_unit="sec")  # RTL probes / cycle-exact RTL edges
+async def test_ck_edges(dut):
+    """Section 2: the CPIN pad goes low at the load point (e0 + 4, + B - 1 with LD), not a clock earlier; DPIN stays
+    released, E = 1, UR = 0. A PUSH with channel edge Q: bit 0 on the pad at Q + 2, CPIN released exactly
+    B << x later. The unit is committed by the next fall. All 8 channels, N = 1, 5, 9, 16, all x, LD 0 and 1."""
+    for c, (n, b, x, ld, e) in enumerate(((5, 9, 0, 1, 0), (9, 19, 2, 1, 0), (1, 6, 1, 1, 0), (16, 5, 3, 1, 1),
+                                          (5, 3, 0, 0, 0), (9, 1, 0, 0, 0), (1, 1, 1, 0, 0), (7, 20, 2, 0, 1),
+                                          (1, 255, 3, 0, 4))):  # set-up 32,640: the largest one below the limit of 32,767
+        c, bb = c % 8, b << e
+        tag = f"ch{c} N={n} B={bb} x{1 << x} LD={ld}"
+        w1, w2 = (1 << n) - 1, pattern(n, c)
+        w2 = unit_value([0] + w2[1:], 1)
+        src = cfg_ck_e(c, n, b, x, ld, e)
+        src += push_src(c, w1, 2) + ctl_src(1 << c, START) + gap_src(1024 + 512 * (n > 6), "a") + push_src(c, w2, 2) + "    HALT\n"
+        pads, mon, lo = await ck_held(dut, c, src, n, bb, ld)
+        while mon.e < lo + 20:
+            await tick(dut)
+        assert [mon.oe(lo - 1, CKC), mon.oe(lo, CKC), mon.pad(lo, CKC)] == [0, 1, 0], f"{tag}: CPIN pad around {lo}"
+        assert not any(mon.oe(e, CKC) for e in range(lo)), f"{tag}: CPIN driven before the load point"
+        pads.drive(target=0xFF)  # the controller lets go: the chip alone holds the line
+        assert mon.rows[-1]["ty"] >> 1 & 1, f"{tag}: E in the hold"
+        psh = lambda w: w >> 12 == 0xF and w & 7 == 2 and w >> 3 & 1  # noqa: E731
+        await until_commit(dut, mon, psh, n=2, timeout=6000, settle=(bb << x) + 12)
+        q = mon.chq(psh)[1]
+        assert q > lo + 20, "fixture: the PUSH was not late"
+        up = q + 2 + (bb << x)
+        assert all(not mon.oe(e, CKD) for e in range(lo, q + 2)) and mon.oe(q + 2, CKD), f"{tag}: bit 0"
+        assert all(mon.oe(e, CKC) and not mon.pad(e, CKC) for e in range(lo, up)), f"{tag}: CPIN released early"
+        assert not any(mon.oe(e, CKC) for e in range(up, mon.e)), f"{tag}: CPIN low after Q + 2 + set-up"
+        assert not mon.rows[-1]["ur"] and mon.rows[-1]["fc"] == 1, f"{tag}: UR or committed"
+        e0 = await ck_fall(dut, pads, mon)
+        await tick(dut, bb + 8)
+        d = bb - 1 if ld else 0
+        assert mon.rows[e0 + 3 + d]["fc"] == 0 and mon.rows[e0 + 2 + d]["fc"] == 1, f"{tag}: commit"
+        mon.stop()
+        pads.stop()
+
+
+def cfg_ck_e(c, n, b, x, ld, e, **kw):
+    """ck_src with the B exponent in the CFGB Rd field."""
+    s = ck_src(c, n, b, x, ld, **kw)
+    i = s.rindex("LDI  R3, ") + 9
+    j = s.index("\n", i)
+    return s[:i] + str(int(s[i:j]) | e << 5) + s[j:]
+
+
+@cocotb.test(skip=GL, timeout_time=2000, timeout_unit="sec")  # RTL probes / cycle-exact RTL edges
+async def test_ck_release(dut):
+    """What ends a hold, in the wait and in the set-up time: CTL stop, CFGA, CFGB, the gate, !running (reset). CTL
+    start releases for 1 clock and holds again. A flush drops the unit and the hold goes on, a later PUSH
+    then works with a full set-up time."""
+    c, n, b, x = 3, 5, 10, 3  # set-up 80 clocks
+    word, w3 = 0x0A, 0x05
+    psh = lambda w: w >> 12 == 0xF and w & 7 == 2 and w >> 3 & 1  # noqa: E731
+    kw = dict(cpin=CKC, gpin=CS, b=b, nm1=n - 1, msb=1, mode=2, dir=1, il=1, od=1, ld=1)
+    ops = {"stop": (ctl_src(1 << c, STOP), 3), "start": (ctl_src(1 << c, START), 3), "flush": (ctl_src(1 << c, FLUSH), 3),
+           "cfga": (cfga_only(c, CKD, **kw), 0), "cfgb": (cfgb_only(c, CKD, **kw), 1), "gate": ("", None), "reset": ("", None)}
+    for setup in (0, 1):
+        for op, (code, fn) in ops.items():
+            tag = f"{op}, {'set-up' if setup else 'wait'}"
+            src = ck_src(c, n, b, x, ge=int(op == "gate")) + push_src(c, 0x1F, 1) + ctl_src(1 << c, START) + gap_src(512, "a")
+            src += (push_src(c, word, 1) if setup else "") + code
+            if op == "flush":
+                src += gap_src(100, "b") + push_src(c, w3, 1)
+            pads, mon, lo = await ck_held(dut, c, src + "    HALT\n", n, b, 1)
+            await tick(dut, b + 6)
+            pads.drive(target=0xFF)
+            if code:
+                await until_commit(dut, mon, is_ch(fn), n=2, timeout=4000, settle=8)
+                x0 = mon.chq(is_ch(fn))[1] + 1
+            else:
+                await until_commit(dut, mon, lambda w: w == 0x4000, timeout=4000, settle=8)
+                assert mon.oe(mon.e, CKC), f"fixture: {tag}: no hold"
+                if op == "gate":
+                    set_uio(pads, CS, 1)
+                    x0 = mon.e + 4
+                else:
+                    dut.rst_n.value = 0
+                    x0 = mon.e + 1
+                await tick(dut, 12)
+            assert mon.oe(x0 - 1, CKC) and mon.oe(lo, CKC), f"{tag}: not held up to the event"
+            got = [mon.oe(e, CKC) for e in range(x0, x0 + 6)]
+            if op == "flush":
+                assert all(got), f"{tag}: {got}"
+                assert not mon.oe(x0, CKD), f"{tag}: DPIN not released"
+                await until_commit(dut, mon, psh, n=2 + setup, timeout=2000, settle=(b << x) + 10)
+                q = mon.chq(psh)[1 + setup]
+                assert all(mon.oe(e, CKC) for e in range(lo, q + 2 + (b << x))) and not mon.oe(q + 2 + (b << x), CKC), tag
+                bits = []
+                for _ in range(n):
+                    bits.append(1 - mon.oe(mon.e, CKD))
+                    await ck_fall(dut, pads, mon)
+                    await tick(dut, b + 8)
+                    pads.drive(target=0xFF)
+                    await tick(dut, 8)
+                assert bits == [w3 >> (4 - i) & 1 for i in range(5)], f"{tag}: sent {bits}"
+            elif op == "start":
+                # setup: the unit is still queued, so the new load point has a unit: no new hold
+                assert got == ([0] * 6 if setup else [0] + [1] * 5), f"{tag}: {got}"
+            else:
+                assert not any(got), f"{tag}: {got}"
+            dut.rst_n.value = 1
+            mon.stop()
+            pads.stop()
+
+
+@cocotb.test(skip=GL, timeout_time=2000, timeout_unit="sec")  # RTL probes / cycle-exact RTL edges
+async def test_ck_no_hold_and_long(dut):
+    """The clock is high at the load point (LD longer than the low time): no hold, an idle unit and UR as today. A
+    hold with no unit has no limit: still held after 70,000 clocks, then a PUSH from the program goes out."""
+    c, n = 6, 5
+    pads, mon = await boot(dut, ck_src(c, n, 30) + push_src(c, 0x0A, 1) + ctl_src(1 << c, START) + "    HALT\n",
+                           ck_probes(dut, c), host_oe=0x08, od=0x30)
+    await until_commit(dut, mon, is_ch(3))
+    for _ in range(n + 2):
+        await ck_fall(dut, pads, mon)
+        await tick(dut, 15)
+        pads.drive(target=0xFF)
+        await tick(dut, 25)
+    assert not any(mon.oe(e, CKC) for e in range(mon.e)) and mon.rows[-1]["ur"], "held a high clock, or no UR"
+    mon.stop()
+    pads.stop()
+    src = ck_src(c, n, 9) + push_src(c, 0x1F, 1) + ctl_src(1 << c, START) + gap_src(140 << 8, "a") + push_src(c, 0x0F, 1)
+    pads, mon, lo = await ck_held(dut, c, src + "    HALT\n", n, 9, 1)
+    await tick(dut, 20)
+    pads.drive(target=0xFF)
+    await tick(dut, 70000)
+    assert all(mon.oe(e, CKC) for e in range(lo, mon.e)) and not mon.rows[-1]["ur"], "the hold ended by itself"
+    await until_commit(dut, mon, lambda w: w == 0x4000, timeout=8000, settle=20)
+    assert not mon.oe(mon.e, CKC) and mon.oe(mon.e, CKD), "not released by the PUSH"
+    mon.stop()
+    pads.stop()
+
+
+@cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
+async def test_ck_shared_clock(dut):
+    """Two channels with one CPIN: the line stays low until the later one is ready. Pads: the hold wins over a
+    lower-numbered channel and the core on the same pin. A start with an empty queue and a low clock holds."""
+    b = 6
+    src = ck_src(2, 4, b) + ck_src(5, 4, b).replace(f"LDI  R1, {CKC << 4 | CKD}", f"LDI  R1, {CKC << 4 | 14}")
+    src += ctl_src(0x24, START) + gap_src(60, "a") + push_src(5, 5, 1) + gap_src(60, "b") + push_src(2, 5, 1) + "    HALT\n"
+    pads, mon = await boot(dut, src, {f"h{c}": (lambda h: lambda: sig(h, "hold"))(chan(dut, c)) for c in (2, 5)}, od=0x70,
+                           target=0xFF & ~(1 << (CKC - 8)))
+    a = (await until_commit(dut, mon, is_ch(3)))[0] + 1
+    pads.drive(target=0xFF)
+    psh = lambda w: w >> 12 == 0xF and w & 7 == 2 and w >> 3 & 1  # noqa: E731
+    await until_commit(dut, mon, psh, n=2, settle=20)
+    q5, q2 = mon.chq(psh)
+    assert mon.changes(lambda e: mon.oe(e, CKC), after=a) == [a + 2, q2 + 2 + b], "shared line"
+    assert mon.changes(lambda e: mon.rows[e]["h5"], after=a) == [a + 1, q5 + 1 + b], "ch5"
+    mon.stop()
+    pads.stop()
+    # ch0 owns the clock pin and drives it high, ch4 holds it: low wins.
+    src = cfg_src(0, CKC, b=200, nm1=0, mode=0, dir=1, il=1) + ck_src(4, 4, b)
+    src += ctl_src(0x10, START) + gap_src(20, "a") + ctl_src(0x01, START) + "    HALT\n"
+    pads, mon = await boot(dut, src, ck_probes(dut, 4), od=0x10)
+    await until_commit(dut, mon, is_ch(3), n=2, settle=20)
+    a = mon.chq(is_ch(3))[1]
+    assert sig(chan(dut, 0), "own") and mon.rows[-1]["hold"], "fixture: both on the pin"
+    assert all(mon.oe(e, CKC) and not mon.pad(e, CKC) for e in range(a, mon.e)), "ch0 won over the hold"
+    mon.stop()
+    pads.stop()
+
+
+@cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
+async def test_ck_flush_at_release(dut):
+    """A flush swept over the last clock of the set-up time. Channel edge <= the end of the hold: the unit is lost and the
+    hold goes on. One clock later: CPIN is released on time."""
+    c, seen = 1, set()
+    psh = lambda w: w >> 12 == 0xF and w & 7 == 2 and w >> 3 & 1  # noqa: E731
+    for b in range(4, 16):
+        src = ck_src(c, 5, b) + ctl_src(1 << c, START) + gap_src(40, "a") + push_src(c, 0x0A, 1) + ctl_src(1 << c, FLUSH)
+        pads, mon = await boot(dut, src + "    HALT\n", ck_probes(dut, c), od=0x30, target=0xFF & ~(1 << (CKC - 8)))
+        await until_commit(dut, mon, is_ch(3))
+        pads.drive(target=0xFF)
+        await until_commit(dut, mon, is_ch(3), n=2, settle=40)
+        end, f = mon.chq(psh)[0] + 1 + b, mon.chq(is_ch(3))[1]
+        seen.add(f - end)
+        assert mon.oe(end, CKC), f"B={b}: released early"
+        assert [mon.oe(e, CKC) for e in (end + 1, mon.e)] == [int(f <= end)] * 2, f"B={b}: flush at the end of the hold {f - end:+d}"
+        assert not mon.oe(mon.e, CKD), f"B={b}: DPIN not released"
+        mon.stop()
+        pads.stop()
+    assert {-1, 0, 1} <= seen, f"fixture: flush offsets {sorted(seen)}"
+
+
+@cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
+async def test_ck_flush_at_gate_off(dut):
+    """A gate that goes off ends the hold (docs/channels.md section 2), also if a flush comes in the same clock: the gate is swept over a
+    flush in the set-up time. CPIN is low until 3 clocks after the gate pin changes, and never again."""
+    c, b, seen = 1, 25, set()  # set-up 200 clocks
+    for d in range(-5, 6):
+        src = ck_src(c, 5, b, 3, ge=1) + push_src(c, 0x1F, 1) + ctl_src(1 << c, START) + gap_src(600, "a")
+        src += push_src(c, 0x0A, 1) + gap_src(20, "b") + ctl_src(1 << c, FLUSH)
+        pads, mon, lo = await ck_held(dut, c, src + "    HALT\n", 5, b, 1)
+        psh = lambda w: w >> 12 == 0xF and w & 7 == 2 and w >> 3 & 1  # noqa: E731
+        await until_commit(dut, mon, psh, n=2, timeout=4000, settle=47 + d)
+        g = mon.e
+        set_uio(pads, CS, 1)
+        await until_commit(dut, mon, is_ch(3), n=2, timeout=200, settle=20)
+        f = mon.chq(is_ch(3))[1]
+        seen.add(f - g)
+        assert mon.oe(g + 3, CKC), f"{f - g:+d}: fixture: no hold"
+        assert not any(mon.oe(e, CKC) for e in range(g + 4, mon.e + 1)), f"flush {f - g:+d} clocks after the gate: hold goes on"
+        mon.stop()
+        pads.stop()
+    assert set(range(1, 7)) <= seen, f"fixture: flush offsets {sorted(seen)}"
+
+
+@cocotb.test(skip=GL)  # RTL probes
+async def test_ck_refill(dut):
+    """Eight channels, N = 1, one shared clock, more units than the flops hold: the refills cannot keep up, so holds start
+    with units still in txstore. Every line shows its units in order: no idle bit, no loss."""
+    n = 14
+    src = "".join(ck_src(c, 1, 1, ld=0).replace(f"LDI  R1, {CKC << 4 | CKD}", f"LDI  R1, {CKC << 4 | c}") for c in range(8))
+    src += f"    LDI  R5, {n}\np:\n" + "".join(f"    PUSH {c}, R5, 0, 1\n" for c in range(8)) + "    DJNZ R5, p\n"
+    hs = [chan(dut, c) for c in range(8)]
+    pads, mon = await boot(dut, src + ctl_src(0xFF, START) + "    HALT\n",
+                           {"w": lambda: sum((sig(h, "hold") and sig(h, "sc") + sig(h, "rif") > 0) << i for i, h in enumerate(hs))},
+                           od=0x20)
+    await until_commit(dut, mon, is_ch(3), timeout=5000, settle=12)
+    got = []
+    for _ in range(n):
+        pads.drive(target=0xFF)
+        await tick(dut)
+        while not int(dut.uio_in.value) >> 5 & 1:
+            await tick(dut)
+        got.append(int(dut.uo_out.value))
+        await tick(dut, 2)
+        pads.drive(target=0xDF)
+        await tick(dut, 6)
+    want = [0xFF * ((n - i) & 1) for i in range(n)]
+    assert any(x["w"] for x in mon.rows), "fixture: no hold with units in txstore"
+    assert got == want, [hex(x) for x in got]
+    mon.stop()
+    pads.stop()
+
+
+@cocotb.test(skip=GL)  # RTL probes
+async def test_ck_pads_link_core(dut):
+    """Pads: the host link wins over a hold on uio7 (the message arrives whole), a hold wins over the core."""
+    c = 4
+    src = ck_src(c, 4, 6).replace(f"LDI  R1, {CKC << 4 | CKD}", f"LDI  R1, {15 << 4 | CKD}") + ctl_src(1 << c, START)
+    src += cfg_src(1, 0, cpin=1, nm1=7) + "    LDI  R1, 2\n    LDI  R2, 0x41\n    LDI  R3, 0x08\n    CTL  R1, R2, R3\n    HALT\n"
+    pads, mon = await boot(dut, src, ck_probes(dut, c), host_oe=0x40, host_val=0x40, od=0x10)
+    hl = HostLink(4)
+    task = cocotb.start_soon(hl.run(dut, pads, mon, pre=1))
+    await until_commit(dut, mon, lambda w: w == 0x4000, settle=20)
+    for b in (1, 0, 1, 1, 0, 0, 1, 0):
+        set_ui(dut, 0, b)
+        await tick(dut, 4)
+        set_ui(dut, 1, 1)
+        await tick(dut, 6)
+        set_ui(dut, 1, 0)
+        await tick(dut, 6)
+    await tick(dut, 900)
+    assert mon.rows[-1]["hold"], "fixture: no hold on uio7"
+    assert [HostLink.units(m, 8) for m in hl.taken()] == [[0x4D]], hl.msgs
+    task.cancel()
+    mon.stop()
+    pads.stop()
+    d = (CKC << 4) | CKC
+    src = ck_src(c, 4, 6) + ctl_src(1 << c, START) + gap_src(20, "a") + f"    LDI  R1, {d}\n    LDI  R2, 4\n    PSET R1, 1, R2\n    HALT\n"
+    pads, mon = await boot(dut, src, ck_probes(dut, c), od=0x10)
+    await until_commit(dut, mon, lambda w: w == 0x4000, settle=20)
+    a = mon.chq(is_ch(3))[0]
+    assert all(mon.oe(e, CKC) and not mon.pad(e, CKC) for e in range(a + 2, mon.e)), "the core won over the hold"
+    mon.stop()
+    pads.stop()
+
+
+@cocotb.test(skip=GL)  # RTL probes
+async def test_ck_other_modes(dut):
+    """MODE 01 and 11 and PD: a hold starts at an activation with a low clock (CTL start or the gate), the unit goes out bit
+    by bit after it. MODE 01 at a later load point: the clock is high, so no hold: an idle unit and UR."""
+    for c, (mode, ge) in enumerate(((1, 0), (3, 0), (1, 1), (3, 1), (2, 1))):
+        n, b, word = 5, 6, 0x0D
+        src = ck_src(c, n, b, ld=0, mode=mode, ge=ge, pd=ge) + ctl_src(1 << c, START) + gap_src(200, "a") + push_src(c, word, 1)
+        pads, mon = await boot(dut, src + "    HALT\n", ck_probes(dut, c), host_oe=0x04, host_val=0x04 * ge, od=0x30,
+                               target=0xFF & ~(1 << (CKC - 8)))
+        await until_commit(dut, mon, is_ch(3), settle=20)
+        tag = f"mode {mode} gate {ge}"
+        if ge:
+            assert not mon.oe(mon.e, CKC), f"{tag}: held with the gate off"
+            set_uio(pads, CS, 0)
+            await tick(dut, 6)
+        assert mon.oe(mon.e, CKC), f"{tag}: no hold"
+        await until_commit(dut, mon, lambda w: w == 0x4000, settle=30)
+        assert not mon.oe(mon.e, CKC), f"{tag}: not released"
+        got, lv = [1 - mon.oe(mon.e, CKD)], 0
+        while len(got) < n:
+            lv ^= 1
+            pads.drive(target=0xFF if lv else 0xDF)
+            await tick(dut, 10)
+            if mode >> (1 - lv) & 1:
+                got.append(1 - mon.oe(mon.e, CKD))
+        assert got == [word >> (4 - i) & 1 for i in range(5)], f"{tag}: {got}"
+        if mode == 1:
+            for lv in (0, 1, 0, 1, 0):
+                pads.drive(target=0xFF if lv else 0xDF)
+                await tick(dut, 10)
+            assert not mon.oe(mon.e, CKC) and mon.rows[-1]["ur"], f"{tag}: hold on a high clock"
+        if mode == 3 and not ge:
+            # Both edges count, N = 5: the next load point is a rise (clock high: no hold, an idle unit, UR), the one after it a fall: hold.
+            for i, lv in enumerate((1, 0, 1, 0, 1, 0)):
+                assert not mon.oe(mon.e, CKC), f"{tag}: hold before edge {i}"
+                pads.drive(target=0xFF if lv else 0xDF)
+                await tick(dut, 10)
+            assert mon.oe(mon.e, CKC) and mon.rows[-1]["ur"], f"{tag}: no hold at a load point with a low clock"
+        mon.stop()
+        pads.stop()
+
+
+@cocotb.test(skip=GL)  # RTL probes
+async def test_ck_low_time(dut):
+    """Section 2 rule: with a clock low time of B + 5 clocks the hold comes in time: the line never goes high between the
+    controller's release and the PUSH."""
+    c, n = 2, 5
+    for b in (2, 9, 40):
+        src = ck_src(c, n, b) + push_src(c, 0x1F, 1) + ctl_src(1 << c, START) + "    HALT\n"
+        pads, mon = await boot(dut, src, ck_probes(dut, c), host_oe=0x08, od=0x30)
+        await until_commit(dut, mon, is_ch(3))
+        await tick(dut, 6)
+        for i in range(n):
+            e0 = await ck_fall(dut, pads, mon)
+            await tick(dut, b + 5)
+            pads.drive(target=0xFF)
+            await tick(dut, 30)
+            line = [mon.rows[e]["uin"] >> (CKC - 8) & 1 for e in range(e0 + 1, mon.e)]
+            assert any(line) == (i < n - 1), f"B={b}, fall {i + 1}: clock line {line}"
+        mon.stop()
+        pads.stop()
+
+
+# ------------------------------------------------------------------ section 10 checks on the pins, with the real host model
+
+
+def with_e(s, e):
+    """B exponent e (CFGB Rd[7:5]) in the last CFGB of s."""
+    i = s.rindex("LDI  R3, ") + 9
+    j = s.index("\n", i)
+    return s[:i] + str(int(s[i:j]) | e << 5) + s[j:]
+
+
+@cocotb.test(skip=GL)  # run time
+@cocotb.parametrize(p=[10, 9])
+async def test_rx_bound(dut, p):
+    """Check 25: bursts of 30 units, all 8 channels finish a unit on the same edge every p clocks, the host ACKs at once.
+    p = 10: no loss, every bit right. p = 9: a loss, reported, and what arrived before it is right."""
+    import random
+    src = "".join(cfg_src(c, MOSI, cpin=SCK, nm1=0, mode=1) for c in range(8)) + link_ld(0x08, mask=0xFF, rs=START)
+    pads, mon = await boot(dut, src + "    HALT\n", {}, host_oe=0x58, host_val=0)
+    hl = HostLink(4)
+    task = cocotb.start_soon(hl.run(dut, pads, mon, pre=0))
+    await until_commit(dut, mon, is_ch(3))
+    await tick(dut, 400)
+    g = random.Random(5)
+    bits = [g.randrange(2) for _ in range(30 * (4 if p == 10 else 1))]
+    for i, b in enumerate(bits):
+        set_uio(pads, MOSI, b)
+        await tick(dut, 1)
+        set_uio(pads, SCK, 1)
+        await tick(dut, 4)
+        set_uio(pads, SCK, 0)
+        await tick(dut, p - 5)
+        if i % 30 == 29:
+            await tick(dut, 3000)
+    await tick(dut, 3000)
+    lost = {m["ch"] for m in hl.taken() if m["loss"]}
+    got = {c: [u for m in hl.taken() if m["ch"] == c for u in m["bytes"]] for c in range(8)}
+    for c in range(8):
+        assert got[c] == bits[:len(got[c])], f"ch{c}: wrong data"
+        assert (len(got[c]) == len(bits)) == (c not in lost), f"ch{c}: {len(got[c])} units, loss {c in lost}"
+    assert bool(lost) == (p == 9), f"{p} clocks per unit: channels with a loss {lost}"
+    task.cancel()
+    mon.stop()
+    pads.stop()
+
+
+@cocotb.test(skip=GL)  # run time
+async def test_loss_in_flight(dut):
+    """Check 13: a loss while a message of ch1 is in flight: that message has loss 0, the next one has loss 1."""
+    src = cfg_src(1, MOSI, cpin=SCK, gpin=CS, ge=1, gpol=0, nm1=7, msb=1, mode=1) + link_ld(0x08, mask=2, rs=START)
+    pads, mon = await boot(dut, src + "    HALT\n", {}, host_oe=0x5C, host_val=1 << (CS - 8))
+    hl = HostLink(4, ack_delay=150)
+    task = cocotb.start_soon(hl.run(dut, pads, mon, pre=0))
+    await until_commit(dut, mon, is_ch(3))
+    await tick(dut, 400)
+    set_uio(pads, CS, 0)
+    await tick(dut, 3)
+    u = pattern(8, 5)
+    await clock_bits(dut, pads, mon, u, 1, 2, 2)
+    await tick(dut, 30)
+    await clock_bits(dut, pads, mon, [1, 0, 1], 1, 2, 2)
+    set_uio(pads, CS, 1)
+    cut = mon.e
+    await tick(dut, 1500)
+    got = [(m["ch"], m["loss"], list(m["bytes"])) for m in hl.taken()]
+    assert got == [(1, 0, [unit_value(u, 1)]), (1, 1, [])], got
+    assert hl.taken()[0]["xfers"][0][0] < cut < hl.taken()[0]["ack"], "fixture: the loss is not inside the message"
+    task.cancel()
+    mon.stop()
+    pads.stop()
+
+
+@cocotb.test(skip=GL)  # run time
+async def test_loss_above_limit(dut):
+    """Check 29: N = 16, 18 units, then CS rises in a unit: messages of 16 and 2 units, loss 1 only on the last."""
+    c = 5
+    src = cfg_src(c, MOSI, cpin=SCK, gpin=CS, ge=1, gpol=0, nm1=15, msb=1, mode=1) + link_ld(0x08, mask=1 << c, rs=START)
+    pads, mon = await boot(dut, src + "    HALT\n", {}, host_oe=0x5C, host_val=0x40 | 1 << (CS - 8))
+    hl = HostLink(4)
+    hl.busy()
+    task = cocotb.start_soon(hl.run(dut, pads, mon, pre=1))
+    await until_commit(dut, mon, is_ch(3))
+    set_uio(pads, CS, 0)
+    await tick(dut, 3)
+    units = [pattern(16, 500 + u) for u in range(18)]
+    for u in units + [[1, 0, 1]]:
+        await clock_bits(dut, pads, mon, u, 1, 2, 2)
+    set_uio(pads, CS, 1)
+    await tick(dut, 20)
+    hl.release()
+    await tick(dut, 1500)
+    assert [(m["ch"], m["loss"], m["count"]) for m in hl.taken()] == [(c, 0, 32), (c, 1, 4)]
+    assert [x for m in hl.taken() for x in HostLink.units(m, 16)] == [unit_value(u, 1) for u in units]
+    task.cancel()
+    mon.stop()
+    pads.stop()
+
+
+@cocotb.test(skip=GL, timeout_time=2000, timeout_unit="sec")  # run time
+async def test_full_and_ack(dut):
+    """Check 14 with the host's own ACK: the store is full (32), unit 33 is done at X = e0 + 3 (section 5), the ACK frees the store at
+    K = ACK row + 3. X + 1 >= K: kept. Earlier: lost and reported."""
+    c, seen = 1, set()
+    for d in range(-4, 5):
+        src = cfg_src(c, MOSI, cpin=SCK, nm1=7, msb=1, mode=1) + link_ld(0x08, mask=1 << c, rs=START)
+        pads, mon = await boot(dut, src + "    HALT\n", {}, host_oe=0x58, host_val=0x40)
+        hl = HostLink(4)
+        hl.busy()
+        task = cocotb.start_soon(hl.run(dut, pads, mon, pre=1))
+        await until_commit(dut, mon, is_ch(3))
+        await tick(dut, 300)
+        units = [pattern(8, 700 + u) for u in range(33)]
+        for u in units[:32]:
+            await clock_bits(dut, pads, mon, u, 1, 2, 2)
+        await clock_bits(dut, pads, mon, units[32][:7], 1, 2, 2)
+        set_uio(pads, SCK, 0)
+        set_uio(pads, MOSI, units[32][7])
+        r = await release_at(dut, hl)
+        ack = r + 3 + 1 + 4 * 66 + 2     # M = r + 3, 67 transfers, last toggle at P + R / 2, the ACK in that row
+        while mon.e < ack - 1 + d:
+            await tick(dut)
+        set_uio(pads, SCK, 1)
+        e0 = mon.e
+        await tick(dut, 900)
+        k = hl.taken()[0]["ack"] + 3
+        off = e0 + 4 - k
+        seen.add(off)
+        kept = off >= 0
+        want = [(c, 0, 32), (c, 0, 1)] if kept else [(c, 0, 32), (c, 1, 0)]
+        assert [(m["ch"], m["loss"], m["count"]) for m in hl.taken()] == want, f"X + 1 = K {off:+d}"
+        assert [b for m in hl.taken() for b in m["bytes"]] == [unit_value(u, 1) for u in units[:32 + kept]], f"X + 1 = K {off:+d}"
+        task.cancel()
+        mon.stop()
+        pads.stop()
+    assert {-1, 0, 1} <= seen, f"fixture: offsets {sorted(seen)}"
+
+
+@cocotb.test(skip=GL, timeout_time=2000, timeout_unit="sec")  # run time
+async def test_cfg_in_message(dut):
+    """Checks 20 and 35 with the real link: ch1 has 21 units of 16 bits, the program does CFGB on ch1 at C, swept over the message start
+    M. C >= M: the message goes out whole (16 units), the other 5 are dropped. C < M: all 21 are dropped. Then a
+    message with count 0 and loss 1."""
+    c, seen = 1, set()
+    units = [pattern(16, 800 + u) for u in range(21)]
+    want = [unit_value(u, 1) for u in units[:16]]
+    kw = dict(cpin=SCK, nm1=15, msb=1, mode=1)
+    for d in list(range(-34, 4)) + [40, 150]:
+        src = cfg_src(c, MOSI, **kw) + cfg_src(2, 0, cpin=1, nm1=0, nb=1) + link_ld(0x08, mask=6, rs=START)
+        src += "    LDI  R4, 4\n    LDI  R5, 0\n    WAIT R4, R4, R5\n" + cfgb_only(c, MOSI, **kw) + "    HALT\n"
+        pads, mon = await boot(dut, src, {}, host_oe=0x58, host_val=0x40)
+        hl = HostLink(4)
+        hl.busy()
+        task = cocotb.start_soon(hl.run(dut, pads, mon, pre=1))
+        await until_commit(dut, mon, is_ch(3))
+        await tick(dut, 300)
+        for u in units:
+            await clock_bits(dut, pads, mon, u, 1, 2, 2)
+        await tick(dut, 20)
+        for i in range(-40, 160):
+            if i == 0:
+                n = len(hl.pin)
+                hl.release(rule=False)
+            if i == d:
+                set_ui(dut, 1, 1)
+            await tick(dut)
+        await tick(dut, 1200)
+        r = next(e for e in sorted(hl.pin)[n - 1:] if hl.pin[e] == 0)  # the first low row, as in release_at
+        cc, m = mon.chq(is_ch(1))[-1], r + 3
+        seen.add(cc - m)
+        got = [(x["loss"], HostLink.units(x, 16)) for x in hl.taken()]
+        assert got == ([(0, want)] if cc >= m else []) + [(1, [])], f"C = M {cc - m:+d}: {[(a, len(b)) for a, b in got]}"
+        set_ui(dut, 1, 0)
+        task.cancel()
+        mon.stop()
+        pads.stop()
+    assert {-1, 0, 1} <= seen, f"fixture: offsets {sorted(seen)}"
+
+
+@cocotb.test(skip=GL)  # RTL probes
+async def test_full_queue_wait_timeout(dut):
+    """Check 18: a TX queue of a stopped channel is full (34). WAIT D with timeout 4,096 ends with WTO = 1, so the program jumps
+    over the PUSH behind it: 34 PUSHes in all, nothing lost."""
+    c = 4
+    src = cfg_src(c, 5, dir=1) + "    LDI  R5, 34\nf:\n" + f"    PUSH {c}, R5, 0, 1\n    DJNZ R5, f\n"
+    src += f"    LDI  R1, {1 << c}\n    LDI  R3, 0x80\n    WAIT R1, R1, R3\n    LDI  R2, 30\n    JC   R2, p\n    HALT\np:\n    PUSH {c}, R5, 0, 1\n    HALT\n"
+    h = chan(dut, c)
+    pads, mon = await boot(dut, src, {"fc": lambda: sig(h, "fc"), "l": lambda: sig(h, "lflag")})
+    w = (await until_commit(dut, mon, is_ch(4)))[0]
+    await until_commit(dut, mon, lambda x: x == 0x4000, timeout=5000)
+    nxt = mon.commits(lambda x: x == 0x021E)[0]  # LDI R2, 30
+    assert nxt == w + 4096 + 2, f"the WAIT ended after {nxt - w} clocks"
+    assert len(mon.commits(lambda x: is_ch(2)(x) and x >> 3 & 1)) == 34, "the PUSH behind the WAIT was not skipped"
+    assert int(rtl(dut).wto.value) == 1 and (mon.rows[-1]["fc"], mon.rows[-1]["l"]) == (34, 0)
+    mon.stop()
+    pads.stop()
+
+
+@cocotb.test(skip=GL)  # RTL probes
+async def test_core_only_overrun(dut):
+    """Check 23: NB = 1, two units with no RCV: L = 1, slot 0 = the newest, nothing stored, no message with the link on."""
+    c = 3
+    src = cfg_src(c, MOSI, cpin=SCK, nm1=7, msb=1, mode=1, nb=1) + link_ld(0x08, mask=1 << c, rs=START) + "    HALT\n"
+    pads, mon = await boot(dut, src, {}, host_oe=0x58, host_val=0)
+    hl = HostLink(4)
+    task = cocotb.start_soon(hl.run(dut, pads, mon, pre=0))
+    await until_commit(dut, mon, is_ch(3))
+    h = chan(dut, c)
+    a, b = pattern(8, 31), pattern(8, 32)
+    await clock_bits(dut, pads, mon, a, 1, 2, 2)
+    await tick(dut, 8)
+    assert (sig(h, "uv"), sig(h, "lflag"), sig(h, "slot0")) == (1, 0, unit_value(a, 1)), "first unit"
+    await clock_bits(dut, pads, mon, b, 1, 2, 2)
+    await tick(dut, 1500)
+    assert a != b and (sig(h, "uv"), sig(h, "lflag"), sig(h, "slot0")) == (1, 1, unit_value(b, 1)), "second unit"
+    assert int(rtl(dut).chans.qc.value) == 0 and not hl.msgs and not hl.xfers, "a core-only unit left the channel"
+    task.cancel()
+    mon.stop()
+    pads.stop()
+
+
+@cocotb.test(skip=GL, timeout_time=2000, timeout_unit="sec")  # run time
+async def test_rx_largest_b(dut):
+    """Check 33: UART frames with B = 32,768, N = 2, sender exact and 2 % off: each unit reaches the host, no loss."""
+    c = 6
+    src = with_e(cfg_src(c, 0, b=0, nm1=1, mode=0, se=1, il=1), 7)
+    pads, mon = await boot(dut, src + link_ld(0x08, mask=1 << c, rs=START) + "    HALT\n", {}, host_oe=0x40, host_val=0)
+    hl = HostLink(4)
+    task = cocotb.start_soon(hl.run(dut, pads, mon, pre=0))
+    set_ui(dut, 0, 1)
+    await tick(dut, 400)
+    want = []
+    for u, b in ((1, 32768), (2, 33423), (1, 32113)):
+        for i, lv in enumerate((0, u & 1, u >> 1, 1)):
+            set_ui(dut, 0, lv)
+            if (u, i) == (2, 2):
+                e0 = mon.e  # the last data edge of this frame: the relock makes all after it independent of the sender
+            await tick(dut, b)
+        want.append((c, 0, bytes([u])))
+    await tick(dut, 1000)
+    assert [(m["ch"], m["loss"], m["bytes"]) for m in hl.taken()] == want, hl.taken()
+    x = e0 + 2 + 16384 + 32768  # section 5: half a bit, then one bit to the stop sample, unit done one clock after it
+    assert hl.taken()[1]["xfers"][0][0] == x + 5, f"first toggle {hl.taken()[1]['xfers'][0][0]}, want {x + 5}"
+    task.cancel()
+    mon.stop()
+    pads.stop()

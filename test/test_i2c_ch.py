@@ -295,7 +295,7 @@ async def test_i2c_ch_timeout_low(dut):
     test copy): every SCL low is at least t_LOW, and the STOP has t_SU;STO. near: the hold end is swept
     around the timeout. fall: it is one SCL high time (B + 3) earlier, so ch2 pulls SCL low just before
     the timeout; at 100 kHz this needs the longer timeout. A short SCL high can come out if the target
-    lets go just before the chip stops: not checked, the transfer is dead."""
+    lets go just before the chip stops (section 1): only a pulse that the timeout itself cuts."""
     near = range(-8, 9)
     cases = [("100k", 0x49, 256, near), ("100k", 0x89, 4096, range(-311, -294, 2)),
              ("400k", 0x49, 256, near), ("400k", 0x49, 256, range(-90, -73))]
@@ -320,6 +320,10 @@ async def test_i2c_ch_timeout_low(dut):
                 assert t.stops == 1 and ns["su_sto"] >= SPEED[sp]["su_sto"], f"{tag}: stops {t.stops}, {ns}"
                 assert t.falls in (1, 2), f"{tag}: {t.falls} SCL falls"
                 falls.add(t.falls)
+                lv = [r[3] for r in bus.rows]
+                ed = [i for i in range(1, len(lv)) if lv[i] != lv[i - 1]]
+                short = [b for a, b in zip(ed, ed[1:]) if lv[a] and (b - a) * CLK_NS < SPEED[sp]["high"]]
+                assert short in ([], [f + c0]), f"{tag}: short SCL highs end at {short}, the timeout is at {f + c0}"
                 idle(bus, tag)
             seen.append(falls)
         assert seen[0] == seen[2] == {1, 2} and 2 in seen[1] and 2 in seen[3], f"fixture: {name}: the sweeps miss the timeout {seen}"

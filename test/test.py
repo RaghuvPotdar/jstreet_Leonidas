@@ -368,7 +368,8 @@ async def test_i2c_write(dut, ack_address):
     assert saw_start, "no START"
     expected_bits = [(byte >> shift) & 1 for byte in expected_bytes for shift in range(7, -1, -1)]
     assert bits == expected_bits, f"I2C bits {bits}"
-    assert stretched >= 5, f"SCL not stretched ({stretched})"
+    # The target holds SCL for 250 clocks from the fall. The chip lets go after PHASE + SETUP = 12 .
+    assert stretched == 239, f"SCL waited for {stretched} clocks"
     assert saw_stop and bytes_done == len(expected_bytes), f"stop={saw_stop} bytes={bytes_done}"
 
     dp = engine(dut)
@@ -523,12 +524,12 @@ async def test_ldi_then_out(dut):
     while bits and bits[0] == 0:
         lows += 1
         bits.pop(0)
-    assert lows >= 4, f"PSET low held {lows}, want >= 4"
+    assert lows == 5, f"PSET low held {lows}, want 4 + 1 (isa.md: one LDI after Rd = 4 costs 1)"
     highs = 0
     while bits and bits[0] == 1:
         highs += 1
         bits.pop(0)
-    assert highs >= 8, f"OUT high from LDI R0=1 held {highs}, want >= 8"
+    assert highs >= 8 and not bits, f"OUT high held {highs}, want 8 and then the same level to the end"
     dp = engine(dut)
     if dp is not None:
         assert int(dp.halted.value) == 1
@@ -600,7 +601,7 @@ async def test_dmem_ld(dut):
         lows += 1
         bits.pop(0)
     # 0x5A LSB is 0; OUT holds it for 8, then sticky
-    assert lows >= 8, f"OUT from dmem[0]=0x5A held {lows}, want >= 8"
+    assert lows >= 8 and not bits, f"OUT from dmem[0]=0x5A held {lows}, want 8 and then the same level to the end"
 
     dp = engine(dut)
     if dp is not None:
@@ -643,7 +644,7 @@ async def test_outm_mid_invert(dut):
     while bits and bits[0] == 1:
         highs += 1
         bits.pop(0)
-    assert highs >= 3, f"OUTM second half held {highs}, want >= 3"
+    assert highs >= 3 and not bits, f"OUTM second half held {highs}, want 3 and then the same level to the end"
 
     dut.rst_n.value = 0
     dut.uio_in.value = 0

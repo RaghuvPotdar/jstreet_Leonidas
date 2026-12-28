@@ -24,7 +24,7 @@ The first byte stored for a word is bits 7 through 0. The second byte is bits 15
 | `1000` | `IN` | `Rp`(3) ‖ `Rs`(3) ‖ `Rd`(3) ‖ 0 ‖ `W` ‖ `M` |
 | `1001`–`1101` | reserved (no-op, were `CAP`, `SMP`, `HCFG`/`HRDY`, `LDH`, `ODO`) | ignored |
 | `1110` | unused | ignored |
-| `1111` | `CH` | `a`(3) ‖ `b`(3) ‖ `c`(3) ‖ `fn`(3). fn: 000 `CFGA`, 001 `CFGB`, 010 `PUSH`, 011 `CTL Rp,Rs,Rd` (Rs[6] = 1 loads the host link settings from Rd), 100 `WAIT`, 101 `RCV`, 110 reserved (no-op, was `HLNK`), 111 reserved (no-op). See [channels.md](channels.md) section 4. Channel units are 1..16 bits. `CFGB` Rp[4] is reserved (ignored). `PUSH` and `RCV` byte 2 and 3 carry no data (`RCV` reads 0), `JC` indices 16..22 read 0. Status: built. |
+| `1111` | `CH` | `a`(3) ‖ `b`(3) ‖ `c`(3) ‖ `fn`(3). fn: 000 `CFGA`, 001 `CFGB`, 010 `PUSH`, 011 `CTL Rp,Rs,Rd` (Rs[6] = 1 loads the host link settings from Rd), 100 `WAIT`, 101 `RCV`, 110 reserved (no-op, was `HLNK`), 111 reserved (no-op). See [channels.md](channels.md) section 4. Channel units are 1..16 bits. `CFGB` Rp[4] = 1 turns on the clock hold. `PUSH` and `RCV` byte 2 and 3 carry no data (`RCV` reads 0), `JC` indices 16..22 read 0. Status: built. |
 
 ## Register file
 
@@ -95,7 +95,7 @@ imem is 1-port SRAM. It reads in one clock: the address on `pc` in clock `c` giv
 
 A timed op (`PSET` / `OUT` / `REL`) issues the next sequential address on its start clock, then keeps issuing that same address every leftover clock until the word arrives and is buffered (`!buf_v`). Two consecutive `issue`s of the same address → `asked` **high for two clocks** and `instr` repeats. Once `buf_v` is set, leftover clocks do not re-issue.
 
-At `hold==2`, a buffered non-pin op (`DJNZ` / `LDI` / `JL` …) issues its **target** (or `addr+1`) so the next timed op is already in flight. At `hold==1` that op commits (RF write). The prefetch is skipped when `asked` is high at `hold==2`: the word is buffered instead. Cost of one non-timed op between two timed ops, in clocks after `Rd`, not streaming (streamed: see Streaming above): `Rd=1` +3, `Rd=2` +1, `Rd=3` 0, `Rd=4` +1, `Rd=5` +2, `Rd≥6` 0. Two non-timed ops cannot both hide in one hold. Execute of a timed op is `do_start` (or `do_defer` at `hold==1` if the next op is also timed).
+At `hold==2`, a buffered non-pin op (`DJNZ` / `LDI` / `JL` …) issues its **target** (or `addr+1`) so the next timed op is already in flight. At `hold==1` that op commits (RF write). The prefetch is skipped when `asked` is high at `hold==2`: the word is buffered instead. Cost of one non-timed op between two timed ops, in clocks after `Rd`, not streaming (streamed: see Streaming above; measured, approved by the owner 2026-12-27): `Rd=1` +3, `Rd=2` +1, `Rd=3` 0, `Rd=4` +1, `Rd=5` +2, `Rd≥6` 0. Two non-timed ops cannot both hide in one hold. Execute of a timed op is `do_start` (or `do_defer` at `hold==1` if the next op is also timed).
 
 `next_addr` is written by execute: `op_addr+1`, or the `DJNZ`/`JL` target. That is what advances `pc`.
 

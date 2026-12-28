@@ -41,26 +41,28 @@ module chan (
     output logic [15:0] slot0,
     output logic       dir,
     output logic       nb,        // RX: core only, never stored or sent (6.3 ready)
-    output logic [3:0] nm1,       // N - 1 (CFGB Rp[3:0]; Rp[4] is reserved)
+    output logic [3:0] nm1,       // N - 1 (CFGB Rp[3:0])
     output logic       lp,        // RX: a loss not yet reported (section 3)
     output logic [5:0] ty,        // WAIT types: [0] D [1] E [2] A [3] I [4] F [5] RB
     output logic [29:0] jst,      // JC indices 0..29
     output logic       own,
     output logic [3:0] dpin,
+    output logic [3:0] cpin,
+    output logic       hold,      // clock hold: this channel pulls the CPIN pad low
     output logic       pval,
     output logic       poe
 );
 
   // Config.
   logic [1:0]  mode;
-  logic [3:0]  cpin, gpin;
+  logic [3:0]  gpin;
   logic [7:0]  b;
   logic [2:0]  e;          // B exponent: B = (b = 0 ? 256 : b) << e
-  logic        se, il, ge, gpol, msb, od, pd, wl, ld, fb;
+  logic        se, il, ge, gpol, msb, od, pd, wl, ld, fb, ck;
   // State.
   logic        run;
   logic [4:0]  k;          // RX: bits in the unit. TX: bits launched.
-  logic [14:0] t;          // period counter. TX clock mode, LD: launch delay counter
+  logic [14:0] t;          // period counter. TX clock mode, LD: launch delay counter. Clock hold: set-up time
   logic [1:0]  ph;         // period SE: RX 0 start, 1 data, 2 stop. TX 0 start, 1 data, 2 stop.
   logic [15:0] sh;
   logic        q, cprev, dprev;
@@ -83,14 +85,14 @@ module chan (
   logic [3:0]  dpin_n, cpin_n, gpin_n;
   logic [7:0]  b_n;
   logic [2:0]  e_n;
-  logic        dir_n, se_n, il_n, ge_n, gpol_n, msb_n, od_n, nb_n, pd_n, wl_n, ld_n, fb_n;
+  logic        dir_n, se_n, il_n, ge_n, gpol_n, msb_n, od_n, nb_n, pd_n, wl_n, ld_n, fb_n, ck_n;
   logic [3:0]  nm1_n;
   logic        run_n;
   logic [4:0]  k_n;
   logic [14:0] t_n;
   logic [1:0]  ph_n;
   logic [15:0] sh_n;
-  logic        pk_n, pki_n;
+  logic        pk_n, pki_n, hold_n;
   logic        q_n, st_n, txd_n, uv_n, pv_n, lp_n, ls_n, rq_n, lflag_n, ur_n;
   logic [1:0][15:0] f_n;
   logic        fr_n, rif_n, fl;
@@ -100,7 +102,7 @@ module chan (
 
   logic        din, cin, gin, act, rise, fall, cedge, medge, oedge, dedge, dly;
   logic [15:0] bt;         // B, 1..32768
-  logic [14:0] half, bm1;
+  logic [14:0] half, bm1, su;
   logic [4:0]  n;
   logic        take, relock, done, load, peek, fne, qdrop, bad_stop, cut;
   logic        ctl_ss, rsp, lpa, loss;
@@ -126,12 +128,13 @@ module chan (
   assign fall  = !cin && cprev;
   assign cedge = (mode[0] && rise) || (mode[1] && fall);
   assign dly   = ld && dir && !fb;           // launch delay: the MODE edge acts B - 1 clocks later (t)
-  assign medge = dly ? t == 15'd1 : cedge;
+  assign medge = !hold && (dly ? t == 15'd1 : cedge);
   assign oedge = (mode[1] && rise) || (mode[0] && fall);
   assign dedge = din != dprev;
   assign bt    = {7'd0, b == 8'h00, b} << e;
   assign half  = bt[15:1];
   assign bm1   = bt[14:0] - 15'd1;  // B = 32768: 0 - 1 = 32767
+  assign su    = bt[14:0] << {se, wl};  // clock hold: set-up time B x 1, 2, 4, 8 (SE and WL have no other use here)
   assign n     = {1'b0, nm1} + 5'd1;
   assign fne   = ff != 2'd0;           // the peek, the period load and PD use the flop head only
   assign head  = f[fr];
@@ -178,9 +181,9 @@ module chan (
   always_comb begin
     mode_n = mode; dpin_n = dpin; cpin_n = cpin; gpin_n = gpin; b_n = b; e_n = e;
     dir_n = dir; se_n = se; il_n = il; ge_n = ge; gpol_n = gpol; msb_n = msb;
-    od_n = od; nb_n = nb; pd_n = pd; wl_n = wl; ld_n = ld; fb_n = fb; nm1_n = nm1;
+    od_n = od; nb_n = nb; pd_n = pd; wl_n = wl; ld_n = ld; fb_n = fb; ck_n = ck; nm1_n = nm1;
     run_n = run; k_n = k; t_n = t; ph_n = ph; sh_n = sh; q_n = q; st_n = st;
-    txd_n = txd; pk_n = pk; pki_n = pki; uv_n = uv; pv_n = pv; lflag_n = lflag; ur_n = ur;
+    txd_n = txd; pk_n = pk; pki_n = pki; hold_n = hold; uv_n = uv; pv_n = pv; lflag_n = lflag; ur_n = ur;
     lp_n = lpa; ls_n = ls; rq_n = rq;
     for (int i = 0; i < 2; i++) f_n[i] = f[i];
     fr_n = fr; ff_n = ff; sc_n = sc; tr_n = tr; rif_n = 1'b0;
@@ -290,6 +293,7 @@ module chan (
         pk_n  = 1'b0;                    // a peeked unit stays in the TX queue
         k_n   = 5'd0;
         ph_n  = 2'd0;
+        hold_n = 1'b0;
         q_n   = (pd && mode != 2'b00 && fne) ? hb : il;
       end else if (mode != 2'b00) begin
         // Clock modes. A load point (activation, the N-th MODE edge, the FB opposite
@@ -341,6 +345,21 @@ module chan (
           txd_n = 1'b0;
           k_n   = 5'd1;
           q_n   = (ff_n != 2'd0) ? hb : il;   // hb = bit 0 of f[fr_n]
+          // Clock hold: nothing to send and the clock is low. It is never pulled down from high.
+          hold_n = ck && !fb && cpin[3] && !cin && ff_n == 2'd0;
+        end
+        if (hold) begin                  // pk = 1. pki = 1: wait for a unit, pki = 0: set-up time
+          t_n = t - 15'd1;
+          if (pki) begin
+            t_n = su;
+            if (fne) begin
+              pki_n = 1'b0;
+              q_n   = hb;
+            end
+          end else if (t[14:1] == 14'd0) begin
+            t_n    = 15'd0;
+            hold_n = 1'b0;
+          end
         end
       end else if (!st) begin
         load = !se || fne;               // period activation is a load point
@@ -413,8 +432,10 @@ module chan (
       if (ctl && ctl_v[3]) begin
         ff_n = 2'd0; sc_n = 6'd0; tr_n = 5'd0; rif_n = 1'b0;  // flush wins over the grant at C
         if (pk_n) begin                  // a peeked unit lost its entry: send an idle unit
-          pki_n = 1'b1;
-          q_n   = il;
+          pki_n  = 1'b1;
+          q_n    = il;
+          if (hold && act)
+            hold_n = 1'b1;               // clock hold: wait again
         end
       end
       if (push) begin
@@ -443,20 +464,20 @@ module chan (
       run_n = ctl_v[0] && !ctl_v[1];
       if (ctl_v[0] && !ctl_v[1] && ls && !rsp) rq_n = 1'b1;  // CTL start never clears lp or ls
       k_n = 5'd0; t_n = 15'd0; ph_n = 2'd0; sh_n = 16'h0; st_n = 1'b0;
-      txd_n = 1'b0; pk_n = 1'b0; q_n = il;
+      txd_n = 1'b0; pk_n = 1'b0; q_n = il; hold_n = 1'b0;
     end
 
     if (cfga) begin
       dpin_n = vp[3:0]; cpin_n = vp[7:4]; gpin_n = vs[3:0]; ge_n = vs[4]; b_n = vd;
     end
     if (cfgb) begin
-      nm1_n = vp[3:0]; msb_n = vp[5]; mode_n = vp[7:6];
+      nm1_n = vp[3:0]; ck_n = vp[4]; msb_n = vp[5]; mode_n = vp[7:6];
       dir_n = vs[0]; gpol_n = vs[1]; se_n = vs[2]; il_n = vs[3]; od_n = vs[4];
       nb_n = vd[0]; pd_n = vd[1]; wl_n = vd[2]; ld_n = vd[3]; fb_n = vd[4]; e_n = vd[7:5];
     end
     if (cfga || cfgb) begin
       // Channel stops. TX queue, pv, uv, k and flags clear.
-      run_n = 1'b0; k_n = 5'd0; t_n = 15'd0; ph_n = 2'd0; sh_n = 16'h0;
+      run_n = 1'b0; hold_n = 1'b0; k_n = 5'd0; t_n = 15'd0; ph_n = 2'd0; sh_n = 16'h0;
       st_n = 1'b0; txd_n = 1'b0; pk_n = 1'b0; uv_n = 1'b0; pv_n = 1'b0;
       lflag_n = 1'b0; ur_n = 1'b0; fr_n = 1'b0; ff_n = 2'd0; sc_n = 6'd0; tr_n = 5'd0; rif_n = 1'b0;
       q_n = cfgb ? vs[3] : il;
@@ -473,7 +494,7 @@ module chan (
       dir <= 1'b0; dpin <= 4'd0; mode <= 2'b00; cpin <= 4'd0; b <= 8'h00; e <= 3'd0;
       se <= 1'b0; il <= 1'b0; ge <= 1'b0; gpol <= 1'b0; gpin <= 4'd0;
       nm1 <= 4'd0; msb <= 1'b0; od <= 1'b0; nb <= 1'b0; pd <= 1'b0;
-      wl <= 1'b0; ld <= 1'b0; fb <= 1'b0;
+      wl <= 1'b0; ld <= 1'b0; fb <= 1'b0; ck <= 1'b0; hold <= 1'b0;
       run <= 1'b0; k <= 5'd0; t <= 15'd0; ph <= 2'd0; sh <= 16'h0; q <= 1'b0;
       cprev <= 1'b0; dprev <= 1'b0; st <= 1'b0; txd <= 1'b0; uv <= 1'b0;
       pk <= 1'b0; pki <= 1'b0;
@@ -485,7 +506,7 @@ module chan (
       dir <= 1'b0; dpin <= 4'd0; mode <= 2'b00; cpin <= 4'd0; b <= 8'h00; e <= 3'd0;
       se <= 1'b0; il <= 1'b0; ge <= 1'b0; gpol <= 1'b0; gpin <= 4'd0;
       nm1 <= 4'd0; msb <= 1'b0; od <= 1'b0; nb <= 1'b0; pd <= 1'b0;
-      wl <= 1'b0; ld <= 1'b0; fb <= 1'b0;
+      wl <= 1'b0; ld <= 1'b0; fb <= 1'b0; ck <= 1'b0; hold <= 1'b0;
       run <= 1'b0; k <= 5'd0; t <= 15'd0; ph <= 2'd0; sh <= 16'h0; q <= 1'b0;
       cprev <= 1'b0; dprev <= 1'b0; st <= 1'b0; txd <= 1'b0; uv <= 1'b0;
       pk <= 1'b0; pki <= 1'b0;
@@ -496,7 +517,7 @@ module chan (
       dir <= dir_n; dpin <= dpin_n; mode <= mode_n; cpin <= cpin_n; b <= b_n; e <= e_n;
       se <= se_n; il <= il_n; ge <= ge_n; gpol <= gpol_n; gpin <= gpin_n;
       nm1 <= nm1_n; msb <= msb_n; od <= od_n; nb <= nb_n; pd <= pd_n;
-      wl <= wl_n; ld <= ld_n; fb <= fb_n;
+      wl <= wl_n; ld <= ld_n; fb <= fb_n; ck <= ck_n; hold <= hold_n;
       run <= run_n; k <= k_n; t <= t_n; ph <= ph_n; sh <= sh_n; q <= q_n;
       cprev <= cin; dprev <= din; st <= st_n; txd <= txd_n; uv <= uv_n;
       pk <= pk_n; pki <= pki_n;
@@ -506,6 +527,6 @@ module chan (
     end
   end
 
-  wire _unused = &{1'b0, vs[7:5], ctl_v[7:4], vp[4], 1'b0};  // c and reserved bits: decoded in chans
+  wire _unused = &{1'b0, vs[7:5], ctl_v[7:4], 1'b0};  // c and reserved bits: decoded in chans
 
 endmodule

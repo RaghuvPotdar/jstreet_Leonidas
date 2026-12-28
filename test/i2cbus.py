@@ -66,7 +66,8 @@ class BusMon:
     (raw level); SDA level = the level seen after its rise time. Asserts at every SCL edge:
     - rise: SDA is not mid-rise, and SDA was stable >= t_SU;DAT before it.
     - chip SDA drive changes only while raw SCL is low (t_HD;DAT >= 0).
-    - a chip SDA change in an SCL low: SDA at its new level <= t_VD;DAT after the fall.
+    - a chip SDA change in an SCL low: SDA at its new level <= t_VD;DAT after the fall. Not checked in an SCL low
+      that the chip stretches (UM10204: then only t_SU;DAT before the release counts).
     Records the worst values in clocks: su (min, all rises), su_chip (min, rises after a chip SDA change),
     vd (max), hd (min fall to chip SDA change)."""
 
@@ -80,13 +81,15 @@ class BusMon:
     async def _run(self):
         from cocotb.triggers import FallingEdge, ReadOnly
         d, c, prev = self.dut, 0, None
-        f = last_sd = oe_c = vd_c = -1
+        f = last_sd = oe_c = vd_c = held = -1
         while True:
             await FallingEdge(d.clk)
             await ReadOnly()
             raw = self.pads.raw()
             rc, rd = raw >> rx.SCL & 1, raw >> rx.SDA & 1
             sd, co = int(d.uio_in.value) >> rx.SDA & 1, int(d.uio_oe.value) >> rx.SDA & 1
+            if int(d.uio_oe.value) >> rx.SCL & 1 and not int(d.uio_out.value) >> rx.SCL & 1:
+                held = c
             if prev is not None:
                 prc, psd, pco = prev
                 if sd != psd:
@@ -107,7 +110,7 @@ class BusMon:
                     self.su = min(self.su, su)
                     if rd != sd or su < self.su_min:
                         self.bad.append((c, f"t_SU;DAT {su} clocks, SDA raw {rd} seen {sd}"))
-                    if oe_c > f:  # released while another driver holds SDA low: the chip's part ends at oe_c
+                    if oe_c > f and held < f:  # released while another driver holds SDA low: the chip's part ends at oe_c
                         self.su_chip = min(self.su_chip, su)
                         vd = max(oe_c, vd_c) - f
                         self.vd = max(self.vd, vd)

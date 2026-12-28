@@ -134,6 +134,30 @@ def bit(v, i):
     return (int(v) >> i) & 1
 
 
+def i2c_line_times(rows):
+    """Shortest times in clocks of a controller run, rows = (SDA, SCL) per clock: SCL low, SCL high of the data bits, SDA
+    stable before an SCL rise, SDA fall to SCL fall at a START."""
+    m = {k: 10 ** 9 for k in ("low", "high", "setup", "start")}
+    n, sda, edge = None, 0, 0
+    for i in range(1, len(rows)):
+        (ps, pc), (s, c) = rows[i - 1], rows[i]
+        if s != ps:
+            sda = i
+            if c and pc:
+                n = None if s else 0  # STOP, START
+        if c and not pc and n is not None:
+            n += 1
+            m["low"], m["setup"] = min(m["low"], i - edge), min(m["setup"], i - sda)
+        if pc and not c and n is not None:
+            if n == 0:
+                m["start"] = min(m["start"], i - sda)
+            elif n % 9:
+                m["high"] = min(m["high"], i - edge)
+        if c != pc:
+            edge = i
+    return m
+
+
 @cocotb.test()
 async def test_i2c_write_wired(dut):
     """i2c_write.asm on the wired-AND fixture: no pad drives high, no contention."""
@@ -147,9 +171,11 @@ async def test_i2c_write_wired(dut):
     saw_start = saw_stop = ack_phase = False
     sampled = None
     stretch = stretched = 0
+    lines = []
     for _ in range(4000):
         bus = int(dut.uio_in.value)
         s, c = bit(bus, sda), bit(bus, scl)
+        lines.append((s, c))
         if prev == (1, 1) and (s, c) == (0, 1):
             saw_start = True
         if saw_start and prev == (0, 1) and (s, c) == (1, 1):
@@ -182,7 +208,9 @@ async def test_i2c_write_wired(dut):
     want = [(b >> i) & 1 for b in (0xA0, 0xB1) for i in range(7, -1, -1)]
     assert saw_start and saw_stop, f"start={saw_start} stop={saw_stop}"
     assert bits == want, f"I2C bits {bits}"
-    assert bytes_done == 2 and stretched >= 5, f"bytes={bytes_done} stretched={stretched}"
+    assert bytes_done == 2 and stretched == 238, f"bytes={bytes_done} stretched={stretched}"  # 250 - PHASE - SETUP
+    m = i2c_line_times(lines)  # the listing: PHASE = 8, SETUP = 4, every SCL low = both
+    assert m["low"] >= 12 and m["high"] >= 8 and m["setup"] >= 4 and m["start"] >= 8, m
 
 
 async def start(dut, src, od=0, host_oe=0, host_val=0, extra=None, target=0xFF):

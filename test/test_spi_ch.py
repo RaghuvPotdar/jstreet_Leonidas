@@ -168,8 +168,8 @@ MOSI_DATA = [0x5A, 0xC3, 0x81, 0x3C]
 @cocotb.test(skip=GL, timeout_time=4000, timeout_unit="sec")
 async def test_spi_target_modes(dut):
     """ch_spi_target.asm, modes 0..3 full duplex. Period 6T passes with every skew pattern
-    (each pin -1 and +1, and random per-pin -1/0/+1); 5T passes without skew and is only
-    reported with skew (section 9); 4T is the expected failure: MISO launched on sampling
+    (each pin -1 and +1, and random per-pin -1/0/+1); 5T passes without skew, fails with
+    SCK 1 clock late (section 1), and is only reported with the other skews; 4T is the expected failure: MISO launched on sampling
     edge j reaches the pad at S + 2 = the next sampling edge, so the controller latches the
     previous bit (sample j + 1 = bit j). MOSI is still received."""
     for mode in range(4):
@@ -182,24 +182,28 @@ async def test_spi_target_modes(dut):
             ok = (miso, mosi) == (MISO_DATA, MOSI_DATA)
             dut._log.info(f"SPI target mode {mode} 5T skew {sk}: {'pass' if ok else 'FAIL'} "
                           f"MISO {[hex(b) for b in miso]}")
+            bits = msb_bits(MISO_DATA)
+            late = to_bytes(bits[:1] + bits[:-1])
+            if sk == "sck+1":  # section 1: SCK 1 clock late fails in all four modes, MISO one sample late
+                assert (miso, mosi) == (late, MOSI_DATA), f"mode {mode} 5T SCK late: MISO {[hex(b) for b in miso]}"
             if sk == "-":
                 assert ok, f"mode {mode} 5T without skew must pass"
         miso, mosi = await target_case(dut, mode, MISO_DATA, MOSI_DATA, 2, 2, 8)
         assert mosi == MOSI_DATA, f"mode {mode} 4T: MOSI must still be received {mosi}"
-        bits = msb_bits(MISO_DATA)
-        late = to_bytes(bits[:1] + bits[:-1])
         assert miso == late, f"mode {mode} 4T: MISO {[hex(b) for b in miso]}, want one sample late {[hex(b) for b in late]}"
 
 
 @cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
 async def test_spi_target_cs_lead(dut):
     """CS fall to the first sampling edge (shared MISO): bit 0 is on the pad at A + 2 =
-    CS e0 + 4, latched from row lead - 1: lead 5 passes; lead 3 latches the undriven pad
-    (core value 0) for bit 0 only (0xB1 -> 0x31). PD puts bit 0 on the pad before CS falls:
+    CS e0 + 4, latched from row lead - 1: lead 5 passes; lead 4 latches IL (1): the channel
+    owns the pad one clock before bit 0 (0x4E -> 0xCE); lead 3 latches the undriven pad (core value 0) (0xB1 -> 0x31). PD puts bit 0 on the pad before CS falls:
     lead 3 passes."""
     bad = [MISO_DATA[0] & 0x7F] + MISO_DATA[1:]
-    for lead, pd, want in ((5, False, MISO_DATA), (3, False, bad), (3, True, MISO_DATA)):
-        miso, mosi = await target_case(dut, 0, MISO_DATA, MOSI_DATA, 4, 4, lead, pd=pd)
+    low = [0x4E, 0x35, 0x07, 0xD8]  # the first bit is not IL
+    for lead, pd, data, want in ((5, False, MISO_DATA, MISO_DATA), (5, False, low, low), (4, False, low, [0xCE] + low[1:]),
+                                 (3, False, MISO_DATA, bad), (3, True, MISO_DATA, MISO_DATA)):
+        miso, mosi = await target_case(dut, 0, data, MOSI_DATA, 4, 4, lead, pd=pd)
         assert miso == want and mosi == MOSI_DATA, \
             f"lead {lead} PD {pd}: MISO {[hex(b) for b in miso]}, want {[hex(b) for b in want]}"
 
