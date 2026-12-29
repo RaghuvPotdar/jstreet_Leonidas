@@ -4,9 +4,12 @@
 Bench: SDA uio2, SCL uio3, open drain with pull-ups and the rise time of the speed, SCL low and high at the
 UM10204 minimum times, BusMon checks the bus times, chtb.HostLink takes the push link. Pads only, except
 test_cht_host_back. At gate level some tests are left out for run time."""
+import os
+import random
+
 import cocotb
 import test_rx as rx
-from chtb import HostLink, boot, chan, sig, tick
+from chtb import HostLink, asm, boot, chan, is_ch, rtl, sig, tick
 from test_hlink import listing
 from i2cbus import RisePads, BusMon, SPEED, Ctl
 
@@ -20,10 +23,20 @@ class C(Ctl):
     async def _scl_up(self, timeout=80000):  # the program holds SCL for 1 ms = 60,000 clocks at most
         n = self.stretched
         await super()._scl_up(timeout)
+        self.log.append(("rise", self.mon.e))
         self.held += max(0, self.stretched - n - self.tr)  # without the rise time
 
     held = tr = 0
     eight = 0  # bytes written up to their 8th bit, addresses included
+    mon = None  # bench(): the clock of the log
+    log = ()  # (what, clock) of START, STOP and the SCL edges, as the chip's pins see them
+
+    def _set(self, sda=None, scl=None):
+        if sda is not None and sda != self.sda_rel and self.scl_rel:
+            self.log.append(("STOP", self.mon.e + self.tr) if sda else ("START", self.mon.e))
+        if scl == 0 and self.scl_rel:
+            self.log.append(("fall", self.mon.e))
+        super()._set(sda, scl)
 
     async def write_byte(self, b):
         for i in range(7, -1, -1):
@@ -48,15 +61,19 @@ async def byte32(c, n=1):
         await c._wait(1)
 
 
-def prog(at=None, nops=0, short=False, data=0x42):
+def prog(at=None, nops=0, short=False, data=0x42, places=32):
     """The listing. nops: the core is late by 2 * nops clocks at the marker `at`.
-    short: the full-buffer hold ends after about 4,000 clocks, not 60,000 (run time)."""
+    short: the full-buffer hold ends after about 4,000 clocks, not 60,000 (run time).
+    places: the program counts this many places in data in (run time: a full buffer after fewer bytes)."""
     s = listing("ch_i2c_target.asm")
     assert s.count("LDI  R5, 0x42") == 1
     s = s.replace("LDI  R5, 0x42", f"LDI  R5, {data}")
     if short:
         assert ".equ HOLD, 29\n" in s
         s = s.replace(".equ HOLD, 29\n", ".equ HOLD, 2\n")
+    if places != 32:
+        assert (s.count("LDI  R7, 33"), s.count("LDI  R7, 32")) == (3, 1)
+        s = s.replace("LDI  R7, 33", f"LDI  R7, {places + 1}").replace("LDI  R7, 32", f"LDI  R7, {places}")
     if at:
         m = f"    #@{at}\n"
         assert s.count(m) == 1, at
@@ -69,9 +86,9 @@ def prog(at=None, nops=0, short=False, data=0x42):
     return s
 
 
-async def bench(dut, sp="400k", hold=None, busy=False, at=None, nops=0, short=False, data=0x42):
+async def bench(dut, sp="400k", hold=None, busy=False, at=None, nops=0, short=False, data=0x42, places=32):
     L, H, tr, name = SP[sp]
-    pads, mon = await boot(dut, prog(at, nops, short, data), {}, host_oe=0x40, host_val=0x40, od=rx.I2C_OD)
+    pads, mon = await boot(dut, prog(at, nops, short, data, places), {}, host_oe=0x40, host_val=0x40, od=rx.I2C_OD)
     pads.stop()
     pads = RisePads(dut, rx.I2C_OD, tr)
     pads.drive(host_oe=0x40, host_val=0x40)
@@ -81,7 +98,7 @@ async def bench(dut, sp="400k", hold=None, busy=False, at=None, nops=0, short=Fa
     t = [mon, pads, cocotb.start_soon(hl.run(dut, pads, mon, pre=1))]
     bm = BusMon(dut, pads, SPEED[name])
     c = C(dut, pads, L, H, hold)
-    c.buf, c.tr = L + tr, tr
+    c.buf, c.tr, c.mon, c.log = L + tr, tr, mon, []
     await tick(dut, 300)
     return c, hl, bm, t
 
@@ -90,6 +107,11 @@ def end(t, bm):
     bm.stop()
     for x in t:
         x.cancel() if hasattr(x, "cancel") else x.stop()
+
+
+def units(hl):
+    """All 9 bits: bit 8 is the ACK bit before the byte."""
+    return [x for m in hl.taken() for x in HostLink.units(m, 9)]
 
 
 def host(hl):
@@ -312,7 +334,6 @@ async def test_cht_random(dut, seed):
     """Random traffic at 400 kHz: writes, reads, foreign frames, STOP or repeated START after any bit of a
     written byte or address, host busy at random times (odd seeds). Every ACKed byte reaches the host once and
     in order, no NACKed one does, bit 8 is the ACK bit sent before the byte."""
-    import random
     g = random.Random(seed)
     c, hl, bm, t = await bench(dut, hold=g.choice([0, 20, None]), short=True)
     want, joined, first = [], False, c.L  # want: (unit, must arrive)
@@ -436,17 +457,19 @@ async def test_cht_late_foreign(dut, nops):
     assert host(hl) == [0x68] and not bm.bad, bm.bad[:4]
 
 
-async def recover(c, hl, t, wait=600):
-    """After a transfer that went wrong: both lines are free, and after one more STOP the next write is normal."""
+async def recover(c, hl, t, wait=600, stop=True, seen=host):
+    """After a transfer that went wrong: both lines are free, and after one more STOP the next write is normal.
+    stop=False: a STOP has come already. seen=units: older bytes may be ones nobody wrote."""
     await tick(c.dut, wait)
     assert released(c.dut), "the chip still drives a line"
-    await c._wait(c.L)
-    c._set(sda=0, scl=0)
-    await c.stop()
-    n = len(host(hl))
+    if stop:
+        await c._wait(c.L)
+        c._set(sda=0, scl=0)
+        await c.stop()
+    n = len(seen(hl))
     assert await wr(c, [0x77, 0x78]) == [0, 0, 0], "the next write"
     await tick(c.dut, 500)
-    assert host(hl)[n:] == [0x77, 0x78]
+    assert seen(hl)[n:] == [0x77, 0x78]
 
 
 def released(dut):
@@ -488,9 +511,9 @@ async def test_cht_late_read_start(dut, nops):
     end(t, bm)
 
 
-def scl_highs(mon):
-    """Lengths of the SCL high times between two falls, as seen at the pin."""
-    v = [r["uin"] >> rx.SCL & 1 for r in mon.rows]
+def scl_highs(mon, start=0):
+    """Lengths of the SCL high times between two falls, as seen at the pin, from clock `start` on."""
+    v = [r["uin"] >> rx.SCL & 1 for r in mon.rows[start:]]
     f = [e for e in range(1, len(v)) if v[e] != v[e - 1]]
     return [b - a for a, b in zip(f, f[1:]) if v[a]]
 
@@ -854,17 +877,20 @@ async def test_cht_short_writes(dut):
     assert host(hl) == list(range(32)) + [0x68] and not bm.bad, bm.bad[:4]
 
 
-async def full_then_16(dut, d):
+async def full_then_16(dut, d, short=True):
     """Host busy, one write: byte 32 is held until the timeout and ACKed, then the host takes one message (16 units) and is busy
     again: 16 places are free. The transfer is still open. The bytes d[32:] go on."""
-    c, hl, bm, t = await bench(dut, hold=20, busy=True, short=True)
+    c, hl, bm, t = await bench(dut, hold=20, busy=True, short=short)
 
     async def one():
         await byte32(c)
-        await tick(dut, 6000)
+        await tick(dut, 6000 if short else 63000)
         hl.release()
-        while not hl.taken():
+        for _ in range(20000):
+            if hl.taken():
+                break
             await tick(dut)
+        assert hl.taken(), "fixture: the host took nothing"
         hl.busy()
     w = cocotb.start_soon(one())
     assert await wr(c, d[:32], stop=False) == [0] * 33
@@ -1071,3 +1097,381 @@ async def test_cht_host_back(dut, rels):
     assert got == sorted(got), got
     assert rels[0] != 100 or got[0] == 0, "fixture: never taken"
     assert rels[-1] != 1100 or got[-1] == 1, "fixture: never refused"
+
+
+# The core is late once, in front of any instruction of the unchanged program. Clocks; none is a whole number of bits at 400 kHz.
+DELAYS = (50, 90, 170, 330, 700, 1540)
+
+
+def place(mark):
+    """Address of the first instruction after a label or a #@ marker."""
+    s = listing("ch_i2c_target.asm")
+    k = [k for k in (s.find(f"\n{mark}:"), s.find(f"#@{mark}\n")) if k >= 0]
+    assert len(k) == 1, mark
+    ops = [x.split("#")[0].strip() for x in s[:k[0]].split("\n")]
+    return sum(1 for x in ops if x and x[-1] != ":" and x[0] != ".")
+
+
+class Late:
+    """Holds the core for d clocks when it comes to the instruction at `addr`, once: the program word becomes a jump to
+    itself (JC R6 always jumps after the set-up part), then it is put back. No register changes."""
+
+    def __init__(self, dut, mon, addr, d):
+        self.dut, self.mon, self.d, self.addr = dut, mon, d, addr
+        self.mem = dut.DUT.imem.sram.mem
+        self.old, self.trap = int(self.mem[addr].value), asm("x:\n JC R6, x\n")[0] | addr
+        self.hit = self.go = None  # clocks: held from, let go
+        self.mem[addr].value = self.trap
+        self.task = cocotb.start_soon(self._run())
+
+    async def _run(self):
+        while self.mon.rows[-1]["cmt"] != self.trap:
+            await tick(self.dut)
+        self.hit = self.mon.e
+        await tick(self.dut, self.d)
+        self.mem[self.addr].value = self.old
+        self.go = self.mon.e
+
+    def stop(self):
+        self.task.cancel()
+
+    async def done(self):
+        """After the core was held: wait until it runs again. Never held: take the jump away. Returns True if it was held."""
+        if self.hit is None:
+            self.task.cancel()
+            self.mem[self.addr].value = self.old
+        else:
+            await self.task
+        return self.hit is not None
+
+
+is_wait = is_ch(4)
+
+
+def lateness(mon, log, x, reads):
+    """How late the held core came to every event that has a limit in docs/channels.md section 1:
+    [(kind, clocks, number of the first transfer it can hurt)]. "START": late at the START itself, which has no limit after a
+    STOP. reads: START number in the log -> data bytes of that read.
+    Not late: a core that sits in its WAIT at the event, or one held after it has answered the event."""
+    rows = mon.rows
+
+    def late(t, end, answered=False):
+        if x.hit >= end or x.go <= t and is_wait(next(r["cmt"] for r in rows[t::-1] if r["cmt"] is not None)):
+            return 0
+        if x.hit >= t:
+            return 0 if answered else x.d
+        w = next((e for e in range(t, len(rows)) if rows[e]["cmt"] is not None and is_wait(rows[e]["cmt"])), len(rows))
+        return min(x.d, w - t)
+    out, n, idle = [], -1, True
+    for i, (what, t) in enumerate(log):
+        nxt = lambda k, m=1: ([e for w, e in log[i:] if w == k] + [mon.e] * m)[m - 1]  # noqa: B023,E731
+        if what == "STOP":
+            v = late(t, nxt("START"), x.addr in range(place("ready"), place("READY")))   # ready again
+            out += [("STOP", v, n + 1), ("START", max(0, v - (nxt("START") - t)), n + 1)]
+            idle = True
+        if what == "START":
+            n += 1
+            if not idle:
+                started = x.addr in range(place("start") + 3, place("first") - 1)  # after its CTL, up to the check
+                v = late(t, nxt("fall"), started)
+                out += [("rSTART", v, n), ("START", v, n)]
+                if started and t <= x.hit < nxt("rise", 9):
+                    out.append(("check", x.go - nxt("fall"), n))   # from the first SCL fall
+            idle = False
+            if n in reads:
+                out.append(("ch1", late(nxt("rise", 9), nxt("rise", 10), x.addr >= place("NINTH") + 2), n))  # its CTL is done
+                e = nxt("rise", 9 * (reads[n] + 1))
+                out.append(("NACK", late(e, e + 72, x.addr > place("rend") or x.addr < place("NINTH")), n))  # stopped
+    return out
+
+
+# docs/channels.md section 1. ch1: 114 clocks with the program's own steps in it, 90 clocks late must work.
+LIMIT = {"STOP": 40, "rSTART": 6, "ch1": 90, "NACK": 72}
+SWEEP = os.environ.get("I2C_SWEEP") == "1"  # every delay at every instruction at both speeds: hours
+PARTS = 48 if SWEEP else 6
+
+
+async def free(dut, limit):
+    """Both lines let go by the chip for 600 clocks."""
+    n = 0
+    for _ in range(limit):
+        await tick(dut)
+        n = n + 1 if released(dut) else 0
+        if n == 600:
+            return
+    raise AssertionError("the chip still drives a line")
+
+
+async def write_steps(c, k):
+    """Step k of a sweep of writes: [(kind, bytes written, ACKs)]."""
+    if k == 0:
+        return [("w", [0x66, 0xA7], await wr(c, [0x66, 0xA7]))]
+    if k == 1:
+        a = await wr(c, [0x11], stop=False)
+        return [("w", [0x11], a), ("w", [0x12], await wr(c, [0x12], start=c.rstart))]
+    return [("foreign", [0x50], await wr(c, [0x50], a=0x28 << 1))]
+
+
+async def read_steps(c, k, reads):
+    """The same for reads: [("r", ACK, bytes read)]."""
+    async def r(n, start=None):
+        reads[sum(w == "START" for w, _ in c.log)] = n
+        return ("r", *await rd(c, n, start=start))
+    if k == 0:
+        return [await r(3)]
+    if k == 1:
+        a = await wr(c, [0x11], stop=False)
+        return [("w", [0x11], a), await r(2, c.rstart)]
+    return [("w", [0x31], await wr(c, [0x31]))]
+
+
+def is_part(part, whole):
+    """part is in whole, in order. Bit 8 (the ACK before the byte) does not count."""
+    it = iter(v & 0xFF for v in whole)
+    return all(v & 0xFF in it for v in part)
+
+
+async def sweep_case(dut, b, rw, addr, d, arm, first):
+    """One held core, from step `arm` on. first: the first byte the next read must give, None = not known. Returns the next one."""
+    c, hl, bm, t = b
+    c.log.clear()
+    e0, n0, reads, res, x, last = t[0].e, len(units(hl)), {}, [], None, 2
+    t[:] = [y for y in t if not isinstance(y, Late)]  # the trap of the case before; end() stops the last one
+    for k in range(3):
+        if k == arm:
+            x = Late(dut, t[0], addr, d)
+            t.append(x)
+        res += await (read_steps(c, k, reads) if rw else write_steps(c, k))
+        if x and x.hit is not None and last == 2:
+            last = min(k + 1, 2)     # the transfer after it, then the normal write below
+        if k == last:
+            break
+    await tick(dut, 200)
+    assert await x.done(), f"fixture: the core was never held at {addr}, step {arm}"
+    await tick(dut, 200)
+    late = lateness(t[0], c.log, x, reads)
+    over = [q for q in late if q[0] in LIMIT and q[1] > LIMIT[q[0]]]
+    rd_from = min([n for q, _, n in over if q in ("ch1", "NACK")], default=99)  # the first transfer a missed read deadline can hurt
+
+    # Known limitation (section 1): the check after a repeated START comes later than the first SCL low time. Only that transfer
+    # may be refused, whole; everything else stays strict.
+    known = {n for q, v, n in late if q == "check" and v > c.L}
+
+    def ev(j=99):
+        """The latest answer to a STOP or repeated START, over its limit, that can hurt transfer j."""
+        return max([v for q, v, n in over if q in ("STOP", "rSTART") and n <= j], default=0)
+    # A read deadline missed: at the latest the 65,536-clock timeout lets go
+    await free(dut, 66600 if rd_from < 99 else 3000)
+    got = units(hl)[n0:]
+    short = [v for v in scl_highs(t[0], e0) if v < c.H]
+    msg = f"addr {addr} step {arm} late {d}: {res}, host {got}, over the limit {over}, bus {bm.bad[:2]}, short SCL highs {short}"
+    shifted = False
+    for j, q in enumerate(res):                    # one START each
+        if j >= rd_from:
+            break
+        if q[0] == "w":                            # whole or refused, however late
+            assert len(set(q[2])) == 1 and (ev(j) or j in known or q[2][0] == 0), msg
+        if q[0] == "foreign" and set(q[2]) != {1}:  # 116 to 130 clocks late at the START, 400 kHz: an address can be read shifted
+            shifted = True
+            assert c.L == SP["400k"][0] and any(w == "START" and n == j and 116 <= v <= 130 for w, v, n in late), msg
+        if q[0] == "r":
+            assert ev(j) or j in known or q[1] == 0, msg
+            assert q[2] == (down(q[2][0], len(q[2])) if q[1] == 0 else [0xFF] * len(q[2])), msg
+            if q[1] == 0:
+                assert ev(j) or first is None or q[2][0] == first, msg
+            if ev(j) or q[1] == 0:
+                first = None if ev(j) else (q[2][-1] - 2) & 0xFF  # 1 byte was fetched and not sent
+    acked, every = ([v for q in qs if q[0] == "w" for v, a in zip(q[1], q[2][1:]) if a == 0] for qs in (res[:rd_from], res))
+    # "about 1,000 clocks" late at a STOP or repeated START after a write: one byte nobody wrote. shifted: one byte of the other device
+    extra = shifted or any(q in ("STOP", "rSTART") and v >= 900 and n and res[n - 1][0] == "w" for q, v, n in over)
+    if extra:
+        assert is_part(acked, got) and any(is_part(got[:i] + got[i + 1:], every) for i in range(len(got) + 1)), msg
+    elif rd_from < 99:                             # later ACKed bytes can be lost, but none is made up and none was NACKed
+        assert [v & 0xFF for v in got[:len(acked)]] == acked, msg
+        assert is_part(got, every), msg
+    else:
+        assert got == acked, msg
+    if rd_from == 99:
+        assert not bm.bad, msg
+        # SCL pulled low just after its rise: only later than one SCL low time at a START
+        assert not short or any(w == "START" and v >= c.L for w, v, _ in late), msg
+    # The rule for a core later than the limits: it has caught up and a STOP has come, so all is normal
+    bm.bad.clear()
+    try:
+        await recover(c, hl, t, 1, stop=False, seen=units)
+    except AssertionError as e:
+        raise AssertionError(f"{e} | {msg}") from e
+    assert not bm.bad, msg
+    return None if ev() or rd_from < 99 else first
+
+
+async def executed(dut, b, rw):
+    """[(address, step)]: every instruction the sweep runs with the core on time, held from step 0 on. Those for START and STOP
+    also from step 1 on: a STOP before another address, and a repeated START."""
+    seen, reads, dp = {0: set(), 1: set()}, {}, rtl(dut)
+    b[0].log.clear()
+    now = [0]
+
+    async def look():
+        while True:
+            await tick(dut)
+            if int(dp.do_one.value):
+                for k in range(now[0] + 1):
+                    seen[k].add(int(dp.op_addr.value))
+    w = cocotb.start_soon(look())
+    for k in range(3):
+        now[0] = min(k, 1)
+        await (read_steps(b[0], k, reads) if rw else write_steps(b[0], k))
+    await tick(dut, 200)
+    w.cancel()
+    await recover(b[0], b[1], b[3])
+    return [(a, 0) for a in sorted(seen[0])] + [(a, 1) for a in sorted(seen[1]) if a < place("first")]
+
+
+@cocotb.test(skip=rx.GL, timeout_time=9000, timeout_unit="sec")  # patches the program memory
+@cocotb.parametrize(sp=["400k", "100k"], rw=[0, 1], part=list(range(PARTS)))
+async def test_cht_late_anywhere(dut, sp, rw, part):
+    """The core is late once, in front of every instruction that writes (rw = 0) or reads (rw = 1) run. Within the limits of
+    docs/channels.md section 1 everything is right. Later: only what section 1 says can go wrong, and once the core has caught
+    up and a STOP has come, both lines are free and the next transfer is normal.
+    Each instruction gets one delay, at 100 kHz every 4th instruction. I2C_SWEEP=1: all."""
+    b = await bench(dut, sp, 20)
+    assert await wr(b[0], [0x10]) == [0, 0]
+    await tick(dut, 500)
+    where, first = await executed(dut, b, rw), None
+    assert all(a >= place("idle") for a, _ in where), where
+    cases = [(*q, d) for q in where for d in (DELAYS if SWEEP else random.Random(f"{sp}{rw}{q}").sample(DELAYS, 1))]
+    if sp == "100k" and not SWEEP:
+        cases = cases[::4]
+    bad = []
+    for a, arm, d in cases[part::PARTS]:
+        try:
+            first = await sweep_case(dut, b, rw, a, d, arm, first)
+        except AssertionError as e:                # go on with a fresh chip, report all at the end
+            cocotb.log.error(f"SWEEP FAIL {sp} rw {rw}: {e}")
+            bad.append((a, arm, d))
+            end(b[3], b[2])
+            b, first = await bench(dut, sp, 20), None
+            assert await wr(b[0], [0x10]) == [0, 0]
+            await tick(dut, 500)
+    end(b[3], b[2])
+    assert not bad, f"{len(bad)} cases (address, step, clocks late): {bad}"
+    cocotb.log.info(f"LATE ANYWHERE {sp} rw {rw}: {len(cases[part::PARTS])} of {len(cases)} cases, held in each")
+    assert cases[part::PARTS], "fixture: no case"
+
+
+async def empties(dut, b, n, mark, d, back, seed, steps):
+    """Host busy, n bytes stored (n = places). It comes back `back` clocks after the START of the next write, takes all n and is
+    busy again. The core is held at `mark` in that write. steps: HOLD of the program. Returns (held, address ACKed, the host was
+    done during the address)."""
+    c, hl, bm, t = b
+    mon, n0 = t[0], len(host(hl))
+    old, new = ([(seed + j + 5 * i) & 0xFF for i in range(n)] for j in (0, 128))
+    hl.busy()
+    assert await wr(c, old) == [0] * (n + 1)
+    await tick(dut, 200)
+    done = []
+
+    async def host_side():
+        await tick(dut, 1000 + back)
+        hl.release()
+        for _ in range(20000):
+            await tick(dut)
+            if len(host(hl)) == n0 + n:
+                break
+        done.append(mon.e)
+        hl.busy()
+    w = cocotb.start_soon(host_side())
+    x = Late(dut, mon, place(mark), d)
+    await tick(dut, 1000)
+    start, h0 = mon.e, c.held
+    await c.start()
+    r = [await c.write_byte(W)]
+    ack = mon.e
+    for v in new[:-1]:
+        r.append(await c.write_byte(v))
+    h1 = c.held
+    r.append(await c.write_byte(new[-1]))
+    await c.stop()
+    h2 = c.held
+    await w
+    held = await x.done()
+    assert len(host(hl)) >= n0 + n, "fixture: the host did not take everything"
+    msg = f"{mark} late {d} back {back}: {r}, host done {done[0] - start} clocks after START, held {h1 - h0} and {h2 - h1}"
+    assert len(set(r)) == 1, msg                                # taken whole or refused whole
+    assert r[0] == 0 or done[0] >= start, msg                   # the host had everything before the START
+    assert r[0] == 1 or done[0] <= ack, msg                     # not before the host took everything
+    assert h1 - h0 < (d if held else 0) + 2050, msg             # no full-buffer hold before the last place
+    if r[0] == 0:
+        # the last place: the hold until its timeout, HOLD x 2,050 clocks at most, then the set-up time of 76
+        assert 0.95 * 2050 * steps < h2 - h1 <= 2050 * steps + 76, msg
+    hl.release()
+    await tick(dut, 1500)
+    assert host(hl)[n0:] == old + (new if r[0] == 0 else []), msg
+    assert not bm.bad and not any(m["loss"] for m in hl.taken()), msg
+    return held, r[0] == 0, start <= done[0] <= ack
+
+
+@cocotb.test(skip=rx.GL)  # patches the program memory
+@cocotb.parametrize(mark=["full", "ADDR", "write", "empty"], d=DELAYS)
+async def test_cht_late_emptied(dut, mark, d):
+    """Clock hold spec 7, 8 with a late core: the host takes everything before or during the address. The transfer is taken
+    whole or refused whole, and after an ACK exactly the full number of places is there again."""
+    b = await bench(dut, hold=20, busy=True, short=True, places=4)
+    r = [await empties(dut, b, 4, mark, d, x, 7 * i, 2)
+         for i, x in enumerate((-600, -200, 0, 150, 300, 500, 700, 850, 1030, 1150))]
+    end(b[3], b[2])
+    cocotb.log.info(f"LATE EMPTIED {mark} {d}: (held, ACK, host done in the address) {r}")
+    assert any(h and x for h, _, x in r), "fixture: never held in a transfer in which the host got done during the address"
+    assert d > 90 or not all(a for _, a, _ in r), "fixture: never refused"
+
+
+async def after_hold(dut, mark, ds, more, short=True):
+    """The hold ran out at byte 32, the host took 16 units and is busy again. `more` bytes come, the core is held ds[0], ds[1],
+    ds[2] clocks at `mark` in byte 1, 16 and 17 of them."""
+    d = [(5 * i + 2) & 0xFF for i in range(32 + more)]
+    c, hl, bm, t = await full_then_16(dut, d[:32], short)
+    h0, r, sum_d = c.held, [], 0
+    for i, v in enumerate(d[32:], 1):
+        k = {1: 0, 16: 1, 17: 2}.get(i)
+        x = Late(dut, t[0], place(mark), ds[k]) if k is not None else None
+        r.append(await c.write_byte(v))
+        if x:
+            held = await x.done()
+            sum_d += ds[k] if held else 0
+            assert held or i == 17 and mark != "BYTE", "fixture: the core was not held"  # byte 17 is dropped: never stored
+    await c.stop()
+    msg = f"{mark} {ds} more {more}: {r}, SCL held {c.held - h0} clocks"
+    cocotb.log.info(f"AFTER HOLD {msg}")
+    assert r == [0] * min(more, 16) + [1] * (more - 16), msg    # 16 places
+    assert c.held - h0 < sum_d + 2050, msg                      # no second hold
+    assert await wr(c, [0xEE]) == [1, 1], "the host has not taken everything"
+    hl.release()
+    await tick(dut, 2500)
+    assert await wr(c, [0x68, 0x69]) == [0] * 3
+    await tick(dut, 500)
+    end(t, bm)
+    assert host(hl) == d[:48] + [0x68, 0x69] and not bm.bad, (msg, bm.bad[:4])
+    assert sum(m["loss"] for m in hl.taken()) == (more > 16), msg
+
+
+@cocotb.test(skip=rx.GL, timeout_time=4000, timeout_unit="sec")  # patches the program memory
+@cocotb.parametrize(case=[(m, k, 20) for m in ("BYTE", "stored", "ack") for k in range(6)] +
+                    [("BYTE", 1, 1), ("stored", 3, 1), ("ack", 5, 1), ("BYTE", 4, 16), ("stored", 0, 16), ("ack", 2, 16)])
+async def test_cht_late_after_hold(dut, case):
+    """docs/channels.md section 1, busy host, with a late core: no second hold, a byte with room is stored and ACKed, the first
+    one without room is dropped and NACKed and never reaches the host."""
+    mark, k, more = case
+    await after_hold(dut, mark, [DELAYS[(k + j) % 6] for j in range(3)], more)
+
+
+@cocotb.test(skip=rx.GL, timeout_time=4000, timeout_unit="sec")  # run time
+@cocotb.parametrize(case=["ADDR", "write", "empty", "BYTE", "stored", "ack"])
+async def test_cht_late_real_hold(dut, case):
+    """Late core with the real numbers of the program: 32 places and the 1 ms hold."""
+    if case in ("BYTE", "stored", "ack"):
+        return await after_hold(dut, case, [1540, 330, 90], 20, short=False)
+    b = await bench(dut, hold=20, busy=True)
+    held, ack, inside = await empties(dut, b, 32, case, 330, 150, 1, 29)
+    end(b[3], b[2])
+    assert held and ack and inside, "fixture: held, and the host took everything during the address"

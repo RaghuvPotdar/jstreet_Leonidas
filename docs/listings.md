@@ -33,7 +33,7 @@ No MISO. Duplex needs `IN` (not silicon).
 
 I2C target at address 0x50 on `uio[2]` (SDA) and `uio[3]` (SCL), external pull-ups, 100 kHz or 400 kHz. No I2C hardware: four channels and the core.
 
-- Write: each byte is ACKed and goes to the host by the push link as a 9-bit unit {our ACK bit for the byte before, byte}. Host busy: after 32 bytes SCL is held for up to 1 ms, then NACK. A controller that pauses for more than 1.09 ms inside a transfer: both lines released, no ACK until the next START.
+- Write: each byte is ACKed and goes to the host by the push link as a 9-bit unit {our ACK bit for the byte before, byte}. Host busy: after 32 bytes SCL is held for up to 1 ms, then that byte is ACKed; a later byte with no room is NACKed. A controller that pauses for more than 1.09 ms inside a transfer: both lines released, no ACK until the next START.
 - Read: sends a counter that starts at 0x42 and counts down.
 - The setup, the program steps and the limits: [channels.md](channels.md) sections 1 and 8.
 

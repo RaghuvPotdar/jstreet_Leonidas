@@ -144,7 +144,7 @@ L:   LD   R0, [R5]  ; 2 clocks: REN+R5++ then R0 ← dout
      DJNZ R4, L
 ```
 
-`LD` into `Rs` also arms an **OUTM stream**. After 8 `OUTM`s of that `Rs`, leftover hold loads `dmem[dptr]` into `Rs` and write-backs `Rm`. Count is 8 issues, not `Rs==0` (`0x01` is empty after one shift). `OUT` does not refill. `LDI` into `Rs` disarms. First byte is a software `LD` in idle (legal high). Last `OUTM` prefetches one extra dmem byte. Needs leftover hold ≥ 3 (`Rd` ≥ 4). **Known chip bug:** an `LD` directly after the 8th `OUTM` with `Rd` = 4 loses the last `Rm` write-back, so `Rm` is 1 too low. Use `Rd` ≥ 5 if an `LD` follows there. `ST` there is right.
+`LD` into `Rs` also arms an **OUTM stream**. After 8 `OUTM`s of that `Rs`, leftover hold loads `dmem[dptr]` into `Rs` and write-backs `Rm`. Count is 8 issues, not `Rs==0` (`0x01` is empty after one shift). `OUT` does not refill. `LDI` into `Rs` disarms. First byte is a software `LD` in idle (legal high). Last `OUTM` prefetches one extra dmem byte. Needs leftover hold ≥ 3 (`Rd` ≥ 4). **Rule (known chip limit):** with `Rd` = 4, put one other instruction between the 8th `OUTM` and an `LD`: a useful one, or `LDI` into a free register. An `LD` directly there loses the last `Rm` write-back, so `Rm` is 1 too low, and nothing reports it. `Rd` ≥ 5 needs nothing. `ST` there is right.
 
 10BASE-T TX is `OUTM` with `R3=6` (one data bit per issue) and a bit-count `DJNZ`. RX is `INW` (see `IN`).
 
