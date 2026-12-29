@@ -56,6 +56,7 @@
   ],
   "//": "Cap detailed routing: the error count stops falling after about 5 rounds, and 64 rounds hit the 6 h CI limit.",
   "DRT_OPT_ITERS": 20,
+  "PNR_SDC_FILE": "dir::pnr.sdc",
   "PDN_CFG": "dir::pdn_cfg.tcl",
   "PDN_MACRO_CONNECTIONS": [
     "imem\\.sram VPWR VGND VDD! VSS!",
