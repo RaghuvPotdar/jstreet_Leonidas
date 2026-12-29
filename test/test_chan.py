@@ -2267,7 +2267,7 @@ def raw(word):
     return f"RAW {word:#x}"
 
 
-async def run_il(dut, src, clocks, dmem=(0x11, 0xC6, 0x37, 0x58, 0x99, 0x6A), settle=0, ev=()):
+async def run_il(dut, src, clocks, dmem=(0x11, 0xC6, 0x37, 0x58, 0x99, 0x6A, 0x2D, 0xE1), settle=0, ev=()):
     """Load and run src (one op per line, or RAW words). ev = [(monitor edge, uio pin, level)]. Returns (commits, state, rows):
     commits = [(clock, address, word)] of every op that executes (do_one or do_start)."""
     from chtb import Mon
@@ -2320,6 +2320,7 @@ async def run_il(dut, src, clocks, dmem=(0x11, 0xC6, 0x37, 0x58, 0x99, 0x6A), se
     st["pstg"] = int(dp.chans.pstg.value)
     for k in ("rl", "wl", "en"):
         st[f"hlink.{k}"] = int(getattr(dp.chans.hlink, k).value)
+    st["dmem"] = [int(dut.DUT.dmem.sram.mem[a].value) for a in range(len(dmem))]
     st["rf"] = [int(dp.regs.mem[r].value) for r in range(8)]
     com = [(e, *r["go"]) for e, r in enumerate(mon.rows) if r["go"]]
     pins = [(r["uo"], r["uio"] & r["oe"], r["oe"]) for r in mon.rows]
@@ -2340,6 +2341,7 @@ IL_OPS = [
     ("DJNZ fall", "DJNZ {x}, t", 1, 2, 0), ("DJNZ jump", "DJNZ {x}, t", 0x80, 1, 0),
     ("JL jump", "JL   {x}, t", 0x0C, 0x18, 0), ("JL fall", "JL   {x}, t", 0x0F, 0x1E, 0),
     ("JC fall", "JC   {x}, t", 0x17, 0x2E, 0), ("LD S", "LD   R5, [{x}]", 2, 4, 0),
+    ("ST S", "ST   [{x}], R5", 2, 4, 0), ("ST P", "ST   [R5], {x}", 0x4C, 0x98, 0),
     ("CFGA P", "CFGA {x}, R3, R5", 0x4C, 0x98, 0), ("CFGA S", "CFGA R1, {x}, R5", 0x4C, 0x98, 1),
     ("CFGA D", "CFGA R1, R3, {x}", 0x4C, 0x98, 0), ("CFGB P", "CFGB {x}, R3, R5", 0x4C, 0x98, 0),
     ("CFGB S", "CFGB R1, {x}, R5", 0x4C, 0x98, 1), ("CFGB D", "CFGB R1, R3, {x}", 0x02, 0x05, 0),
@@ -2351,7 +2353,7 @@ IL_OPS = [
 ]
 # Register fields that the op does not read (X = R0 in them): never a wait.
 IL_UNUSED = [("PUSH channel 0", "PUSH 0, R5, 0, 1"), ("RCV channel 0", "RCV  R5, 0, 0"), ("JL bits 8:0", "JL   R1, t"),
-             ("IN 1x", raw(0x8002)), ("1110", raw(0xE000)), ("CH 111", raw(0xF007)),
+             ("IN 1x", raw(0x8002)), ("CH 111", raw(0xF007)),
              ("LDI", "LDI  R5, 0"), ("LD Rn", "LD   R5, [R3]"), ("DJNZ", "DJNZ R5, t")]
 # Reserved opcodes 1001..1101 (the removed RX ops) and CH fn 110 (was HLNK): no-ops that read no
 # register, so even with R0 (the register in flight) in every field they never wait.
@@ -2377,7 +2379,7 @@ async def il_pair(dut, name, op, new, old, fwd, path, rd, stream=0, mid=""):
     R7, which has held the new value for a long time). Same ops in the same order, same state
     and pins; the op commits later by exactly the clocks until the write lands."""
     x = "R6" if path == "ptr" else "R0"
-    dmem = (0x11, new if path == "refill" else 0xC6, 0x37, 0x58, 0x99, 0x6A)
+    dmem = (0x11, new if path == "refill" else 0xC6, 0x37, 0x58, 0x99, 0x6A, 0x2D, 0xE1)
     st = stream | (2 if new & 0x80 else 0)
     b, sb, pb = await run_il(dut, il_src(op.format(x="R7"), path, rd, st, mid, old, new), 500, dmem, 30)
     tag = f"{name} path={path} Rd={rd} stream={stream} mid={mid.split()[:1]}"
@@ -2433,6 +2435,7 @@ IL_PATHS = ([("in", rd, st, "") for rd in (1, 2, 3, 4, 5, 8) for st in (0, 1)]
 # The stream pointer R6: 1 after the LD, 2 after the refill write-back.
 IL_PTR = [("PSET P", "PSET {x}, 0, R3", 0), ("PSET D", "PSET R1, 0, {x}", 0), ("OUT S", "OUT  R1, {x}, R3", 0),
           ("DJNZ", "DJNZ {x}, t", 0), ("LD S", "LD   R5, [{x}]", 0),
+          ("ST S", "ST   [{x}], R5", 0), ("ST P", "ST   [R5], {x}", 0),
           ("CTL P", "CTL  {x}, {x}", 0), ("CTL S", "CTL  R1, {x}", 0)]
 
 
@@ -2475,7 +2478,7 @@ async def test_interlock_matrix(dut):
 async def test_interlock_no_false_wait(dut):
     """Interlock control: an op whose registers are not in flight never waits, also when an
     unused field (or the PUSH / RCV channel number) equals the register in flight. A non-timed
-    op commits in the same clock as the unused opcode 1110 in its place; a timed op after an
+    op commits in the same clock as the reserved opcode 1001 in its place; a timed op after an
     IN of Rd >= 3 starts at S + Rd (gapless)."""
     paths = [("in", rd, st) for rd in (2, 3, 4, 5) for st in (0, 1)] + [("refill", rd, 0) for rd in (1, 2, 3, 4)]
     errs = []
@@ -2485,7 +2488,7 @@ async def test_interlock_no_false_wait(dut):
             st = [k for k, (_, _, w) in enumerate(com) if w >> 12 == (2 if path == "refill" else 8)]
             iw = st[7] if path == "refill" else st[stream]
             return com[iw + 1][0] - com[iw][0], com[iw + 1][2]
-        base, _ = await commit(raw(0xE000))
+        base, _ = await commit(raw(0x9000))
         for name, op, *v in IL_UNUSED + IL_OPS:
             got, w = await commit(op.format(x="R7"), *v[:2])
             timed = w >> 12 in (1, 2, 5) or (w >> 12 == 8 and not w & 2)
@@ -2589,7 +2592,7 @@ def il_random(rng):
 @cocotb.test(skip=GL, timeout_time=20000, timeout_unit="sec")
 async def test_interlock_random(dut):
     """Random programs: the final registers, pins and channel state are equal to those of the same
-    program with four unused opcodes (1110) after each op, where no write is ever in flight.
+    program with four reserved opcodes (1001, no-ops) after each op, where no write is ever in flight.
     Same ops in the same order: no op lost, doubled, or fetched from a wrong target."""
     import random
     # Pins that IN, JL read are static. ch0 is TX so PUSH and JC have state to act on.
@@ -2597,10 +2600,10 @@ async def test_interlock_random(dut):
         f"    LDI  R{q}, {v}\n" for q, v in ((0, 0x1B), (1, 0x8C), (2, 0x07), (3, 0xF1), (4, 0x3C), (5, 2), (6, 0), (7, 0x33)))
     for seed in range(120):
         ops = il_random(random.Random(seed))
-        tail = [raw(0xE000)] * 6 + ["    HALT"]
-        mix = [w for o in ops for w in ([o] if o.endswith(":") else [o] + [raw(0xE000)] * 4)]
+        tail = [raw(0x9000)] * 6 + ["    HALT"]
+        mix = [w for o in ops for w in ([o] if o.endswith(":") else [o] + [raw(0x9000)] * 4)]
         (a, sa, _), (b, sb, _) = [await run_il(dut, head + "\n".join(v + tail) + "\n", 6000, settle=60) for v in (ops, mix)]
-        wa, wb = [[v[2] & 0xF000 if v[2] >> 12 in (3, 6) else v[2] for v in c if v[2] != 0xE000] for c in (a, b)]
+        wa, wb = [[v[2] & 0xF000 if v[2] >> 12 in (3, 6) else v[2] for v in c if v[2] != 0x9000] for c in (a, b)]
         assert wa and wa[-1] == wb[-1] == 0x4000, f"seed {seed}: no HALT: last {a[-1]} {b[-1]} (deadlock)"
         assert wa == wb, f"seed {seed}: op order differs at {next(i for i, (p, q) in enumerate(zip(wa, wb)) if p != q)}"
         diff = {q: (sa[q], sb[q]) for q in sb if sa[q] != sb[q]}
@@ -5975,5 +5978,221 @@ async def test_rx_largest_b(dut):
     x = e0 + 2 + 16384 + 32768  # section 5: half a bit, then one bit to the stop sample, unit done one clock after it
     assert hl.taken()[1]["xfers"][0][0] == x + 5, f"first toggle {hl.taken()[1]['xfers'][0][0]}, want {x + 5}"
     task.cancel()
+    mon.stop()
+    pads.stop()
+
+
+# ------------------------------------------------------------------ ST (docs/isa.md, ST)
+
+IS_ST = lambda w: w >> 12 == 0xE  # noqa: E731
+IS_HALT = lambda w: w == 0x4000  # noqa: E731
+
+
+async def st_boot(dut, src, dmem, host_oe=0x18, extra=()):
+    """Reset, load dmem (zeros up to 256) and the program, monitor with the registers after each edge. extra = words without a
+    mnemonic, put before the last word (HALT)."""
+    from chtb import Mon
+    from test_rx import Pads, asm, load, load_dmem_pads, reset
+    await reset(dut)
+    pads = Pads(dut)
+    pads.drive(host_oe=host_oe, host_val=0)
+    if dmem:
+        await load_dmem_pads(dut, pads, list(dmem) + [0] * (256 - len(dmem)))
+        pads.drive(host_oe=host_oe, host_val=0)  # load_dmem_pads releases uio[1:0]
+    ws = asm(src)
+    await load(dut, pads, ws[:-1] + list(extra) + ws[-1:])
+    regs = dut.DUT.datapath.regs.mem
+    return pads, Mon(dut, {"rf": lambda: [int(regs[r].value) for r in range(8)]})
+
+
+def dmem_now(dut):
+    return [int(dut.DUT.dmem.sram.mem[a].value) for a in range(256)]
+
+
+@cocotb.test(skip=GL)  # RTL probes
+@cocotb.parametrize(strobes=[0, 1])
+async def test_st_all_addresses(dut, strobes):
+    """ST to all 256 addresses, from 0x80 up over the wrap 255 -> 0. Rm + 1 every time, no pin changes. strobes = 1: the host
+    strobes other data at the same time, which must do nothing (it loads only before the start). Then a reset and a second
+    program that loads every byte back: reset does not clear the data memory."""
+    import random
+    old = [random.Random(9).randrange(256) for _ in range(256)]
+    want = [(0x35 - (a - 0x80)) & 0xFF for a in range(256)]
+    old = [o if o != w else o ^ 0xFF for o, w in zip(old, want)]
+    src = "    LDI  R2, 0x80\n    LDI  R5, 0x35\n    LDI  R6, 0\nl:\n    ST   [R2], R5\n    DJNZ R5, n\nn:\n    DJNZ R6, l\n    HALT\n"
+    pads, mon = await st_boot(dut, src, old, host_oe=0x1B if strobes else 0x18)
+    if strobes:
+        for i in range(800):
+            dut.ui_in.value = 0xA5 ^ i & 0xFF
+            pads.drive(host_val=3 * (i & 1))
+            await tick(dut, 2 + (i & 1))
+        pads.drive(host_val=0)
+    await until_commit(dut, mon, IS_HALT, timeout=4000)
+    c = mon.commits(IS_ST)
+    assert len(c) == 256, f"{len(c)} ST"
+    assert [mon.rows[e]["rf"][2] for e in c] == [(0x81 + i) & 0xFF for i in range(256)], "Rm is not + 1 in the clock after the ST"
+    got = dmem_now(dut)
+    assert got == want, f"wrong at {[hex(a) for a in range(256) if got[a] != want[a]][:8]}"
+    assert len({(r["uo"], r["oe"]) for r in mon.rows}) == 1, "a pin changed"
+    mon.stop()
+    pads.stop()
+    src = "    LDI  R2, 0\n    LDI  R6, 0\nl:\n    LD   R0, [R2]\n    DJNZ R6, l\n    HALT\n"
+    pads, mon = await st_boot(dut, src, None)
+    await until_commit(dut, mon, IS_HALT, timeout=4000)
+    back = [mon.rows[e + 1]["rf"][0] for e in mon.commits(lambda w: w >> 12 == 7)]
+    assert back == want, "LD after the reset"
+    mon.stop()
+    pads.stop()
+
+
+@cocotb.test(skip=GL)  # RTL probes
+async def test_st_register_pairs(dut):
+    """Every Rs with every Rm: dmem[Rm] <- Rs, Rm + 1, no other register and no other address changes. Rs = Rm: the old value, the
+    address, is stored. The reserved words at the end (1001 to 1101, CH fn 110 and 111) must not write the memory."""
+    import random
+    g = random.Random(4)
+    pairs = [(s, m) for s in range(8) for m in range(8)]
+    g.shuffle(pairs)
+    addr = [255] + g.sample(range(255), 63)
+    old = [g.randrange(256) for _ in range(256)]
+    want, src = list(old), ""
+    for (s, m), a in zip(pairs, addr):
+        v = a if s == m else old[a] ^ g.randrange(1, 256)
+        src += (f"    LDI  R{s}, {v}\n" if s != m else "") + f"    LDI  R{m}, {a}\n    ST   [R{m}], R{s}\n"
+        want[a] = v
+    pads, mon = await st_boot(dut, src + "    HALT\n", old, extra=[o << 12 | 0x053 for o in range(9, 14)] + [0xF056, 0xF057])
+    await until_commit(dut, mon, IS_HALT)
+    c = mon.commits(IS_ST)
+    assert len(c) == 64
+    for e, (s, m), a in zip(c, pairs, addr):
+        b = list(mon.rows[e - 1]["rf"])
+        b[m] = (a + 1) & 0xFF
+        assert mon.rows[e]["rf"] == b, f"ST [R{m}], R{s}: registers {mon.rows[e]['rf']}, want {b}"
+    got = dmem_now(dut)
+    assert got == want, f"wrong at {[(hex(a), got[a], want[a]) for a in range(256) if got[a] != want[a]][:6]}"
+    mon.stop()
+    pads.stop()
+
+
+@cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
+async def test_st_order_and_clocks(dut):
+    """ST takes 1 clock: in a stream the next op commits at S + 1. An LD right after an ST of the same address reads the new byte, an
+    ST right after an LD does not change what the LD read, two ST in a row both land. After a timed op of Rd the op after ST never
+    starts later than after LD in the same place, and never before the Rd clocks are over: with a stream running into the timed op
+    and without. ST is not prefetched, so it cannot hide in a long hold (Rd = 8). No measured clock numbers here."""
+    const = "    LDI  R0, 0xC4\n    LDI  R1, 7\n    LDI  R2, 7\n    LDI  R3, 0x3A\n    LDI  R4, 0x22\n    LDI  R5, 2\n    LDI  R7, 0x1C\n"
+    old = [0x11 * (i + 1) for i in range(12)]
+    for stream in (0, 1):
+        pre = const + ("    IN   R4, R6, R5\n    LDI  R6, 1\n" if stream else "")
+        for name, ops, mem, regs in (
+                ("ST LD", "    ST   [R1], R0\n    LD   R3, [R2]\n", {7: 0xC4}, {1: 8, 2: 8, 3: 0xC4}),
+                ("LD ST", "    LD   R3, [R2]\n    ST   [R1], R0\n", {7: 0xC4}, {1: 8, 2: 8, 3: 0x88}),
+                ("ST ST", "    ST   [R1], R0\n    ST   [R1], R3\n", {7: 0xC4, 8: 0x3A}, {1: 9}),
+                ("ST ST same", "    ST   [R1], R0\n    ST   [R2], R3\n", {7: 0x3A}, {1: 8, 2: 8})):
+            pads, mon = await st_boot(dut, pre + ops + "    LDI  R7, 0x5E\n    HALT\n", old)
+            await until_commit(dut, mon, IS_HALT)
+            tag = f"{name} stream={stream}"
+            m = dmem_now(dut)[:12]
+            assert m == [mem.get(a, old[a]) for a in range(12)], f"{tag}: {m}"
+            r = mon.rows[-1]["rf"]
+            assert all(r[k] == v for k, v in regs.items()), f"{tag}: registers {r}, want {regs}"
+            if stream:
+                c = mon.commits(lambda w: w >> 12 in (7, 0xE) or w == 0x075E)
+                gaps = [c[1] - c[0], c[2] - c[1]]
+                n = {"ST LD": 1, "LD ST": 0}.get(name, 2)  # LD stops the stream: only the ST before it are checked
+                assert gaps[:n] == [1] * n, f"{tag}: clocks {gaps}, want 1 for each ST before an LD"
+            mon.stop()
+            pads.stop()
+    for stream, rd in [(s, r) for s in (0, 1) for r in range(1, 9)]:
+        gap = {}
+        for op in ("ST   [R1], R0", "LD   R0, [R1]"):
+            src = const + ("    IN   R4, R6, R5\n" if stream else "") + f"    LDI  R5, {rd}\n    LDI  R4, 0x22\n    LDI  R4, 0x22\n    PSET R4, 0, R5\n    {op}\n    PSET R4, 1, R5\n    HALT\n"
+            pads, mon = await st_boot(dut, src, old)
+            await tick(dut, 60)
+            low = [e for e in range(mon.e) if not mon.pad(e, 2)]
+            gap[op[:2]] = len(low)
+            assert low and low[-1] - low[0] + 1 == len(low), f"{op} Rd={rd} stream={stream}: pin low {low}"
+            pre = mon.commits(lambda w: w == 0x0422)[-2:]
+            assert not stream or pre[1] - pre[0] == 1, f"fixture: no stream before the timed op: {pre}"
+            mon.stop()
+            pads.stop()
+        assert rd <= gap["ST"] <= gap["LD"], f"Rd={rd} stream={stream}: low {gap}, want Rd <= ST <= LD"
+        assert rd < 8 or gap["ST"] > rd, f"Rd={rd} stream={stream}: low {gap}: ST was prefetched"
+
+
+@cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
+async def test_st_and_outm_stream(dut):
+    """ST at every place around the refill of an OUTM stream (Rd >= 4): the stream sends its bytes, the ST lands, and the stream pointer
+    R6 is right. The ST can also change the byte that the stream reads next: before the 8th OUTM the new byte goes out,
+    after it the old one. The stored register can be R0, the shifter of the stream itself."""
+    old = [0xD2, 0x4B, 0x96, 0x33, 0x0F, 0x55]
+    for rd in (4, 5, 6):
+        for at in range(5, 13):
+            for a, rs in ((5, 7), (1, 7), (5, 0), (1, 0)):
+                new = 0xA7 if rs else 0xD2 >> at if at < 8 else old[1] >> (at - 8)
+                src = f"    LDI  R2, 0x55\n    LDI  R4, {rd}\n    LDI  R6, 0\n    LDI  R1, {a}\n    LDI  R7, 0xA7\n    LD   R0, [R6]\n"
+                src += "".join((f"    ST   [R1], R{rs}\n" if k == at else "") + "    OUTM R2, R0, R4\n" for k in range(16)) + "    HALT\n"
+                pads, mon = await st_boot(dut, src, old)
+                bits = []
+                dp = dut.DUT.datapath
+                for _ in range(300):
+                    await tick(dut)
+                    if int(dp.do_start.value) and int(dp.op_word.value) >> 12 == 2:
+                        bits.append(int(dp.regs.mem[0].value) & 1)
+                    if mon.commits(IS_HALT):
+                        break
+                tag = f"Rd={rd} ST R{rs} before OUTM {at} to {a}"
+                b1 = new if a == 1 and at < 8 else old[1]
+                assert bits == [0xD2 >> i & 1 for i in range(8)] + [b1 >> i & 1 for i in range(8)], f"{tag}: {bits}"
+                await tick(dut, 8)
+                m = dmem_now(dut)[:6]
+                assert m == [new if q == a else old[q] for q in range(6)], f"{tag}: memory {m}"
+                r = mon.rows[-1]["rf"]
+                assert (r[1], r[6]) == (a + 1, 3), f"{tag}: R1, R6 = {r[1]}, {r[6]}"
+                mon.stop()
+                pads.stop()
+
+
+@cocotb.test()
+async def test_st_channel_bytes(dut):
+    """The use: bytes come in on a channel (RCV), go to the data memory (ST) and are sent back later (LD, PUSH) on a UART. Pads only."""
+    from chtb import Mon
+    from test_rx import Pads, asm, load, reset
+    data = [0x4E, 0xB1, 0x07, 0xD8, 0x62]
+    src = cfg_src(3, MOSI, cpin=SCK, nm1=7, msb=1, mode=1, nb=1) + cfg_src(1, 2, mode=0, dir=1, se=1, il=1, b=16) + ctl_src(8, START)
+    src += f"""
+    LDI  R5, 0xFD
+    LDI  R2, 8
+    LDI  R3, 0
+    LDI  R7, {len(data)}
+in:
+    WAIT R2, R3, R3
+    RCV  R1, 3, 0
+    ST   [R5], R1
+    DJNZ R7, in
+    LDI  R5, 0xFD
+    LDI  R7, {len(data)}
+out:
+    LD   R1, [R5]
+    PUSH 1, R1, 0, 1
+    DJNZ R7, out
+""" + ctl_src(2, START) + "    HALT\n"
+    await reset(dut)
+    pads = Pads(dut)
+    pads.drive(host_oe=0x18, host_val=0)
+    await load(dut, pads, asm(src))
+    mon = Mon(dut, pads_only=True)
+    await tick(dut, 150)
+    for v in data:
+        await clock_bits(dut, pads, mon, [v >> (7 - i) & 1 for i in range(8)], 1, 6, 6)
+    await tick(dut, 200 + 16 * 11 * len(data))
+    got, e = [], next(e for e in range(150, mon.e) if not mon.pad(e, 2))
+    for _ in data:
+        while mon.pad(e, 2):
+            e += 1
+        got.append(sum(mon.pad(e + 8 + 16 * (i + 1), 2) << i for i in range(8)))
+        assert mon.pad(e + 8, 2) == 0 and mon.pad(e + 8 + 16 * 9, 2) == 1, "UART frame"
+        e += 8 + 16 * 9
+    assert got == data, f"{[hex(x) for x in got]}"
     mon.stop()
     pads.stop()

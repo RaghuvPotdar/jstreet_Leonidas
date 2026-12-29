@@ -23,7 +23,7 @@ The first byte stored for a word is bits 7 through 0. The second byte is bits 15
 | `0111` | `LD` | `Rn`(3) ‖ `Rm`(3) ‖ 0 |
 | `1000` | `IN` | `Rp`(3) ‖ `Rs`(3) ‖ `Rd`(3) ‖ 0 ‖ `W` ‖ `M` |
 | `1001`–`1101` | reserved (no-op, were `CAP`, `SMP`, `HCFG`/`HRDY`, `LDH`, `ODO`) | ignored |
-| `1110` | unused | ignored |
+| `1110` | `ST` | `Rs`(3) ‖ `Rm`(3) ‖ 0 |
 | `1111` | `CH` | `a`(3) ‖ `b`(3) ‖ `c`(3) ‖ `fn`(3). fn: 000 `CFGA`, 001 `CFGB`, 010 `PUSH`, 011 `CTL Rp,Rs,Rd` (Rs[6] = 1 loads the host link settings from Rd), 100 `WAIT`, 101 `RCV`, 110 reserved (no-op, was `HLNK`), 111 reserved (no-op). See [channels.md](channels.md) section 4. Channel units are 1..16 bits. `CFGB` Rp[4] = 1 turns on the clock hold. `PUSH` and `RCV` byte 2 and 3 carry no data (`RCV` reads 0), `JC` indices 16..22 read 0. Status: built. |
 
 ## Register file
@@ -91,11 +91,11 @@ Driving a `uio` pin turns `uio_oe` on. `REL` turns it off (`uo` is driven 0).
 
 imem is 1-port SRAM. It reads in one clock: the address on `pc` in clock `c` gives the word on `instr` in clock `c+1`. `issue` sends `issue_addr` into that SRAM. `asked` is `issue` delayed two flops and gates execution. The op that executes is the word of the **latest** issued address (`asked_addr`), not the address of the issue that set `asked`. So after a re-issue, a target can execute one clock after its own issue. This is why `Rd=2` costs less than `Rd=1` in the table below. `pc` is **the address being issued**, not the op that is executing. `shown` holds the last `pc` when `issue` is 0.
 
-**Streaming.** Because `asked` comes from the issue two clocks back but the word comes from the latest address, two issues in flight give one op per clock, with no branch penalty. Keep (each issues in its own clock): `JL` taken or not, `LDI`, `DJNZ`, `IN` with `Rd=1`, `PSET` / `OUT` / `REL` with `Rd=1`, `IN` mode `1x` (no-op), and a timed op with `Rd=2` followed by a non-timed op. Start: a timed op with `Rd=2` (`IN` or `PSET`) followed by non-timed ops; tested after `LDI`, after `PSET Rd=1`, and deferred after `PSET Rd=3`. A timed op with `Rd=3` that runs **outside** a stream also starts it (tested with no stream before, and after a stream that an `Rd=3` op stopped). `Rd` 1, 4, 5 and 6 outside a stream do not start it. Stop: `INW` (no issue while it waits), `LD`, `HALT`, a timed op with `Rd=2` followed by a timed op (deferred at `hold==1`), any timed op with `Rd≥3` inside the stream (measured `Rd` 3, 4, 6). The stream does not come back after the stop: the ops after one `Rd≥3` hold run at one op per 2 clocks until the next start op. Without the start op, a run of non-timed ops is one op per 2 clocks. This depends on the 1-clock imem read. `test_fetch_stream` checks each case. The cost tables below are **not streaming** (no start op before the timed op). With the stream running into the timed op (`test_issue_timing_streamed`): one non-timed op after `Rd` costs `Rd=1` +1, `Rd=2` 0, `Rd=3` +1, `Rd=4` +2, `Rd≥5` 0; `LD` then the next op costs `Rd`+3 for `Rd=1`, `Rd`+2 for `Rd≥2`.
+**Streaming.** Because `asked` comes from the issue two clocks back but the word comes from the latest address, two issues in flight give one op per clock, with no branch penalty. Keep (each issues in its own clock): `JL` taken or not, `LDI`, `DJNZ`, `ST`, `IN` with `Rd=1`, `PSET` / `OUT` / `REL` with `Rd=1`, `IN` mode `1x` (no-op), and a timed op with `Rd=2` followed by a non-timed op. Start: a timed op with `Rd=2` (`IN` or `PSET`) followed by non-timed ops; tested after `LDI`, after `PSET Rd=1`, and deferred after `PSET Rd=3`. A timed op with `Rd=3` that runs **outside** a stream also starts it (tested with no stream before, and after a stream that an `Rd=3` op stopped). `Rd` 1, 4, 5 and 6 outside a stream do not start it. Stop: `INW` (no issue while it waits), `LD`, `HALT`, a timed op with `Rd=2` followed by a timed op (deferred at `hold==1`), any timed op with `Rd≥3` inside the stream (measured `Rd` 3, 4, 6). The stream does not come back after the stop: the ops after one `Rd≥3` hold run at one op per 2 clocks until the next start op. Without the start op, a run of non-timed ops is one op per 2 clocks. This depends on the 1-clock imem read. `test_fetch_stream` checks each case. The cost tables below are **not streaming** (no start op before the timed op). With the stream running into the timed op (`test_issue_timing_streamed`): one non-timed op after `Rd` costs `Rd=1` +1, `Rd=2` 0, `Rd=3` +1, `Rd=4` +2, `Rd≥5` 0; `LD` then the next op costs `Rd`+3 for `Rd=1`, `Rd`+2 for `Rd≥2`. The 0 for `Rd≥5` is not for ops that are not prefetched (`LD`, `ST`, `JC`, `RCV`): they cost more there.
 
 A timed op (`PSET` / `OUT` / `REL`) issues the next sequential address on its start clock, then keeps issuing that same address every leftover clock until the word arrives and is buffered (`!buf_v`). Two consecutive `issue`s of the same address → `asked` **high for two clocks** and `instr` repeats. Once `buf_v` is set, leftover clocks do not re-issue.
 
-At `hold==2`, a buffered non-pin op (`DJNZ` / `LDI` / `JL` …) issues its **target** (or `addr+1`) so the next timed op is already in flight. At `hold==1` that op commits (RF write). The prefetch is skipped when `asked` is high at `hold==2`: the word is buffered instead. Cost of one non-timed op between two timed ops, in clocks after `Rd`, not streaming (streamed: see Streaming above; measured, approved by the owner 2026-12-27): `Rd=1` +3, `Rd=2` +1, `Rd=3` 0, `Rd=4` +1, `Rd=5` +2, `Rd≥6` 0. Two non-timed ops cannot both hide in one hold. Execute of a timed op is `do_start` (or `do_defer` at `hold==1` if the next op is also timed).
+At `hold==2`, a buffered non-pin op (`DJNZ` / `LDI` / `JL` …) issues its **target** (or `addr+1`) so the next timed op is already in flight. At `hold==1` that op commits (RF write). The prefetch is skipped when `asked` is high at `hold==2`: the word is buffered instead. Cost of one non-timed op between two timed ops, in clocks after `Rd`, not streaming (streamed: see Streaming above; measured, approved by the owner 2026-12-27): `Rd=1` +3, `Rd=2` +1, `Rd=3` 0, `Rd=4` +1, `Rd=5` +2, `Rd≥6` 0. The 0 for `Rd≥6` is not for ops that are not prefetched (`LD`, `ST`, `JC`, `RCV`): they cost more there. Two non-timed ops cannot both hide in one hold. Execute of a timed op is `do_start` (or `do_defer` at `hold==1` if the next op is also timed).
 
 `next_addr` is written by execute: `op_addr+1`, or the `DJNZ`/`JL` target. That is what advances `pc`.
 
@@ -144,7 +144,7 @@ L:   LD   R0, [R5]  ; 2 clocks: REN+R5++ then R0 ← dout
      DJNZ R4, L
 ```
 
-`LD` into `Rs` also arms an **OUTM stream**. After 8 `OUTM`s of that `Rs`, leftover hold loads `dmem[dptr]` into `Rs` and write-backs `Rm`. Count is 8 issues, not `Rs==0` (`0x01` is empty after one shift). `OUT` does not refill. `LDI` into `Rs` disarms. First byte is a software `LD` in idle (legal high). Last `OUTM` prefetches one extra dmem byte. Needs leftover hold ≥ 3 (`Rd` ≥ 4).
+`LD` into `Rs` also arms an **OUTM stream**. After 8 `OUTM`s of that `Rs`, leftover hold loads `dmem[dptr]` into `Rs` and write-backs `Rm`. Count is 8 issues, not `Rs==0` (`0x01` is empty after one shift). `OUT` does not refill. `LDI` into `Rs` disarms. First byte is a software `LD` in idle (legal high). Last `OUTM` prefetches one extra dmem byte. Needs leftover hold ≥ 3 (`Rd` ≥ 4). **Known chip bug:** an `LD` directly after the 8th `OUTM` with `Rd` = 4 loses the last `Rm` write-back, so `Rm` is 1 too low. Use `Rd` ≥ 5 if an `LD` follows there. `ST` there is right.
 
 10BASE-T TX is `OUTM` with `R3=6` (one data bit per issue) and a bit-count `DJNZ`. RX is `INW` (see `IN`).
 
@@ -189,7 +189,32 @@ When a buffered `JL` prefetches its destination at `hold == 2`, that sample dete
 | 0111  |  Rn |  Rm |    0     |
 ```
 
-`Rn ← dmem[Rm]`, then `Rm ← Rm + 1`. Two clocks because the file is 1W: cycle 0 asserts REN and writes `Rm`; cycle 1 writes `Rn` from `A_DOUT`. `LD` never hides: it is not prefetched at `hold==2`. After a timed op of `Rd`, not streaming, `LD` then the next op costs `Rd`+2 clocks for `Rd≥3`, `Rd`+3 for `Rd=2`, `Rd`+4 for `Rd=1`. Keep it off an FS bit boundary. The same `LD` arms `OUTM` to consume the rest of dmem during leftover hold (see `OUT`).
+`Rn ← dmem[Rm]`, then `Rm ← Rm + 1`. Two clocks because the file is 1W: cycle 0 asserts REN and writes `Rm`; cycle 1 writes `Rn` from `A_DOUT`. `LD` never hides: it is not prefetched at `hold==2`. After a timed op of `Rd`, not streaming, `LD` then the next op costs (measured, for information) `Rd`+2 clocks for `Rd≥3`, `Rd`+3 for `Rd=2`, `Rd`+4 for `Rd=1`. Keep it off an FS bit boundary. The same `LD` arms `OUTM` to consume the rest of dmem during leftover hold (see `OUT`).
+
+## ST — `1110`
+
+```
+15    12 11  9 8   6 5        0
+| 1110  |  Rs |  Rm |    0     |
+```
+
+`ST [Rm], Rs`: `dmem[Rm] ← Rs`, then `Rm ← Rm + 1`. The mirror of `LD`, for any data that a program wants to keep: received bytes, tables, or a register it needs for something else. Bits 1:0 of `ST` and of `LD` are reserved for a memory page: write 0.
+
+- One clock (`LD` takes two): one memory write and one register write. Like `LD` it is not prefetched at `hold==2`. **Rule:** after a timed op, the op after `ST` never starts later than it would after `LD` in the same place. Measured, for information only, not streaming: `ST` then the next op costs `Rd`+3 clocks for `Rd=1`, `Rd`+1 for `Rd=2`, `Rd` for `Rd=3`, `Rd`+1 for `Rd=4`, `Rd`+2 for `Rd` 5 to 8.
+- `Rm` wraps from 255 to 0. `Rs` = `Rm`: the old value, the address, is stored.
+- An `LD` of the same address right after the `ST` reads the new byte.
+- `ST` waits if `Rs` or `Rm` still has a write on the way (Interlock).
+- It does not start, stop or move an `OUTM` stream. A stream (`Rd≥4`) reads its next byte from dmem at its refill: a byte stored before the 8th `OUTM` is sent, one stored after it is too late and the old byte is sent.
+- The host loads dmem only before the start. Its strobes do nothing while the program runs. Reset does not clear dmem.
+
+| Limit | Whose problem | What to do |
+|---|---|---|
+| 256 bytes for loaded and stored data together | chip | Plan the memory in the program. |
+| No protection and no end of a buffer: `ST` overwrites what is there, 255 goes to 0 | user | Check a start address that comes from outside with `JC` on its bits, limit the bytes with `DJNZ`. |
+| The core moves each byte: `RCV` 2 + `ST` 1 clocks plus the loop | chip | Enough for I2C, UART and SPI at the rates in [channels.md](channels.md) section 1. |
+| `Rm` is the pointer of an `OUTM` stream that still runs: the stream writes its own address back into it | user | Use another register for `ST`. |
+| `ST` directly after the 8th `OUTM` of a stream with `Rd` < 4: the byte can go to the stream's address, or `Rm` is not increased. No error | user | Keep the stream rule `Rd` ≥ 4. |
+| The host cannot read dmem | chip | The program sends the bytes on a TX channel. Bytes that a channel receives can also go to the host directly (`NB` = 0). |
 
 ## IN — `1000`
 
@@ -216,9 +241,9 @@ UART RX: `INW` on the start edge with `Rd = bit`, then eight `IN …, bit` (`asm
 
 No-op: next word. They were the RX Stage 1 ops (`CAP`, `SMP`, `HCFG`/`HRDY`, `LDH`, `ODO`), the receive FIFO and the pin host read. Channels and the push host link replace them ([channels.md](channels.md)). The assembler has no mnemonic for them.
 
-## Unused opcode — `1110`
+## No unused opcode
 
-One free opcode. No-op: next word. `CH` fn 110 and 111 are also reserved no-ops. `1111` is `CH` and `JL` bit 8 is `JC` ([channels.md](channels.md)). `1001`–`1101` are reserved no-ops too; the `EXT` draft in [future.md](future.md) is superseded. Do not spend it for foresight. `JL` stays until a listing proves it is not enough.
+`1110` was the last one, now `ST`. `CH` fn 110 and 111 are also reserved no-ops. `1111` is `CH` and `JL` bit 8 is `JC` ([channels.md](channels.md)). `1001`–`1101` are reserved no-ops too; the `EXT` draft in [future.md](future.md) is superseded. Do not spend it for foresight. `JL` stays until a listing proves it is not enough.
 
 ## Scope notes
 

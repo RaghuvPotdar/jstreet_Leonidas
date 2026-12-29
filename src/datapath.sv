@@ -21,6 +21,7 @@
 // JL samples a 2-flop-synced copy of uio_in, using pin1 of Rp.
 // LD is two cycles (1W): issue reads dmem[Rm] and writes Rm+1; next
 // clock writes Rn. Do not prefetch past an LD the way DJNZ is handled.
+// ST is one cycle: dmem[Rm] <= Rs, Rm <= Rm+1. Not prefetched, like LD.
 // OUT[2]: after Rd>>1 clocks, XOR the driven pins (mid-hold invert).
 // A LD into Rs arms an OUTM dmem stream: after 8 OUTMs of that Rs,
 // leftover hold refills Rs from dmem[dptr] and write-backs Rm. OUT
@@ -28,7 +29,7 @@
 // IN (1000) listens on pin1 of Rp, never drives. Rs <= {bit, Rs[7:1]}.
 // [1:0]=00: hold Rd, sample at Rd>>1. [1:0]=01 (INW): stall until pin1
 // changes, shift in the new level, then hold Rd from that clock.
-// Opcodes 1001..1110 are reserved and run as no-ops. Receive and the host
+// Opcodes 1001..1101 are reserved and run as no-ops. Receive and the host
 // link are in chans (docs/channels.md). The pad flops pad_* hold the core
 // value with the channel and link overlay.
 module datapath (
@@ -44,6 +45,8 @@ module datapath (
     output wire [7:0]  uio_oe,
     output logic [7:0] dmem_addr,
     output logic       dmem_ren,
+    output logic       dmem_wen,
+    output wire [7:0]  dmem_wdata,
     input  wire [7:0]  dmem_rdata,
     output wire        st_men,
     output wire        st_wen,
@@ -62,6 +65,7 @@ module datapath (
   localparam logic [3:0] OP_JL   = 4'h6;
   localparam logic [3:0] OP_LD   = 4'h7;
   localparam logic [3:0] OP_IN   = 4'h8;
+  localparam logic [3:0] OP_ST   = 4'hE;
   localparam logic [3:0] OP_CH   = 4'hF;   // channels (docs/channels.md)
 
   logic [7:0]  pad_uo, pad_uio, pad_oe;
@@ -207,6 +211,7 @@ module datapath (
   logic [3:0]  pin2_i;
   logic        two;
 
+  assign dmem_wdata = rf_rdata_p;
   assign uo_out  = pad_uo;
   assign uio_out = pad_uio;
   assign uio_oe  = pad_oe;
@@ -241,7 +246,7 @@ module datapath (
 
   function automatic logic [2:0] field_rs(input logic [15:0] w);
     field_rs = (w[15:12] == OP_OUT || w[15:12] == OP_LD || w[15:12] == OP_IN
-                || w[15:12] == OP_CH) ? w[8:6] : w[10:8];
+                || w[15:12] == OP_ST || w[15:12] == OP_CH) ? w[8:6] : w[10:8];
   endfunction
 
   function automatic logic [2:0] field_rd(input logic [15:0] w);
@@ -264,10 +269,10 @@ module datapath (
     pin_low = !pin_lvl(pin);
   endfunction
 
-  // Ops that never issue their successor at hold==2: LD, HALT, JC and RCV
+  // Ops that never issue their successor at hold==2: LD, ST, HALT, JC and RCV
   // (JC and RCV read the channels in their second clock, after the CH stage).
   function automatic logic no_prefetch(input logic [15:0] w);
-    no_prefetch = w[15:12] == OP_HALT || w[15:12] == OP_LD || (w[15:12] == OP_JL && w[8])
+    no_prefetch = w[15:12] == OP_HALT || w[15:12] == OP_LD || w[15:12] == OP_ST || (w[15:12] == OP_JL && w[8])
                || (w[15:12] == OP_CH && w[2:0] == 3'b101);
   endfunction
 
@@ -284,6 +289,7 @@ module datapath (
       OP_IN:           reads = w[1] ? 4'b0000 : 4'b0111;
       OP_DJNZ, OP_LD:  reads = 4'b0010;
       OP_JL:           reads = 4'b0100;
+      OP_ST:           reads = 4'b0110;
       OP_CH: case (w[2:0])
         3'b000, 3'b001, 3'b011, 3'b100: reads = 4'b1111;   // CFGA CFGB CTL WAIT
         3'b010:  reads = 4'b1010;                          // PUSH
@@ -350,6 +356,7 @@ module datapath (
     man_uio_n    = man_uio;
     next_addr_n  = next_addr;
     dmem_ren     = 1'b0;
+    dmem_wen     = 1'b0;
     dmem_addr    = 8'h00;
     uo_n         = uo_q;
     uio_n        = uio_q;
@@ -642,6 +649,15 @@ module datapath (
           ptr_r_n     = op_word[8:6];
           dptr_n      = rf_rdata_s + 8'd1;
           bitcnt_n    = 3'd0;
+        end
+        OP_ST: begin
+          dmem_wen    = 1'b1;                     // data: rf_rdata_p
+          dmem_addr   = rf_rdata_s;
+          rf_we       = 1'b1;
+          rf_waddr    = op_word[8:6];
+          rf_wdata    = rf_rdata_s + 8'd1;
+          next_addr_n = op_addr + 8'd1;
+          issue       = !fetched;
         end
         OP_HALT: halted_n = 1'b1;
         OP_CH: begin

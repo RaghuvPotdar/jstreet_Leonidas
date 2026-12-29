@@ -20,6 +20,7 @@ OP_REL = 0x5
 OP_JL = 0x6
 OP_LD = 0x7
 OP_IN = 0x8
+OP_ST = 0xE
 OP_CH = 0xF  # docs/channels.md section 4
 
 # CH fn ([2:0]) by mnemonic. Register forms: [11:9] Rp, [8:6] Rs, [5:3] Rd.
@@ -114,6 +115,11 @@ def encode_jl(rp: int, target: int) -> int:
 def encode_ld(rn: int, rm: int) -> int:
     # [11:9]=Rn dest, [8:6]=Rm addr (post-inc)
     return (OP_LD << 12) | ((rn & 7) << 9) | ((rm & 7) << 6)
+
+
+def encode_st(rm: int, rs: int) -> int:
+    # [11:9]=Rs byte, [8:6]=Rm addr (post-inc)
+    return (OP_ST << 12) | ((rs & 7) << 9) | ((rm & 7) << 6)
 
 
 def encode_in(rp: int, rs: int, rd: int, wait: bool = False) -> int:
@@ -288,6 +294,12 @@ def assemble(text: str) -> list[int]:
                 raise ValueError(f"LD needs Rn, [Rm]: {raw}")
             words.append(
                 encode_ld(parse_reg(args[0], symbols), parse_mem_reg(args[1], symbols))
+            )
+        elif mnemonic == "ST":
+            if len(args) != 2:
+                raise ValueError(f"ST needs [Rm], Rs: {raw}")
+            words.append(
+                encode_st(parse_mem_reg(args[0], symbols), parse_reg(args[1], symbols))
             )
         else:
             raise ValueError(f"unknown instruction: {mnemonic}")

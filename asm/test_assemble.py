@@ -18,9 +18,9 @@ def test_edges_still_assemble():
     assert assemble("LDI R0, 255\nJL R0, 0\nx:\nDJNZ R1, x") == [0x00FF, 0x6000, 0x3102]
 
 
-@pytest.mark.parametrize("word", [0x9000, 0xA000, 0xB000, 0xC000, 0xD000, 0xE000])
+@pytest.mark.parametrize("word", [0x9000, 0xA000, 0xB000, 0xC000, 0xD000])
 def test_free_opcodes_have_no_mnemonic(word):
-    # 1001..1110 are reserved no-ops (1001..1101 were the old RX ops). 1111 is CH (docs/channels.md section 4).
+    # 1001..1101 are reserved no-ops (the old RX ops). 1110 is ST, 1111 is CH (docs/channels.md section 4).
     import assemble as asm
 
     ops = {v for k, v in vars(asm).items() if k.startswith("OP_")}
@@ -52,6 +52,18 @@ def test_removed_mnemonics_reject(src):
 )
 def test_ch_opcodes(src, word):
     assert assemble(src) == [word]
+
+
+# docs/isa.md: 1110 | [11:9] Rs | [8:6] Rm | 0
+@pytest.mark.parametrize("src, word", [("ST [R5], R1", 0xE340), ("ST [R0], R7", 0xEE00), ("ST [R6], R6", 0xED80)])
+def test_st(src, word):
+    assert assemble(src) == [word]
+
+
+@pytest.mark.parametrize("src", ["ST [R5]", "ST [R5], R1, 0", "ST [R8], R1"])
+def test_st_rejects_bad_operands(src):
+    with pytest.raises(ValueError):
+        assemble(src)
 
 
 def test_jc_is_jl_with_bit8():

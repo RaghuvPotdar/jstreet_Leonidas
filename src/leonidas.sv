@@ -21,6 +21,8 @@ module tt_um_RaghuvPotdar_Leonidas (
     logic [7:0]  pc;
     logic [7:0]  dmem_addr;
     logic        dmem_ren;
+    logic        dmem_wen;
+    logic [7:0]  dmem_wdata;
     logic [7:0]  dmem_dout;
     logic        st_men, st_wen, st_ren;
     logic [7:0]  st_addr;
@@ -73,6 +75,8 @@ module tt_um_RaghuvPotdar_Leonidas (
         .strobe (strobe),
         .raddr  (dmem_addr),
         .ren    (dmem_ren),
+        .cwen   (dmem_wen),
+        .wdata  (dmem_wdata),
         .dout   (dmem_dout)
     );
 
@@ -89,6 +93,8 @@ module tt_um_RaghuvPotdar_Leonidas (
         .uio_oe    (uio_oe),
         .dmem_addr (dmem_addr),
         .dmem_ren  (dmem_ren),
+        .dmem_wen  (dmem_wen),
+        .dmem_wdata(dmem_wdata),
         .dmem_rdata(dmem_dout),
         .st_men    (st_men),
         .st_wen    (st_wen),
