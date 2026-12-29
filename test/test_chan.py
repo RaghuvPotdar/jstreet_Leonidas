@@ -2519,8 +2519,8 @@ async def test_interlock_jl_pin_sample(dut):
             assert com[k + 1][1] == want, f"Rd={rd} stream={stream} pin high from C + {late}: next op {com[k + 1][1]}, want {want}"
 
 
-def il_random(rng):
-    """Random program, as a list of one-word ops. It keeps the two write-order rules of isa.md:
+def il_random(rng, st=False):
+    """Random program, as a list of one-word ops. st: with ST to addresses 8 to 14. It keeps the two write-order rules of isa.md:
     no op writes the register of an IN or of a stream (R0, R6) while that write is in flight,
     and the 8th OUTM of a stream has Rd >= 4."""
     ops, busy = [], {}                       # busy: register -> ops for which a blind write is illegal
@@ -2546,7 +2546,7 @@ def il_random(rng):
         return rng.choice(c) if c else None
     while len(ops) < 34:
         x, y = rng.choice(free), rng.choice(free)
-        kind = rng.choice("ldi in in in djnz djnz jl jl jc out pset push ctl ld rel stream cfgb".split())
+        kind = rng.choice("ldi in in in djnz djnz jl jl jc out pset push ctl ld rel stream cfgb".split() + ["st"] * (6 * st))
         b = blind()
         if kind in ("in", "out", "pset", "rel"):
             q = blind()
@@ -2575,6 +2575,15 @@ def il_random(rng):
             put(f"CTL  R{x}, R{y}, R7", (x, y))
         elif kind == "cfgb":
             put(f"CFGB R{x}, R{y}, R{x}", (x, y))
+        elif kind == "st" and b is not None:
+            put(f"LDI  R{b}, {rng.randint(8, 14)}")
+            q = rng.choice((x, y, 6, 7, b))
+            c = [v for v in free if v != b and v not in busy]
+            if len(c) > 1 and rng.random() < 0.6:            # ST directly after an IN
+                d, o = rng.sample(c, 2)
+                put(f"LDI  R{d}, {rng.choice((2, 3))}")
+                put(f"IN   R{rng.choice((1, 7))}, R{o}, R{d}", (o, d, 1), o)
+            put(f"ST   [R{b}], R{q}", (b, q))
         elif kind == "ld" and b is not None and 6 not in busy:
             put(f"LD   R{b}, [R6]", (6,))
         elif kind == "stream" and 0 not in busy and 6 not in busy:
@@ -2593,22 +2602,26 @@ def il_random(rng):
 async def test_interlock_random(dut):
     """Random programs: the final registers, pins and channel state are equal to those of the same
     program with four reserved opcodes (1001, no-ops) after each op, where no write is ever in flight.
-    Same ops in the same order: no op lost, doubled, or fetched from a wrong target."""
+    Same ops in the same order: no op lost, doubled, or fetched from a wrong target. The pin that only the core drives (uo[3]) goes
+    through the same levels. Seeds from 120 on also have ST: the data memory is the same too."""
     import random
     # Pins that IN, JL read are static. ch0 is TX so PUSH and JC have state to act on.
     head = cfg_src(0, 1, dir=1, mode=1) + "".join(
         f"    LDI  R{q}, {v}\n" for q, v in ((0, 0x1B), (1, 0x8C), (2, 0x07), (3, 0xF1), (4, 0x3C), (5, 2), (6, 0), (7, 0x33)))
-    for seed in range(120):
-        ops = il_random(random.Random(seed))
+    dmem = [(0x3B * a + 0x11) & 0xFF for a in range(24)]
+    for seed in range(200):
+        ops = il_random(random.Random(seed), st=seed >= 120)
         tail = [raw(0x9000)] * 6 + ["    HALT"]
         mix = [w for o in ops for w in ([o] if o.endswith(":") else [o] + [raw(0x9000)] * 4)]
-        (a, sa, _), (b, sb, _) = [await run_il(dut, head + "\n".join(v + tail) + "\n", 6000, settle=60) for v in (ops, mix)]
+        (a, sa, pa), (b, sb, pb) = [await run_il(dut, head + "\n".join(v + tail) + "\n", 6000, dmem, 60) for v in (ops, mix)]
         wa, wb = [[v[2] & 0xF000 if v[2] >> 12 in (3, 6) else v[2] for v in c if v[2] != 0x9000] for c in (a, b)]
         assert wa and wa[-1] == wb[-1] == 0x4000, f"seed {seed}: no HALT: last {a[-1]} {b[-1]} (deadlock)"
         assert wa == wb, f"seed {seed}: op order differs at {next(i for i, (p, q) in enumerate(zip(wa, wb)) if p != q)}"
         diff = {q: (sa[q], sb[q]) for q in sb if sa[q] != sb[q]}
         assert not diff, f"seed {seed}: state (got, want) {diff}\n" + "\n".join(ops)
-    dut._log.info(f"RULE 120 random programs equal to the spaced program")
+        la, lb = [[v[0] >> 3 & 1 for q, v in enumerate(p) if q == 0 or (v[0] ^ p[q - 1][0]) & 8] for p in (pa, pb)]
+        assert la == lb, f"seed {seed}: levels of uo[3] {la}, want {lb}\n" + "\n".join(ops)
+    dut._log.info(f"RULE 200 random programs equal to the spaced program")
 
 
 # ------------------------------------------------------------------ RX loss and restart (section 3, U3)
@@ -6001,8 +6014,10 @@ async def st_boot(dut, src, dmem, host_oe=0x18, extra=()):
         pads.drive(host_oe=host_oe, host_val=0)  # load_dmem_pads releases uio[1:0]
     ws = asm(src)
     await load(dut, pads, ws[:-1] + list(extra) + ws[-1:])
-    regs = dut.DUT.datapath.regs.mem
-    return pads, Mon(dut, {"rf": lambda: [int(regs[r].value) for r in range(8)]})
+    regs, ch, dm = dut.DUT.datapath.regs.mem, dut.DUT.datapath.chans, dut.DUT.dmem
+    # hit: an ST in the clock of a TX queue read (bit 0), an RX store write (bit 1), an RX store read for the link (bit 2)
+    return pads, Mon(dut, {"rf": lambda: [int(regs[r].value) for r in range(8)],
+                           "hit": lambda: int(dm.cwen.value) and (int(ch.tg_v.value) | int(ch.gnt_v.value) << 1 | int(ch.lk_rd.value) << 2)})
 
 
 def dmem_now(dut):
@@ -6124,9 +6139,9 @@ async def test_st_order_and_clocks(dut):
 async def test_st_and_outm_stream(dut):
     """ST at every place around the refill of an OUTM stream (Rd >= 4): the stream sends its bytes, the ST lands, and the stream pointer
     R6 is right. The ST can also change the byte that the stream reads next: before the 8th OUTM the new byte goes out,
-    after it the old one. The stored register can be R0, the shifter of the stream itself."""
+    after it the old one. The stored register can be R0, the shifter of the stream itself. Rd 9 and 20: long OUTM."""
     old = [0xD2, 0x4B, 0x96, 0x33, 0x0F, 0x55]
-    for rd in (4, 5, 6):
+    for rd in (4, 5, 6, 9, 20):
         for at in range(5, 13):
             for a, rs in ((5, 7), (1, 7), (5, 0), (1, 0)):
                 new = 0xA7 if rs else 0xD2 >> at if at < 8 else old[1] >> (at - 8)
@@ -6135,10 +6150,12 @@ async def test_st_and_outm_stream(dut):
                 pads, mon = await st_boot(dut, src, old)
                 bits = []
                 dp = dut.DUT.datapath
-                for _ in range(300):
+                for _ in range(500):
                     await tick(dut)
                     if int(dp.do_start.value) and int(dp.op_word.value) >> 12 == 2:
                         bits.append(int(dp.regs.mem[0].value) & 1)
+                        if len(bits) == 16:
+                            r6 = int(dp.regs.mem[6].value)  # one refill is done: 2. The second refill would hide a lost write.
                     if mon.commits(IS_HALT):
                         break
                 tag = f"Rd={rd} ST R{rs} before OUTM {at} to {a}"
@@ -6148,7 +6165,7 @@ async def test_st_and_outm_stream(dut):
                 m = dmem_now(dut)[:6]
                 assert m == [new if q == a else old[q] for q in range(6)], f"{tag}: memory {m}"
                 r = mon.rows[-1]["rf"]
-                assert (r[1], r[6]) == (a + 1, 3), f"{tag}: R1, R6 = {r[1]}, {r[6]}"
+                assert (r[1], r6, r[6]) == (a + 1, 2, 3), f"{tag}: R1 = {r[1]}, R6 = {r6} before the second refill, {r[6]} at the end"
                 mon.stop()
                 pads.stop()
 
@@ -6196,3 +6213,175 @@ out:
     assert got == data, f"{[hex(x) for x in got]}"
     mon.stop()
     pads.stop()
+
+
+@cocotb.test(skip=GL)  # RTL probes
+async def test_st_full_tx_queue(dut):
+    """ST next to a full TX queue. 34 bytes go into the queue of a stopped UART channel, an ST of the same byte after each PUSH: the
+    queue is full (34, section 2.1), nothing is dropped. Then 4 ST with the queue full, and 6,800 ST on almost every clock while the
+    queue is refilled and sent. Every ST lands, no other address changes, the UART sends the 34 bytes in order."""
+    import random
+    old = [random.Random(68).randrange(256) for _ in range(256)]
+    src = cfg_src(1, 2, mode=0, dir=1, se=1, il=1, b=16) + """
+    LDI  R5, 0x10
+    LDI  R1, 0x35
+    LDI  R7, 34
+    LDI  R3, 2
+    LDI  R6, 0xBB
+    IN   R6, R2, R3
+in:
+    PUSH 1, R1, 0, 1
+    ST   [R5], R1
+    DJNZ R1, n
+n:
+    DJNZ R7, in
+    LDI  R4, 0x5C
+""" + "    ST   [R5], R4\n" * 4 + ctl_src(2, START) + """
+    LDI  R3, 2
+    LDI  R4, 0xC3
+    LDI  R6, 0xBB
+    LDI  R7, 68
+    IN   R6, R2, R3
+s:
+""" + "    ST   [R5], R4\n    ST   [R5], R7\n" * 50 + "    DJNZ R4, m\nm:\n    DJNZ R7, s\n    HALT\n"
+    pads, mon = await st_boot(dut, src, old)
+    ch = chan(dut, 1)
+    await until_commit(dut, mon, IS_ST, n=38, settle=2)
+    assert (sig(ch, "fc"), sig(ch, "lflag")) == (34, 0), "fixture: the queue is not full, or a PUSH was dropped"
+    await until_commit(dut, mon, IS_HALT, timeout=20000)
+    start = mon.commits(is_ch(3))[0]
+    last = mon.commits(IS_ST)[-1]
+    assert last - start > 33 * 160, f"fixture: the last ST at {last - start} after the start, the queue is empty long before"
+    await tick(dut, 400)
+    data = [0x35 - i for i in range(34)]
+    want = list(old)
+    for i, v in enumerate(data + [0x5C] * 4 + [v for p in range(68) for v in (0xC3 - p & 0xFF, 68 - p) * 50]):
+        want[0x10 + i & 0xFF] = v
+    got = dmem_now(dut)
+    assert got == want, f"wrong at {[(hex(a), got[a], want[a]) for a in range(256) if got[a] != want[a]][:6]}"
+    assert mon.rows[-1]["rf"][5] == 0x10 + 38 + 6800 & 0xFF, "address register"
+    hits = sum(x["hit"] & 1 for x in mon.rows)
+    assert hits >= 10, f"fixture: only {hits} ST in the clock of a queue read"
+    e, sent = start, []
+    for k in range(34):
+        while mon.pad(e, 2):
+            e += 1
+        f = [mon.pad(e + 8 + 16 * i, 2) for i in range(10)]
+        assert (f[0], f[9]) == (0, 1), f"UART frame {k}: {f}"
+        sent.append(sum(b << i for i, b in enumerate(f[1:9])))
+        e += 8 + 16 * 9
+    assert sent == data, f"sent {sent}"
+    mon.stop()
+    pads.stop()
+
+
+@cocotb.test(skip=GL)  # RTL probes
+async def test_st_and_long_wait(dut):
+    """ST directly before and after a WAIT that only its timeout ends (256 and 4,096 clocks, section 4). The ST before it lands at once.
+    The two after it do nothing until the timeout is over, then both land, the second one stores its own address."""
+    old = [0x11] * 0x50
+    for to, t in ((1, 256), (2, 4096)):
+        src = f"""
+    LDI  R1, 0
+    LDI  R2, 0
+    LDI  R3, {to << 6}
+    LDI  R4, 0x5A
+    LDI  R5, 0x40
+    LDI  R7, 0xB6
+    ST   [R5], R7
+    WAIT R1, R2, R3
+    ST   [R5], R4
+    ST   [R5], R5
+    HALT
+"""
+        pads, mon = await st_boot(dut, src, old)
+        w = (await until_commit(dut, mon, is_ch(4)))[0]
+        while mon.e < w + t - 4:
+            await tick(dut)
+        m = dmem_now(dut)[0x3F:0x44]
+        assert m == [0x11, 0xB6, 0x11, 0x11, 0x11], f"timeout {t}: memory during the WAIT {m}"
+        assert mon.rows[-1]["rf"][5] == 0x41, f"timeout {t}: R5 during the WAIT"
+        await until_commit(dut, mon, IS_HALT, timeout=200)
+        c = mon.commits(IS_ST)
+        assert len(c) == 3 and c[0] < w and c[1] >= w + t, f"timeout {t}: ST at {c}, WAIT at {w}"
+        m = dmem_now(dut)[0x3F:0x44]
+        assert m == [0x11, 0xB6, 0x5A, 0x42, 0x11], f"timeout {t}: memory {m}"
+        assert mon.rows[-1]["rf"][5] == 0x43, f"timeout {t}: R5"
+        mon.stop()
+        pads.stop()
+
+
+@cocotb.test(skip=GL)  # RTL probes
+@cocotb.parametrize(ack_delay=[0, 60])
+async def test_st_and_busy_link(dut, ack_delay):
+    """ST all the time while a channel sends its received bytes to the host, with a fast and a slow host. The host gets every byte once
+    and in order, every ST lands. 60 passes of 100 ST on almost every clock, the values change with each pass."""
+    data = [(0x47 * i + 0x1D) & 0xFF for i in range(40)]
+    src = cfg_src(1, MOSI, cpin=SCK, nm1=7, msb=1, mode=1) + link_ld(0x08, mask=0x02, rs=START) + """
+    LDI  R5, 0
+    LDI  R3, 2
+    LDI  R4, 251
+    LDI  R6, 0xBB
+    LDI  R7, 60
+    IN   R6, R2, R3
+s:
+""" + "    ST   [R5], R4\n    ST   [R5], R7\n" * 50 + "    DJNZ R4, m\nm:\n    DJNZ R7, s\n    HALT\n"
+    pads, mon = await st_boot(dut, src, [0] * 256, host_oe=0x58)
+    hl = PinHost(4, ack_delay=ack_delay)
+    task = cocotb.start_soon(hl.run(dut, pads, mon, pre=0))
+    c = (await until_commit(dut, mon, is_ch(3)))[0]
+    for v in data:
+        await clock_bits(dut, pads, mon, [v >> (7 - i) & 1 for i in range(8)], 1, 3, 3)
+    await until_commit(dut, mon, IS_HALT, timeout=30000)
+    st = mon.commits(IS_ST)
+    want = [0] * 256
+    for i in range(6000):
+        want[i & 0xFF] = (60 if i & 1 else 251) - i // 100
+    assert len(st) == 6000, f"{len(st)} ST"
+    got = dmem_now(dut)
+    assert got == want, f"wrong at {[(hex(a), got[a], want[a]) for a in range(256) if got[a] != want[a]][:6]}"
+    assert mon.rows[-1]["rf"][5] == 6000 & 0xFF, "address register"
+    for _ in range(8000):
+        if sum(len(m["bytes"]) for m in hl.taken()) >= len(data):
+            break
+        await tick(dut)
+    assert b"".join(m["bytes"] for m in hl.taken()) == bytes(data), f"host got {[(m['status'], m['bytes'].hex()) for m in hl.msgs]}"
+    assert all(m["status"] == "taken" and (m["ch"], m["loss"]) == (1, 0) for m in hl.msgs), "a message was lost or sent again"
+    n = len([m for m in hl.msgs if c < m["at"] < st[-1]])
+    assert n >= 3, f"fixture: only {n} messages while the ST run"
+    hits = [sum(x["hit"] >> b & 1 for x in mon.rows) for b in (1, 2)]
+    assert min(hits) >= 10, f"fixture: ST in the clock of a store write, read: {hits}"
+    task.cancel()
+    mon.stop()
+    pads.stop()
+
+
+@cocotb.test(skip=GL)  # RTL probes
+async def test_st_after_inw(dut):
+    """ST directly after INW (docs/isa.md, IN and Interlock). It does nothing before the edge. After it, an ST that stores the shifted
+    register, or uses it as the address, uses the new value: the new level on top of old[7:1]. An ST of other registers lands too."""
+    old = [0x11 ^ a for a in range(256)]
+    for level in (0, 1):
+        new = level << 7 | 0x2D >> 1
+        for rd in (1, 2, 3, 4, 7):
+            for k in (3, 4, 25):
+                for op, a, v, reg in (("ST   [R1], R0", 0x60, new, 1), ("ST   [R0], R7", new, 0xA7, 0), ("ST   [R1], R7", 0x60, 0xA7, 1)):
+                    src = f"    LDI  R0, 0x2D\n    LDI  R1, 0x60\n    LDI  R2, 0xBB\n    LDI  R4, {rd}\n    LDI  R7, 0xA7\n    INW  R2, R0, R4\n    {op}\n    HALT\n"
+                    pads, mon = await st_boot(dut, src, old)
+                    set_uio(pads, SCK, 1 - level)
+                    await tick(dut, 60 + k)
+                    tag = f"{op} level={level} Rd={rd} k={k}"
+                    assert not mon.commits(IS_ST) and dmem_now(dut) == old, f"{tag}: ST before the edge"
+                    e = mon.e
+                    set_uio(pads, SCK, level)
+                    await until_commit(dut, mon, IS_HALT, settle=12)
+                    c = mon.commits(IS_ST)
+                    assert len(c) == 1 and c[0] > e, f"{tag}: ST at {c}, edge at {e}"
+                    m = dmem_now(dut)
+                    assert m == [v if q == a else old[q] for q in range(256)], f"{tag}: {[(hex(q), m[q]) for q in range(256) if m[q] != old[q]]}, want {v} at {a:#x}"
+                    want = {0: new, 1: 0x60, 7: 0xA7}
+                    want[reg] = a + 1
+                    r = mon.rows[-1]["rf"]
+                    assert all(r[q] == x for q, x in want.items()), f"{tag}: registers {r}, want {want}"
+                    mon.stop()
+                    pads.stop()

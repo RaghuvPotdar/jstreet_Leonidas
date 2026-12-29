@@ -56,7 +56,7 @@ module tt_um_RaghuvPotdar_Leonidas (
 
     // ui_in is one byte. uio_in[1:0]: 00 idle, 01 imem byte, 10 imem byte
     // and start, 11 dmem byte. After start, datapath fetches imem through
-    // pc and reads dmem with LD.
+    // pc, reads dmem with LD and writes it with ST.
     imem imem (
         .clk    (clk),
         .rst_n  (rst_n),
