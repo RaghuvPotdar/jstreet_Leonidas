@@ -34,4 +34,4 @@ The [GDS workflow](.github/workflows/gds.yaml) targets the Tiny Tapeout 8×4 IHP
 
 The local routed baseline passed all 15 RTL and 15 functional gate-level tests. At the 60 MHz target, extracted worst setup slack was +2.84 ns at the slow corner and worst hold slack was +0.11 ns at the fast corner. Netgen LVS matched. The flow still reports maximum transition and capacitance warnings.
 
-Both SRAMs connect to the tile power grid on Metal4. OpenROAD checks connectivity after the stripes are stitched across the macro boundaries. Magic's DEF/LEF extraction reports eight overlaps at the abstract obstructions crossed by the VDD stitches. The build retains these as warnings and Tiny Tapeout precheck checks the streamed GDS.
+All three SRAMs connect to the tile power grid on Metal4. OpenROAD checks connectivity after the stripes are stitched across the macro boundaries. Magic's DEF/LEF extraction reports eight overlaps at the abstract obstructions crossed by the VDD stitches. The build retains these as warnings and Tiny Tapeout precheck checks the streamed GDS.

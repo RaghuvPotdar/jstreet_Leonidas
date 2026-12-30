@@ -227,6 +227,10 @@ def assemble(text: str) -> list[int]:
     code = [re.split(r"[\s,]+", x) for x in lines if not (x.lower().startswith(".equ") or x.endswith(":"))]
     layout = Layout(addr, labels, [(i, p[2]) for i, p in enumerate(code)
                                    if p[0].upper() in ("JL", "JC", "DJNZ") and len(p) == 3 and p[2] in labels])
+    size = addr + len(layout.low) + bool(layout.low) + len(layout.high)
+    if size > 512:
+        added = " with the added JMPs" if size > addr else ""
+        raise ValueError(f"program has {size} words{added}; memory holds 512")
     symbols |= {name: layout.addr(i) for name, i in labels.items()}
     if layout.low or layout.high:
         print(f"note: JMP added for {', '.join(layout.low + layout.high)} (jump to the other 256-word half)",
@@ -368,10 +372,7 @@ def assemble(text: str) -> list[int]:
         else:
             raise ValueError(f"unknown instruction: {mnemonic}")
 
-    words = layout.place(words)
-    if len(words) > 512:
-        raise ValueError(f"program has {len(words)} words; memory holds 512")
-    return words
+    return layout.place(words)
 
 
 def main() -> int:

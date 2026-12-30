@@ -110,7 +110,7 @@ make -B GATES=yes PDK=ihp-sg13cmos5l
 python -m cocotb_tools.check_results results.xml
 ```
 
-Gate-level tests use functional standard-cell models produced by `make_functional_stdcells.py` and behavioral models for the two SRAMs. They check observable protocol behavior through the synthesized logic. Post-route static timing analysis checks the 16.667 ns clock constraint.
+Gate-level tests use functional standard-cell models produced by `make_functional_stdcells.py` and behavioral models for the three SRAMs. They check observable protocol behavior through the synthesized logic. Post-route static timing analysis checks the 16.667 ns clock constraint.
 
 Waves: `tb.fst` (GTKWave / Surfer). `make -B FST=` for VCD.
 

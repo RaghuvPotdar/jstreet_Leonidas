@@ -7,7 +7,7 @@ Bench models (zero-delay RTL, so the analog margins are modelled in clocks):
   latches MISO at its nominal sampling edge n from the pad row n - 1: one clock stands for
   t_in + t_out + t_su (section 5, full-duplex ceiling).
 - TB target (for the chip as controller): latches MOSI at a SCK pad edge from the row
-  before the edge (setup > 0), drives MISO on its launch edge.
+  before the edge (setup > 0), drives MISO 1 clock after its launch edge (bench output delay).
 """
 
 import os
@@ -292,28 +292,32 @@ async def test_spi_fb_reply(dut):
 
 
 async def spi_target_model(dut, pads, mon, mode, miso, stop):
-    """TB target on the chip's CS (10), SCK (11), MOSI (12) pads; drives MISO (uio5)."""
+    """TB target on the chip's CS (10), SCK (11), MOSI (12) pads; drives MISO (uio5) 1 clock after
+    the launch edge (a real device has an output delay: a chip that samples on the launch edge fails)."""
     cpol, cpha = mode >> 1, mode & 1
     bits = msb_bits(miso)
     got, j = [], 0
     pads.drive(host_oe=pads.host_oe | (1 << 5))
-    last = mon.e
+    last, late = mon.e, None
     while not stop[0]:
         await tick(dut)
+        if late is not None:
+            set_uio(pads, MISO, late)
+            late = None
         e = mon.e
         for r in range(last + 1, e + 1):
             cs_fall = mon.pad(r, CS) == 0 and mon.pad(r - 1, CS) == 1
             if cs_fall:
                 j = 0
                 if not cpha:
-                    set_uio(pads, MISO, bits[0])
+                    late = bits[0]
             if mon.pad(r, CS) == 0 and mon.pad(r, SCK) != mon.pad(r - 1, SCK):
                 leading = mon.pad(r, SCK) != cpol
                 if leading == (not cpha):            # sampling edge: MOSI from the row before
                     got.append(mon.pad(r - 1, MOSI))
                     j += 1
                 elif j < len(bits) and (cpha or j > 0):  # launch edge
-                    set_uio(pads, MISO, bits[j])
+                    late = bits[j]
         last = e
     return got
 
@@ -567,3 +571,178 @@ async def test_spi_target_pads_only(dut):
     assert host_bytes(hl, 0) == rx, f"host {[hex(b) for b in host_bytes(hl, 0)]}, want {[hex(b) for b in rx]}"
     no_loss(hl, "pads only")
     stop(task, mon, pads)
+
+
+async def spi_bus_device(dut, pads, mon, cs, mode, replies, frames, stop):
+    """One TB device on a shared bus. It looks only at its own CS. Selected: it latches MOSI at each
+    sampling edge from the row before the edge (the chip must drive it) and drives MISO (reply k in
+    its frame k; None: a broadcast, it drives nothing) 1 clock after the launch edge, like a real output delay. Not selected: it drives nothing. frames: one entry per CS frame, its MOSI bits."""
+    cpol, cpha = mode >> 1, mode & 1
+    bits, j, last, late = [], 0, mon.e, None
+    while not stop[0]:
+        await tick(dut)
+        if late is not None:
+            set_uio(pads, MISO, late)
+            late = None
+        for r in range(last + 1, mon.e + 1):
+            now, was = mon.pad(r, cs), mon.pad(r - 1, cs)
+            if (was, now) == (1, 0):
+                reply = replies[len(frames)]
+                bits, j = msb_bits(reply or []), 0
+                frames.append([])
+                if reply:
+                    pads.drive(host_oe=pads.host_oe | 1 << (MISO - 8))
+                if reply and not cpha:
+                    late = bits[0]
+            elif (was, now) == (0, 1):
+                late = None
+                pads.drive(host_oe=pads.host_oe & ~(1 << (MISO - 8)))
+            elif now == 0 and mon.pad(r, SCK) != mon.pad(r - 1, SCK):
+                leading = mon.pad(r, SCK) != cpol
+                if leading == (not cpha):                    # sampling edge
+                    assert mon.oe(r - 1, MOSI) == 1, f"MOSI not driven at the sampling edge {r}"
+                    frames[-1].append(mon.pad(r - 1, MOSI))
+                    j += 1
+                elif j < len(bits) and (cpha or j > 0):      # launch edge
+                    late = bits[j]
+        last = mon.e
+
+
+SPI_MULTI = {"CPOL,  0": lambda m: m >> 1, "SCKU,  0x55": lambda m: 0xAA if m >> 1 else 0x55,
+             "SCKRS, 0x81": lambda m: 0x89 if m >> 1 else 0x81, "EDGE,  0x67": lambda m: EDGE[m]}
+
+
+async def spi_multi_run(dut, plan, mode, lead, lag, gap, slow=False, speed=(3, 0)):
+    """ch_spi_multi.asm with the frame list `plan` = [(device 0..2, bytes)], random data both ways.
+    A pair of devices instead of one: a broadcast, send only. speed = (B, E): SCK half period B << E clocks.
+    Checks the data at the devices and at the host, and the rules of docs/channels.md section 1
+    (SPI controller, several devices). slow: the host is busy until 1,500 clocks after the first 32
+    bytes; until then the program must send nothing more to this device: in a longer frame SCK pauses
+    with CS low, before a new frame CS stays high. Pads and host link only."""
+    b, cpol = speed[0] << speed[1], mode >> 1
+    plan = [(d if isinstance(d, tuple) else (d,), n) for d, n in plan]
+    tag = f"mode {mode} B {b} lead {lead} lag {lag} gap {gap}{' slow host' if slow else ''}"
+    rnd = random.Random(f"{plan} {mode}")
+    tx = [[rnd.randrange(256) for _ in range(n)] for _, n in plan]
+    rx = [[rnd.randrange(256) for _ in range(n)] if len(ds) == 1 else None for ds, n in plan]
+    table = [len(plan)]
+    for (ds, n), data in zip(plan, tx):
+        parts = [data[i:i + 32] for i in range(0, n, 32)]
+        table += [(4 + ds[-1]) << 4 | (4 + ds[0]), 0x08 | (1 << ds[0] if len(ds) == 1 else 0), len(parts)]
+        for p in parts:
+            table += [ds[0] << 5 | 26, len(p)] + p
+    src = listing("ch_spi_multi.asm")
+    edits = [(k, f"{k.split(',')[0]}, {f(mode):#x}") for k, f in SPI_MULTI.items()]
+    edits += [("LEAD,  6", f"LEAD, {lead}"), ("LAG,   6", f"LAG, {lag}"), ("GAP,   6", f"GAP, {gap}"),
+              ("B,     3", f"B, {speed[0]}"), ("BE,    0x00", f"BE, {speed[1] << 5:#x}")]
+    for old, new in edits:
+        assert src.count(f".equ {old}\n") == 1, f"fixture: .equ {old}"
+        src = src.replace(f".equ {old}\n", f".equ {new}\n")
+    pads, mon, hl, task = await sboot(dut, src, table, pads_only=True)
+    if slow:
+        hl.busy()
+    first, done, seen = mon.e, [False], [[], [], []]
+    devs = [cocotb.start_soon(spi_bus_device(dut, pads, mon, 4 + d, mode,
+                                             [r for (ds, _), r in zip(plan, rx) if d in ds], seen[d], done))
+            for d in range(3)]
+    if slow:
+        assert plan[0][1] >= 32 and (plan[0][1] > 32 or plan[1][0] == plan[0][0]), \
+            "fixture: more bytes for the same device must follow the first 32"
+        cs, edges, e = 4 + plan[0][0][0], 0, mon.e
+        while edges < 16 * 32:
+            await tick(dut)
+            assert mon.e < first + 6000, f"{tag}: {edges} SCK edges, want {16 * 32}"
+            edges += sum(mon.pad(r, SCK) != mon.pad(r - 1, SCK) for r in range(e + 1, mon.e + 1))
+            e = mon.e
+        await tick(dut, 1500)
+        bad = [r for r in range(e + 1, mon.e + 1) if mon.pad(r, SCK) != cpol]
+        assert not bad, f"{tag}: SCK moved while the host had not taken the bytes, at {bad[:4]}"
+        moves = [mon.pad(r, p) for r in range(e + 1, mon.e + 1) for p in (4, 5, 6) if mon.pad(r, p) != mon.pad(r - 1, p)]
+        assert moves == ([] if plan[0][1] > 32 else [1]), f"{tag}: CS changes while the host is busy: {moves}"
+        assert mon.pad(mon.e, cs) == (0 if plan[0][1] > 32 else 1), f"{tag}: CS level while the host is busy"
+        assert not hl.taken(), "fixture: the host was not busy"
+        hl.release()
+    want = [[x for (ds, _), r in zip(plan, rx) if ds == (d,) for x in r] for d in range(3)]
+    all_sent = lambda: all(sum(map(len, seen[d])) >= bits_all[d] for d in range(3))
+    bits_all = [8 * sum(n for ds, n in plan if d in ds) for d in range(3)]
+    for _ in range(12000 + 32 * b * sum(n for _, n in plan)):
+        if all(len(host_bytes(hl, d)) >= len(want[d]) for d in range(3)) and all_sent():
+            break
+        await tick(dut)
+    await tick(dut, gap + 1000 + 2 * b)                              # nothing more may come
+    done[0] = True
+    for x in devs:
+        await x
+    # Each device: exactly its own frames, whole bytes. The host: channel d = the replies of device d.
+    for d in range(3):
+        sent = [msb_bits(x) for (ds, _), x in zip(plan, tx) if d in ds]
+        assert seen[d] == sent, f"{tag}: device {d}: bits per frame {[len(f) for f in seen[d]]}, " \
+                                f"bytes {[[hex(x) for x in to_bytes(f)] for f in seen[d]]}"
+        assert host_bytes(hl, d) == want[d], f"{tag}: host, channel {d}: {[hex(x) for x in host_bytes(hl, d)]}, " \
+                                             f"want {[hex(x) for x in want[d]]}"
+    assert {m["ch"] for m in hl.taken()} == {ds[0] for ds, _ in plan if len(ds) == 1}, f"{tag}: channels {[m['ch'] for m in hl.taken()]}"
+    assert not [m for m in hl.taken() if m["loss"]], f"{tag}: a message with a loss"
+    no_loss(hl, tag)
+    if slow:
+        edge = [e for e in range(first + 1, mon.e + 1) if mon.pad(e, SCK) != mon.pad(e - 1, SCK)
+                and any(mon.pad(e, p) == 0 for p in (4, 5, 6))]
+        assert edge[16 * 32] > hl.acks[0], f"{tag}: SCK went on at {edge[16 * 32]}, the host took the bytes at {hl.acks[0]}"
+    # The CS and SCK rules.
+    # The devices with CS low, at each change: the plan, nobody in between. So never two in a two-way
+    # frame, and in a broadcast both change in the same clock (docs/isa.md: one PSET, two pins).
+    low = [tuple(d for d in range(3) if mon.pad(e, 4 + d) == 0) for e in range(first, mon.e + 1)]
+    turns = [(first + i, low[i]) for i in range(1, len(low)) if low[i] != low[i - 1]]
+    assert low[0] == () and [ds for _, ds in turns] == [x for ds, _ in plan for x in (ds, ())], f"{tag}: CS low: {turns}"
+    falls, rises = turns[::2], turns[1::2]
+    selected = set()
+    for k, ((lo, _), (hi, _), (_, n)) in enumerate(zip(falls, rises, plan)):
+        selected |= set(range(lo, hi))
+        sck = [e for e in range(lo, hi + 1) if mon.pad(e, SCK) != mon.pad(e - 1, SCK)]
+        assert len(sck) == 16 * n, f"{tag} frame {k}: {len(sck)} SCK edges, want {16 * n}"
+        assert sck[0] - lo >= lead, f"{tag} frame {k}: CS low {sck[0] - lo} clocks before SCK, want {lead}"
+        assert hi - sck[-1] >= max(b, lag), f"{tag} frame {k}: CS low {hi - sck[-1]} after SCK, want {max(b, lag)}"
+        half = [y - x for x, y in zip(sck, sck[1:])]
+        pause = range(16 * 32 - 1, len(half), 16 * 32)       # SCK may pause only after each 32 bytes
+        bad = [(i, h) for i, h in enumerate(half) if (h < b if i in pause else h != b)]
+        assert not bad, f"{tag} frame {k}: SCK half periods (index, clocks) {bad[:4]}, want {b}"
+        if k:
+            up = lo - rises[k - 1][0]
+            assert up >= gap, f"{tag} frame {k}: CS high {up} clocks, want {gap}"
+    assert all(mon.oe(e, MISO) == 0 for e in range(first, mon.e + 1)), f"{tag}: the chip drives MISO"
+    idle = [e for e in range(falls[0][0], mon.e + 1) if e not in selected and mon.pad(e, SCK) != cpol]
+    assert not idle, f"{tag}: SCK not at {cpol} with no device selected at {idle[:4]}"
+    stop(task, mon, pads)
+
+
+@cocotb.test(timeout_time=3000, timeout_unit="sec")
+async def test_spi_controller_devices(dut):
+    """Three devices on one bus: frames of 4, 1, 40, 2 and 33 bytes, both directions, 10 MHz, modes
+    0..3 (gate level: mode 0). LEAD, LAG and GAP belong to the user: other values in modes 1 to 3."""
+    plan = [(0, 4), (1, 1), (2, 40), (0, 2), (2, 33)]
+    for mode, times in enumerate(((6, 6, 6), (40, 1, 6), (6, 40, 6), (6, 6, 250))[:1 if GL else 4]):
+        await spi_multi_run(dut, plan, mode, *times)
+
+
+@cocotb.test(timeout_time=3000, timeout_unit="sec")
+async def test_spi_controller_slow_host(dut):
+    """The host is busy. In a 40-byte frame SCK pauses with CS low after 32 bytes. With two 32-byte frames
+    to one device the second frame does not start. No byte is lost, and the next frames are right."""
+    for plan in ([(1, 40), (1, 32), (0, 3)], [(2, 32), (2, 32), (0, 3)]):
+        await spi_multi_run(dut, plan, 0, 6, 6, 6, slow=True)
+
+
+@cocotb.test(timeout_time=3000, timeout_unit="sec")
+async def test_spi_controller_broadcast(dut):
+    """One frame to two devices at once, send only: both get the same bytes, nothing goes to the host for
+    it. Two-way frames before and after it are right. A 40-byte broadcast too."""
+    plan = [(0, 2), ((0, 1), 3), (1, 2), ((1, 2), 40), (2, 1)]
+    for mode in (0,) if GL else range(4):
+        await spi_multi_run(dut, plan, mode, 6, 6, 6)
+
+
+@cocotb.test(skip=GL, timeout_time=3000, timeout_unit="sec")
+async def test_spi_controller_speeds(dut):
+    """The user sets the speed: SCK = 60 MHz / (2 x B << E). 5 MHz, 1 MHz, 500 kHz and 100 kHz (300 clocks
+    per half period need the multiplier E), one mode each. 10 MHz: the tests above."""
+    for mode, speed in enumerate(((6, 0), (30, 0), (60, 0), (150, 1))):
+        await spi_multi_run(dut, [(0, 2), (1, 1), (0, 1)], mode, 6, 6, 6, speed=speed)

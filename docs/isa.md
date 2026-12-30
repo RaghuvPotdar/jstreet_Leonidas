@@ -161,7 +161,7 @@ NRZI and stuffing are compiler work (bytes in dmem are line levels). Manchester 
 
 `Rn ← Rn - 1`. If not 0, jump to `target`.
 
-**Target of `DJNZ`, `JL` and `JC`.** 8 bits: the place in the half (0 to 255). The jump stays in the half that holds the jump itself. If a label is in the other half, the assembler sends the jump to a `JMP` that it adds at the end of the half, and prints a note. That jump costs one `JMP` more when it is taken, and nothing when it is not taken. If the lower half needed such a `JMP`, code that runs on from the lower to the upper half also costs one `JMP`. A number instead of a label is always the place in the same half. Programs of up to 256 words do not change.
+**Target of `DJNZ`, `JL` and `JC`.** 8 bits: the place in the half (0 to 255). The jump stays in the half that holds the jump itself. If a label is in the other half, the assembler sends the jump to a `JMP` that it adds at the end of the half, and prints a note. That jump costs one `JMP` more when it is taken, and nothing when it is not taken. If the lower half needed such a `JMP`, code that runs on from the lower to the upper half also costs one `JMP`. A number instead of a label is always the place in the same half. Programs of up to 256 words do not change. The limit of 512 words includes the added `JMP`s: if they do not fit, the assembler gives an error.
 
 ## HALT — `0100`
 

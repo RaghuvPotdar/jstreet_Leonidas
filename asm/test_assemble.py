@@ -79,3 +79,63 @@ def test_jc_is_jl_with_bit8():
 def test_ch_opcodes_reject_bad_operands(src):
     with pytest.raises(ValueError):
         assemble(src)
+
+
+# --- 512 words and JMP (docs/isa.md: DJNZ targets, HALT, JMP).
+
+@pytest.mark.parametrize("src, word", [("HALT", 0x4000), ("JMP 0", 0x4800), ("JMP 255", 0x48FF),
+                                       ("JMP 256", 0x4900), ("JMP 511", 0x49FF), ("x:\nJMP x", 0x4800)])
+def test_jmp(src, word):
+    assert assemble(src) == [word]
+
+
+@pytest.mark.parametrize("src", ["JMP", "JMP 512", "JMP -1", "JMP 1, 2"])
+def test_jmp_rejects(src):
+    with pytest.raises(ValueError):
+        assemble(src)
+
+
+def test_memory_holds_512_words():
+    assert assemble("HALT\n" * 512) == [0x4000] * 512
+    with pytest.raises(ValueError, match="512"):
+        assemble("HALT\n" * 513)
+    # 512 words of source, but the jump to the other half needs a JMP: no room.
+    with pytest.raises(ValueError, match="512"):
+        assemble("DJNZ R1, x\n" + "HALT\n" * 510 + "x:\nHALT")
+
+
+def test_256_words_do_not_change(capsys):
+    words = assemble("a:\nDJNZ R1, b\n" + "HALT\n" * 253 + "JL R2, a\nb:\nJC R3, a")
+    assert words == [0x31FF] + [0x4000] * 253 + [0x6400, 0x6700]
+    assert capsys.readouterr().err == ""
+
+
+def test_jump_in_the_upper_half_stays_there(capsys):
+    words = assemble("HALT\n" * 300 + "x:\nDJNZ R1, x\nJL R2, x\nJC R3, x\nDJNZ R1, 5")
+    assert words[300:] == [0x312C, 0x642C, 0x672C, 0x3105]          # 300 = 256 + 0x2C. A number: place in the half
+    assert len(words) == 304 and capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize("op, base", [("DJNZ R1", 0x3100), ("JL R1", 0x6200), ("JC R1", 0x6300)])
+def test_jump_to_the_other_half_goes_by_a_jmp(op, base, capsys):
+    """Up and down: the 8-bit target is a JMP in the same half, and that JMP goes to the label."""
+    words = assemble(f"dn:\nLDI R7, 1\n{op}, up\n" + "HALT\n" * 290 + f"up:\nLDI R7, 2\n{op}, dn\nHALT")
+    assert words[0] == 0x0701 and words[1] & 0xFF00 == base
+    up = words.index(0x0702)
+    assert up >= 256 and words[words[1] & 0xFF] == 0x4800 | up
+    assert words[up + 1] & 0xFF00 == base and words[256 + (words[up + 1] & 0xFF)] == 0x4800 | 0
+    assert "JMP" in capsys.readouterr().err
+
+
+def test_code_runs_on_over_the_added_jmps():
+    """LDI R0, 0..199 twice in a row over the border: followed word by word, all come in order."""
+    want = [i % 200 for i in range(400)]
+    words = assemble("DJNZ R1, end\n" + "".join(f"LDI R0, {i}\n" for i in want) + "end:\nHALT")
+    at, got = 1, []
+    while words[at] != 0x4000:
+        if words[at] >> 11 == 0x4800 >> 11:
+            at = words[at] & 0x1FF
+        else:
+            got.append(words[at])
+            at += 1
+    assert got == want

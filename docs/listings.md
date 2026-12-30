@@ -47,6 +47,13 @@ I2C target at address 0x50 on `uio[2]` (SDA) and `uio[3]` (SCL), external pull-u
 - ch1 uses the launch delay (LD, B = 17): SDA changes 20 clocks (333 ns) after the SCL fall, at both speeds ([channels.md](channels.md) section 2).
 - `i2c_write.asm` and `i2c_read.asm` do the same job with the core driving SCL.
 
+## SPI controller, several devices: `asm/examples/ch_spi_multi.asm`
+
+- SCK `uio3`, MOSI `uio4`, MISO `uio5`, CS `uo4`, `uo5`, `uo6`. Modes 0 to 3. SCK = 60 MHz / (2 × `B` × 2^E), up to 10 MHz, `BE` = E << 5. One mode and speed for all devices. A frame can go to two devices at once (send only).
+- The frames are a list in the data memory (format in the file). The program sends them once and halts.
+- The replies of device 1, 2, 3 go to the host as channel 0, 1, 2.
+- `LEAD`, `LAG`, `GAP`: CS timing in clocks, from the data sheets of the devices. Rules and limits: [channels.md](channels.md) section 1.
+
 ## SPI target receive — `asm/examples/spi_target_rx.asm`
 
 - Mode 0, MSB first, receive only. MISO is never driven. CS `uio2`, SCK `uio3`, MOSI `uio4`. ch0 RX on MOSI, clocked by the SCK rise, gated by CS low; each byte goes to the host by the push link. The core only sets up and halts.
