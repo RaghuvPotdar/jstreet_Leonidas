@@ -112,6 +112,13 @@ def encode_jl(rp: int, target: int) -> int:
     return (OP_JL << 12) | ((rp & 7) << 9) | byte_operand(target)
 
 
+def encode_jmp(target: int) -> int:
+    # HALT with bit 11 = 1: [8:0]=target
+    if not 0 <= target <= 0x1FF:
+        raise ValueError(f"JMP target must be 0..511, got {target}")
+    return (OP_HALT << 12) | (1 << 11) | target
+
+
 def encode_ld(rn: int, rm: int) -> int:
     # [11:9]=Rn dest, [8:6]=Rm addr (post-inc)
     return (OP_LD << 12) | ((rn & 7) << 9) | ((rm & 7) << 6)
@@ -153,8 +160,48 @@ def parse_mem_reg(token: str, symbols: dict[str, int]) -> int:
     return parse_reg(t, symbols)
 
 
+class Layout:
+    """Word numbers -> addresses. JL, JC and DJNZ only reach the 256-word half they are in. One
+    that leaves its half goes to an added JMP at the end of its half: a taken jump costs one JMP
+    more there. Up to 256 words nothing is added and address = word number."""
+
+    def __init__(self, count: int, labels: dict[str, int], jumps: list[tuple[int, str]]):
+        self.labels = labels
+        self.low: list[str] = []    # labels the lower half needs a JMP for
+        self.high: list[str] = []
+        self.count, self.split = count, 256
+        size = -1
+        while count > 256 and size != len(self.low) + len(self.high):
+            size = len(self.low) + len(self.high)
+            for i, name in jumps:
+                pool = self.high if i >= self.split else self.low
+                if (labels[name] >= self.split) != (i >= self.split) and name not in pool:
+                    pool.append(name)
+            # Lower half: words, JMP 256 over the added ones, the added ones.
+            self.split = 256 - (len(self.low) + 1 if self.low else 0)
+
+    def addr(self, i: int) -> int:
+        return i if i < self.split else i - self.split + 256
+
+    def target(self, i: int, name: str) -> int:
+        """The 8-bit target of a jump in word i."""
+        t = self.labels[name]
+        if (t >= self.split) == (i >= self.split):
+            return self.addr(t) & 0xFF
+        if i < self.split:
+            return self.split + 1 + self.low.index(name)
+        return (self.addr(self.count) + self.high.index(name)) & 0xFF
+
+    def place(self, words: list[int]) -> list[int]:
+        low, high = ([encode_jmp(self.addr(self.labels[n])) for n in p] for p in (self.low, self.high))
+        if low:
+            low.insert(0, encode_jmp(256))
+        return words[:self.split] + low + words[self.split:] + high
+
+
 def assemble(text: str) -> list[int]:
     symbols: dict[str, int] = {}
+    labels: dict[str, int] = {}     # label -> word number
     lines = [strip_comment(line) for line in text.splitlines()]
     lines = [line for line in lines if line]
 
@@ -164,6 +211,8 @@ def assemble(text: str) -> list[int]:
             _, rest = raw.split(None, 1)
             name, value = [part.strip() for part in rest.split(",", 1)]
             symbols[name] = parse_number(value, symbols)
+            if value in labels:
+                labels[name] = labels[value]
             continue
         if raw.endswith(":"):
             name = raw[:-1].strip()
@@ -171,9 +220,20 @@ def assemble(text: str) -> list[int]:
                 raise ValueError(f"bad label: {name}")
             if name in symbols:
                 raise ValueError(f"duplicate label: {name}")
-            symbols[name] = addr
+            symbols[name] = labels[name] = addr
             continue
         addr += 1
+
+    code = [re.split(r"[\s,]+", x) for x in lines if not (x.lower().startswith(".equ") or x.endswith(":"))]
+    layout = Layout(addr, labels, [(i, p[2]) for i, p in enumerate(code)
+                                   if p[0].upper() in ("JL", "JC", "DJNZ") and len(p) == 3 and p[2] in labels])
+    symbols |= {name: layout.addr(i) for name, i in labels.items()}
+    if layout.low or layout.high:
+        print(f"note: JMP added for {', '.join(layout.low + layout.high)} (jump to the other 256-word half)",
+              file=sys.stderr)
+
+    def near(token: str) -> int:
+        return layout.target(len(words), token) if token in labels else parse_number(token, symbols)
 
     words: list[int] = []
     for raw in lines:
@@ -185,6 +245,10 @@ def assemble(text: str) -> list[int]:
 
         if mnemonic == "HALT":
             words.append(encode(OP_HALT, 0, 0))
+        elif mnemonic == "JMP":
+            if len(args) != 1:
+                raise ValueError(f"JMP needs target: {raw}")
+            words.append(encode_jmp(parse_number(args[0], symbols)))
         elif mnemonic == "LDI":
             if len(args) != 2:
                 raise ValueError(f"LDI needs Rn, imm: {raw}")
@@ -276,18 +340,18 @@ def assemble(text: str) -> list[int]:
         elif mnemonic == "JC":
             if len(args) != 2:
                 raise ValueError(f"JC needs Rp, target: {raw}")
-            words.append(encode_jc(parse_reg(args[0], symbols), parse_number(args[1], symbols)))
+            words.append(encode_jc(parse_reg(args[0], symbols), near(args[1])))
         elif mnemonic == "DJNZ":
             if len(args) != 2:
                 raise ValueError(f"DJNZ needs Rn, target: {raw}")
             rn = parse_reg(args[0], symbols)
-            target = parse_number(args[1], symbols)
+            target = near(args[1])
             words.append(encode(OP_DJNZ, reg_field(rn), target))
         elif mnemonic == "JL":
             if len(args) != 2:
                 raise ValueError(f"JL needs Rp, target: {raw}")
             words.append(
-                encode_jl(parse_reg(args[0], symbols), parse_number(args[1], symbols))
+                encode_jl(parse_reg(args[0], symbols), near(args[1]))
             )
         elif mnemonic == "LD":
             if len(args) != 2:
@@ -304,8 +368,9 @@ def assemble(text: str) -> list[int]:
         else:
             raise ValueError(f"unknown instruction: {mnemonic}")
 
-    if len(words) > 256:
-        raise ValueError(f"program has {len(words)} words; memory holds 256")
+    words = layout.place(words)
+    if len(words) > 512:
+        raise ValueError(f"program has {len(words)} words; memory holds 512")
     return words
 
 

@@ -188,7 +188,7 @@ if { $::env(PDN_CORE_RING) == 1 } {
 # pins (macro-local), and the Metal4 VPWR/VGND shapes over its x range.
 # shortcut: remove once the SRAM stitch failure is understood.
 proc dump_sram_power {block dbu} {
-    foreach name {imem.sram dmem.sram chstore.lo datapath.chans.txstore} {
+    foreach name {imem.sram imem.sram_hi dmem.sram chstore.lo datapath.chans.txstore} {
         set inst [$block findInst $name]
         if {$inst == "NULL"} {
             puts "SRAMDIAG $name missing"
@@ -243,7 +243,7 @@ proc stitch_sram_stripes {command code result op} {
     dump_sram_power $block $tolerance
     # Every SRAM gets its supply only through the Metal4 stripes that reach
     # it, so every SRAM must be listed here.
-    foreach name {imem.sram dmem.sram chstore.lo datapath.chans.txstore} {
+    foreach name {imem.sram imem.sram_hi dmem.sram chstore.lo datapath.chans.txstore} {
         set bounds [[$block findInst $name] getBBox]
         set macro_bottom [$bounds yMin]
         set macro_top [$bounds yMax]

@@ -13,7 +13,7 @@ Doc map: [README.md](README.md). Silicon ISA: [isa.md](isa.md). Listings: [listi
 | Shift `Rs` LSB first (`OUT`); `OUTM` flips at `Rd>>1` | Line-level **bytes in dmem**; listing holds **addresses** |
 | Count, jump, halt, `JL` on `pin1` | LS vs FS polarity (which pin is high in J) |
 | 3R1W so issue is one cycle | Fit non-timed ops (and 2-cycle `LD`) inside the previous hold |
-| Two SRAMs: imem `256x16`, dmem `256x8` | Strobe `01`/`10` → imem, `11` → dmem |
+| Two memories: imem 512 words, dmem 256 bytes | Strobe `01`/`10` → imem, `11` → dmem |
 
 No USB opcode, no PID comparator, no protocol-select pin.
 

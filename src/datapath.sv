@@ -39,7 +39,7 @@ module datapath (
     input  wire [15:0] instr,
     input  wire [7:0]  uio_in,
     input  wire [7:0]  byte_s2,
-    output logic [7:0] pc,
+    output logic [8:0] pc,
     output wire [7:0]  uo_out,
     output wire [7:0]  uio_out,
     output wire [7:0]  uio_oe,
@@ -70,23 +70,23 @@ module datapath (
 
   logic [7:0]  pad_uo, pad_uio, pad_oe;
 
-  logic [7:0]  shown;
+  logic [8:0]  shown;
   logic        issue_q;
   logic        asked;
-  logic [7:0]  asked_addr;
-  logic [7:0]  next_addr;
+  logic [8:0]  asked_addr;
+  logic [8:0]  next_addr;
 
   logic        buf_v;
   logic [15:0] buf_word;
-  logic [7:0]  buf_addr;
+  logic [8:0]  buf_addr;
   logic [7:0]  hold;
   logic        defer_v;
   logic [15:0] defer_word;
-  logic [7:0]  defer_addr;
+  logic [8:0]  defer_addr;
   logic        halted;
   logic        ld_pend;
   logic [2:0]  ld_dest;
-  logic [7:0]  ld_ret;
+  logic [8:0]  ld_ret;
   logic        stream_v;
   logic [2:0]  stream_rs;
   logic [2:0]  ptr_r;
@@ -123,7 +123,7 @@ module datapath (
   logic        wto, wto_n;
   logic        jc_pend, jc_pend_n;
   logic        jc_bitq, jc_bitq_n;
-  logic [7:0]  jc_tgt, jc_tgt_n;
+  logic [8:0]  jc_tgt, jc_tgt_n;
   logic        ch_cmt;
   logic [7:0]  ch_vs;
   // CH stage (docs/channels.md section 4): the CH op of commit edge C, seen by chans in clock Q = C + 1.
@@ -138,20 +138,20 @@ module datapath (
   logic [7:0]  ch_uo, ch_uio, ch_oe;
 
   logic        issue;
-  logic [7:0]  issue_addr;
-  logic [7:0]  asked_addr_n;
+  logic [8:0]  issue_addr;
+  logic [8:0]  asked_addr_n;
 
   logic        buf_v_n;
   logic [15:0] buf_n;
-  logic [7:0]  buf_addr_n;
+  logic [8:0]  buf_addr_n;
   logic [7:0]  hold_n;
   logic        defer_v_n;
   logic [15:0] defer_n;
-  logic [7:0]  defer_addr_n;
+  logic [8:0]  defer_addr_n;
   logic        halted_n;
   logic        ld_pend_n;
   logic [2:0]  ld_dest_n;
-  logic [7:0]  ld_ret_n;
+  logic [8:0]  ld_ret_n;
   logic        stream_v_n;
   logic [2:0]  stream_rs_n;
   logic [2:0]  ptr_r_n;
@@ -164,7 +164,7 @@ module datapath (
   logic [7:0]  man_at_n;
   logic [7:0]  man_uo_n;
   logic [7:0]  man_uio_n;
-  logic [7:0]  next_addr_n;
+  logic [8:0]  next_addr_n;
   logic [7:0]  uo_n;
   logic [7:0]  uio_n;
   logic [7:0]  oe_n;
@@ -201,7 +201,7 @@ module datapath (
   logic        do_defer;
   logic        fetched;
   logic [15:0] op_word;
-  logic [7:0]  op_addr;
+  logic [8:0]  op_addr;
   logic [2:0]  rn;
   logic [7:0]  rn_dec;
   logic [7:0]  dur;
@@ -272,7 +272,7 @@ module datapath (
   // Ops that never issue their successor at hold==2: LD, ST, HALT, JC and RCV
   // (JC and RCV read the channels in their second clock, after the CH stage).
   function automatic logic no_prefetch(input logic [15:0] w);
-    no_prefetch = w[15:12] == OP_HALT || w[15:12] == OP_LD || w[15:12] == OP_ST || (w[15:12] == OP_JL && w[8])
+    no_prefetch = (w[15:12] == OP_HALT && !w[11]) || w[15:12] == OP_LD || w[15:12] == OP_ST || (w[15:12] == OP_JL && w[8])
                || (w[15:12] == OP_CH && w[2:0] == 3'b101);
   endfunction
 
@@ -410,18 +410,18 @@ module datapath (
     two          = 1'b0;
 
     if (!running) begin
-      asked_addr_n = 8'h00;
+      asked_addr_n = 9'h000;
       buf_v_n      = 1'b0;
       buf_n        = 16'h0000;
-      buf_addr_n   = 8'h00;
+      buf_addr_n   = 9'h000;
       hold_n       = 8'h00;
       defer_v_n    = 1'b0;
       defer_n      = 16'h0000;
-      defer_addr_n = 8'h00;
+      defer_addr_n = 9'h000;
       halted_n     = 1'b0;
       ld_pend_n    = 1'b0;
       ld_dest_n    = 3'd0;
-      ld_ret_n     = 8'h00;
+      ld_ret_n     = 9'h000;
       stream_v_n   = 1'b0;
       stream_rs_n  = 3'd0;
       ptr_r_n      = 3'd0;
@@ -434,7 +434,7 @@ module datapath (
       man_at_n     = 8'h00;
       man_uo_n     = 8'h00;
       man_uio_n    = 8'h00;
-      next_addr_n  = 8'h00;
+      next_addr_n  = 9'h000;
       rf_clear     = 1'b1;
       uo_n         = 8'hFF;
       uio_n        = 8'h00;
@@ -455,20 +455,20 @@ module datapath (
       wto_n        = 1'b0;
       jc_pend_n    = 1'b0;
       jc_bitq_n    = 1'b0;
-      jc_tgt_n     = 8'h00;
+      jc_tgt_n     = 9'h000;
     end else if (ld_pend) begin
       rf_we       = 1'b1;
       rf_waddr    = ld_dest;
       rf_wdata    = dmem_rdata;
       ld_pend_n   = 1'b0;
-      next_addr_n = ld_ret + 8'd1;
+      next_addr_n = ld_ret + 9'd1;
       issue       = 1'b1;
       issue_addr  = next_addr_n;
     end else if (jc_pend) begin
       // JC or RCV second clock, the CH stage holds its op. JC: the channel bit or WTO
       // picks the target, jump if 0. RCV: jc_bitq = 1, Rn <- the byte from the stage.
       jc_pend_n   = 1'b0;
-      next_addr_n = (jc_bitq || jc_bit) ? ld_ret + 8'd1 : jc_tgt;
+      next_addr_n = (jc_bitq || jc_bit) ? ld_ret + 9'd1 : jc_tgt;
       issue       = 1'b1;
       issue_addr  = next_addr_n;
       if (stg_cmt && stg_fn == 3'b101) begin
@@ -557,11 +557,13 @@ module datapath (
         rn     = buf_word[10:8];
         rn_dec = rf_rdata_s - 8'd1;
         if (buf_word[15:12] == OP_DJNZ && !djnz_last)
-          next_addr_n = buf_word[7:0];
+          next_addr_n = {buf_addr[8], buf_word[7:0]};
         else if (buf_word[15:12] == OP_JL && pin_low(rf_rdata_p[3:0]))
-          next_addr_n = buf_word[7:0];
+          next_addr_n = {buf_addr[8], buf_word[7:0]};
+        else if (buf_word[15:12] == OP_HALT)      // JMP: a HALT is never prefetched
+          next_addr_n = buf_word[8:0];
         else
-          next_addr_n = buf_addr + 8'd1;
+          next_addr_n = buf_addr + 9'd1;
         // DJNZ or JL on a register in flight: this target is a guess, commit issues again.
         refetch_n  = hz && (buf_word[15:12] == OP_DJNZ || buf_word[15:12] == OP_JL);
         issue      = 1'b1;
@@ -584,14 +586,14 @@ module datapath (
       defer_v_n    = 1'b1;
       defer_n      = op_word;
       defer_addr_n = op_addr;
-      next_addr_n  = op_addr + 8'd1;
+      next_addr_n  = op_addr + 9'd1;
       issue        = issue_q;
       issue_addr   = next_addr_n;
     end else if (do_defer) begin
       defer_v_n    = 1'b1;
       defer_n      = op_word;
       defer_addr_n = op_addr;
-      next_addr_n  = op_addr + 8'd1;
+      next_addr_n  = op_addr + 9'd1;
     end else if (do_one) begin
       rn     = op_word[10:8];
       rn_dec = rf_rdata_s - 8'd1;
@@ -600,7 +602,7 @@ module datapath (
           rf_we       = 1'b1;
           rf_waddr    = rn;
           rf_wdata    = op_word[7:0];
-          next_addr_n = op_addr + 8'd1;
+          next_addr_n = op_addr + 9'd1;
           issue       = !fetched;
           if (stream_v && rn == stream_rs) begin
             stream_v_n = 1'b0;
@@ -612,9 +614,9 @@ module datapath (
           rf_waddr = rn;
           rf_wdata = rn_dec;
           if (!djnz_last)
-            next_addr_n = op_word[7:0];
+            next_addr_n = {op_addr[8], op_word[7:0]};
           else
-            next_addr_n = op_addr + 8'd1;
+            next_addr_n = op_addr + 9'd1;
           issue = !fetched;
         end
         OP_JL: if (op_word[8]) begin
@@ -623,15 +625,15 @@ module datapath (
           // the CH stage (stg_vp) in the pend clock.
           jc_pend_n = 1'b1;
           ld_ret_n  = op_addr;
-          jc_tgt_n  = op_word[7:0];
+          jc_tgt_n  = {op_addr[8], op_word[7:0]};
           jc_bitq_n = (rf_rdata_p[4:0] == 5'd30) && wto;
           // In a stream, keep two issues in flight: the pend clock replaces this one.
-          next_addr_n = op_addr + 8'd1;
+          next_addr_n = op_addr + 9'd1;
           issue       = issue_q;
         end else begin
           // Keep the decision made at hold==2 if its fetch is in flight.
           if (!(fetched && issue_q)) begin
-            next_addr_n = pin_low(rf_rdata_p[3:0]) ? op_word[7:0] : op_addr + 8'd1;
+            next_addr_n = pin_low(rf_rdata_p[3:0]) ? {op_addr[8], op_word[7:0]} : op_addr + 9'd1;
             issue = !fetched;
           end
         end
@@ -656,12 +658,16 @@ module datapath (
           rf_we       = 1'b1;
           rf_waddr    = op_word[8:6];
           rf_wdata    = rf_rdata_s + 8'd1;
-          next_addr_n = op_addr + 8'd1;
+          next_addr_n = op_addr + 9'd1;
           issue       = !fetched;
         end
-        OP_HALT: halted_n = 1'b1;
+        OP_HALT: if (op_word[11]) begin           // JMP: all 9 address bits
+          next_addr_n = op_word[8:0];
+          issue       = !fetched;
+        end else
+          halted_n = 1'b1;
         OP_CH: begin
-          next_addr_n = op_addr + 8'd1;
+          next_addr_n = op_addr + 9'd1;
           issue       = !fetched;
           if (op_word[2:0] == 3'b101) begin       // RCV Rn, c, b: Rn written in the pend clock, like JC
             jc_pend_n = 1'b1;
@@ -681,7 +687,7 @@ module datapath (
         end
         // Reserved opcodes and IN modes: no-op, next word.
         default: begin
-          next_addr_n = op_addr + 8'd1;
+          next_addr_n = op_addr + 9'd1;
           issue       = !fetched;
         end
       endcase
@@ -754,7 +760,7 @@ module datapath (
       end
 
       hold_n      = dur - 8'd1;
-      next_addr_n = op_addr + 8'd1;
+      next_addr_n = op_addr + 9'd1;
       issue       = 1'b1;
       issue_addr  = next_addr_n;
 
@@ -952,7 +958,7 @@ module datapath (
 
   always_comb begin
     if (!running)
-      pc = 8'h00;
+      pc = 9'h000;
     else if (issue)
       pc = issue_addr;
     else
@@ -961,10 +967,10 @@ module datapath (
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      shown      <= 8'h00;
+      shown      <= 9'h000;
       issue_q    <= 1'b0;
       asked      <= 1'b0;
-      asked_addr <= 8'h00;
+      asked_addr <= 9'h000;
       uio_s0     <= 8'h00;
       uio_s1     <= 8'h00;
     end else begin
@@ -981,16 +987,16 @@ module datapath (
     if (!rst_n) begin
       buf_v      <= 1'b0;
       buf_word   <= 16'h0000;
-      buf_addr   <= 8'h00;
+      buf_addr   <= 9'h000;
       hold       <= 8'h00;
       defer_v    <= 1'b0;
       refetch    <= 1'b0;
       defer_word <= 16'h0000;
-      defer_addr <= 8'h00;
+      defer_addr <= 9'h000;
       halted     <= 1'b0;
       ld_pend    <= 1'b0;
       ld_dest    <= 3'd0;
-      ld_ret     <= 8'h00;
+      ld_ret     <= 9'h000;
       stream_v   <= 1'b0;
       stream_rs  <= 3'd0;
       ptr_r      <= 3'd0;
@@ -1003,7 +1009,7 @@ module datapath (
       man_at     <= 8'h00;
       man_uo     <= 8'h00;
       man_uio    <= 8'h00;
-      next_addr  <= 8'h00;
+      next_addr  <= 9'h000;
       uo_q       <= 8'hFF;
       uio_q      <= 8'h00;
       oe_q       <= 8'h00;
@@ -1027,7 +1033,7 @@ module datapath (
       wto        <= 1'b0;
       jc_pend    <= 1'b0;
       jc_bitq    <= 1'b0;
-      jc_tgt     <= 8'h00;
+      jc_tgt     <= 9'h000;
     end else begin
       buf_v      <= buf_v_n;
       buf_word   <= buf_n;

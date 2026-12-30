@@ -1,6 +1,6 @@
 # ISA
 
-A program is a list of 16-bit words in a 256-word memory. The address of a word is 8 bits. The opcode is bits 15 through 12. The other bits mean whatever that opcode says.
+A program is a list of 16-bit words in a 512-word memory. The address of a word is 9 bits. Words 0 to 255 are the lower half, 256 to 511 the upper half. Execution starts at word 0. After word 255 comes 256, after 511 comes 0. The opcode is bits 15 through 12. The other bits mean whatever that opcode says.
 
 The first byte stored for a word is bits 7 through 0. The second byte is bits 15 through 8. How those bytes are strobed in is in [info.md](info.md).
 
@@ -17,7 +17,7 @@ The first byte stored for a word is bits 7 through 0. The second byte is bits 15
 | `0001` | `PSET` | `Rp`(3) ‖ `L1` ‖ `Rd`(3) ‖ `L2` ‖ 0 |
 | `0010` | `OUT` | `Rp`(3) ‖ `Rs`(3) ‖ `Rd`(3) ‖ `M` ‖ 0 |
 | `0011` | `DJNZ` | `0` ‖ `Rn`(3) ‖ target(8) |
-| `0100` | `HALT` | ignored |
+| `0100` | `HALT` / `JMP` | bit 11 = 0: `HALT`, the other bits are ignored. Bit 11 = 1: `JMP`, 0(2) ‖ target(9) |
 | `0101` | `REL` | `Rp`(3) ‖ `Rd`(3) ‖ 0 |
 | `0110` | `JL` / `JC` | `Rp`(3) ‖ `C` ‖ target(8). `C` = 1 is `JC` ([channels.md](channels.md) section 4). |
 | `0111` | `LD` | `Rn`(3) ‖ `Rm`(3) ‖ 0 |
@@ -97,7 +97,9 @@ A timed op (`PSET` / `OUT` / `REL`) issues the next sequential address on its st
 
 At `hold==2`, a buffered non-pin op (`DJNZ` / `LDI` / `JL` …) issues its **target** (or `addr+1`) so the next timed op is already in flight. At `hold==1` that op commits (RF write). The prefetch is skipped when `asked` is high at `hold==2`: the word is buffered instead. Cost of one non-timed op between two timed ops, in clocks after `Rd`, not streaming (streamed: see Streaming above; measured, approved by the owner 2026-12-27): `Rd=1` +3, `Rd=2` +1, `Rd=3` 0, `Rd=4` +1, `Rd=5` +2, `Rd≥6` 0. The 0 for `Rd≥6` is not for ops that are not prefetched (`LD`, `ST`, `JC`, `RCV`): they cost more there. Two non-timed ops cannot both hide in one hold. Execute of a timed op is `do_start` (or `do_defer` at `hold==1` if the next op is also timed).
 
-`next_addr` is written by execute: `op_addr+1`, or the `DJNZ`/`JL` target. That is what advances `pc`.
+The memory is two 256x16 SRAMs. Both read in every clock; a flop picks the word of the right half in the next clock.
+
+`next_addr` is written by execute: `op_addr+1`, or the `DJNZ`/`JL`/`JMP` target. That is what advances `pc`.
 
 ## LDI — `0000`
 
@@ -159,9 +161,20 @@ NRZI and stuffing are compiler work (bytes in dmem are line levels). Manchester 
 
 `Rn ← Rn - 1`. If not 0, jump to `target`.
 
+**Target of `DJNZ`, `JL` and `JC`.** 8 bits: the place in the half (0 to 255). The jump stays in the half that holds the jump itself. If a label is in the other half, the assembler sends the jump to a `JMP` that it adds at the end of the half, and prints a note. That jump costs one `JMP` more when it is taken, and nothing when it is not taken. If the lower half needed such a `JMP`, code that runs on from the lower to the upper half also costs one `JMP`. A number instead of a label is always the place in the same half. Programs of up to 256 words do not change.
+
 ## HALT — `0100`
 
-Stops new issue. An in-progress hold finishes. Pins stay. `running` stays set.
+Stops new issue. An in-progress hold finishes. Pins stay. `running` stays set. Bit 11 = 0, the assembler writes `0x4000`.
+
+## JMP — `0100`, bit 11 = 1
+
+```
+15    12 11 10  9 8          0
+| 0100  | 1 |  0  |  target   |
+```
+
+Jump to `target`, any of the 512 words. Always taken. Changes no register, no pin and no flag. Bits 10:9 are reserved: write 0. It takes the same clocks as a taken `DJNZ` in the same place and hides in a hold like it.
 
 ## REL — `0101`
 

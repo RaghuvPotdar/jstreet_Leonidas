@@ -18,7 +18,7 @@ module tt_um_RaghuvPotdar_Leonidas (
 
     logic        running;
     logic [15:0] dout;
-    logic [7:0]  pc;
+    logic [8:0]  pc;
     logic [7:0]  dmem_addr;
     logic        dmem_ren;
     logic        dmem_wen;
