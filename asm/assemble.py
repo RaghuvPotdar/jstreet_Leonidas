@@ -20,6 +20,8 @@ OP_REL = 0x5
 OP_JL = 0x6
 OP_LD = 0x7
 OP_IN = 0x8
+OP_JC = 0x9
+OP_SEQ = 0xA  # SEQ, SNEQ
 OP_ST = 0xE
 OP_CH = 0xF  # docs/channels.md section 4
 
@@ -107,16 +109,30 @@ def encode_rel(rp: int, rd: int) -> int:
     return (OP_REL << 12) | ((rp & 7) << 9) | ((rd & 7) << 6)
 
 
+def target9(target: int) -> int:
+    if not 0 <= target <= 0x1FF:
+        raise ValueError(f"target must be 0..511, got {target}")
+    return target
+
+
 def encode_jl(rp: int, target: int) -> int:
-    # [11:9]=Rp, [7:0]=target
-    return (OP_JL << 12) | ((rp & 7) << 9) | byte_operand(target)
+    # [11:9]=Rp, [8:0]=target
+    return (OP_JL << 12) | ((rp & 7) << 9) | target9(target)
+
+
+def encode_jc(rp: int, target: int) -> int:
+    # [11:9]=Rp (c, index), [8:0]=target
+    return (OP_JC << 12) | ((rp & 7) << 9) | target9(target)
+
+
+def encode_djnz(rn: int, target: int) -> int:
+    # [11]=target bit 8, [10:8]=Rn, [7:0]=target bits 7:0
+    return (OP_DJNZ << 12) | (target9(target) >> 8 << 11) | ((rn & 7) << 8) | (target & 0xFF)
 
 
 def encode_jmp(target: int) -> int:
     # HALT with bit 11 = 1: [8:0]=target
-    if not 0 <= target <= 0x1FF:
-        raise ValueError(f"JMP target must be 0..511, got {target}")
-    return (OP_HALT << 12) | (1 << 11) | target
+    return (OP_HALT << 12) | (1 << 11) | target9(target)
 
 
 def encode_ld(rn: int, rm: int) -> int:
@@ -148,55 +164,11 @@ def encode_ch(fn: int, a: int, b: int, c: int) -> int:
     return (OP_CH << 12) | ((a & 7) << 9) | ((b & 7) << 6) | ((c & 7) << 3) | fn
 
 
-def encode_jc(rp: int, target: int) -> int:
-    # JL with bit 8 = 1: [11:9]=Rp (c, index), [7:0]=target
-    return encode_jl(rp, target) | (1 << 8)
-
-
 def parse_mem_reg(token: str, symbols: dict[str, int]) -> int:
     t = token.strip()
     if t.startswith("[") and t.endswith("]"):
         t = t[1:-1].strip()
     return parse_reg(t, symbols)
-
-
-class Layout:
-    """Word numbers -> addresses. JL, JC and DJNZ only reach the 256-word half they are in. One
-    that leaves its half goes to an added JMP at the end of its half: a taken jump costs one JMP
-    more there. Up to 256 words nothing is added and address = word number."""
-
-    def __init__(self, count: int, labels: dict[str, int], jumps: list[tuple[int, str]]):
-        self.labels = labels
-        self.low: list[str] = []    # labels the lower half needs a JMP for
-        self.high: list[str] = []
-        self.count, self.split = count, 256
-        size = -1
-        while count > 256 and size != len(self.low) + len(self.high):
-            size = len(self.low) + len(self.high)
-            for i, name in jumps:
-                pool = self.high if i >= self.split else self.low
-                if (labels[name] >= self.split) != (i >= self.split) and name not in pool:
-                    pool.append(name)
-            # Lower half: words, JMP 256 over the added ones, the added ones.
-            self.split = 256 - (len(self.low) + 1 if self.low else 0)
-
-    def addr(self, i: int) -> int:
-        return i if i < self.split else i - self.split + 256
-
-    def target(self, i: int, name: str) -> int:
-        """The 8-bit target of a jump in word i."""
-        t = self.labels[name]
-        if (t >= self.split) == (i >= self.split):
-            return self.addr(t) & 0xFF
-        if i < self.split:
-            return self.split + 1 + self.low.index(name)
-        return (self.addr(self.count) + self.high.index(name)) & 0xFF
-
-    def place(self, words: list[int]) -> list[int]:
-        low, high = ([encode_jmp(self.addr(self.labels[n])) for n in p] for p in (self.low, self.high))
-        if low:
-            low.insert(0, encode_jmp(256))
-        return words[:self.split] + low + words[self.split:] + high
 
 
 def assemble(text: str) -> list[int]:
@@ -210,6 +182,8 @@ def assemble(text: str) -> list[int]:
         if raw.lower().startswith(".equ"):
             _, rest = raw.split(None, 1)
             name, value = [part.strip() for part in rest.split(",", 1)]
+            if name in symbols:
+                raise ValueError(f"name used twice: {name}")
             symbols[name] = parse_number(value, symbols)
             if value in labels:
                 labels[name] = labels[value]
@@ -219,25 +193,18 @@ def assemble(text: str) -> list[int]:
             if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
                 raise ValueError(f"bad label: {name}")
             if name in symbols:
-                raise ValueError(f"duplicate label: {name}")
+                raise ValueError(f"name used twice: {name}")
             symbols[name] = labels[name] = addr
             continue
         addr += 1
 
-    code = [re.split(r"[\s,]+", x) for x in lines if not (x.lower().startswith(".equ") or x.endswith(":"))]
-    layout = Layout(addr, labels, [(i, p[2]) for i, p in enumerate(code)
-                                   if p[0].upper() in ("JL", "JC", "DJNZ") and len(p) == 3 and p[2] in labels])
-    size = addr + len(layout.low) + bool(layout.low) + len(layout.high)
-    if size > 512:
-        added = " with the added JMPs" if size > addr else ""
-        raise ValueError(f"program has {size} words{added}; memory holds 512")
-    symbols |= {name: layout.addr(i) for name, i in labels.items()}
-    if layout.low or layout.high:
-        print(f"note: JMP added for {', '.join(layout.low + layout.high)} (jump to the other 256-word half)",
-              file=sys.stderr)
+    if addr > 512:
+        raise ValueError(f"program has {addr} words; memory holds 512")
 
-    def near(token: str) -> int:
-        return layout.target(len(words), token) if token in labels else parse_number(token, symbols)
+    def target(token: str) -> int:
+        if labels.get(token) == addr:
+            raise ValueError(f"label {token} is behind the last word")
+        return parse_number(token, symbols)
 
     words: list[int] = []
     for raw in lines:
@@ -252,7 +219,7 @@ def assemble(text: str) -> list[int]:
         elif mnemonic == "JMP":
             if len(args) != 1:
                 raise ValueError(f"JMP needs target: {raw}")
-            words.append(encode_jmp(parse_number(args[0], symbols)))
+            words.append(encode_jmp(target(args[0])))
         elif mnemonic == "LDI":
             if len(args) != 2:
                 raise ValueError(f"LDI needs Rn, imm: {raw}")
@@ -344,18 +311,28 @@ def assemble(text: str) -> list[int]:
         elif mnemonic == "JC":
             if len(args) != 2:
                 raise ValueError(f"JC needs Rp, target: {raw}")
-            words.append(encode_jc(parse_reg(args[0], symbols), near(args[1])))
+            words.append(encode_jc(parse_reg(args[0], symbols), target(args[1])))
         elif mnemonic == "DJNZ":
             if len(args) != 2:
                 raise ValueError(f"DJNZ needs Rn, target: {raw}")
             rn = parse_reg(args[0], symbols)
-            target = near(args[1])
-            words.append(encode(OP_DJNZ, reg_field(rn), target))
+            words.append(encode_djnz(rn, target(args[1])))
+        elif mnemonic in ("SEQ", "SNEQ"):
+            if len(args) != 2:
+                raise ValueError(f"{mnemonic} needs Rn, Rm or a number: {raw}")
+            word = (OP_SEQ << 12) | (parse_reg(args[0], symbols) << 8)
+            if re.fullmatch(r"[Rr][0-7]", args[1]):
+                word |= (1 << 11) | (int(args[1][1]) << 5) | ((mnemonic == "SNEQ") << 4)
+            elif mnemonic == "SEQ":
+                raise ValueError(f"SEQ compares two registers; for a number use SNEQ or put it in a register: {raw}")
+            else:
+                word |= byte_operand(parse_number(args[1], symbols))
+            words.append(word)
         elif mnemonic == "JL":
             if len(args) != 2:
                 raise ValueError(f"JL needs Rp, target: {raw}")
             words.append(
-                encode_jl(parse_reg(args[0], symbols), near(args[1]))
+                encode_jl(parse_reg(args[0], symbols), target(args[1]))
             )
         elif mnemonic == "LD":
             if len(args) != 2:
@@ -372,7 +349,7 @@ def assemble(text: str) -> list[int]:
         else:
             raise ValueError(f"unknown instruction: {mnemonic}")
 
-    return layout.place(words)
+    return words
 
 
 def main() -> int:

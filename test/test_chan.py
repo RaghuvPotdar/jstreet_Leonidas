@@ -1151,7 +1151,7 @@ async def test_jc_indices(dut):
     # Each swap the spec names must change the result.
     for c, x, y in ((3, 23, 24), (3, 24, 25), (4, 26, 27), (4, 30, 25), (3, 28, 29)):
         assert bits[c][x] != bits[c][y], f"fixture: swap {x}<->{y} not visible on ch{c}"
-    jcs = [r["cmt"] for r in mon.rows if r["cmt"] is not None and r["cmt"] >> 12 == 6]
+    jcs = [r["cmt"] for r in mon.rows if r["cmt"] is not None and r["cmt"] >> 12 == 9]
     assert len(jcs) == len(sweep), f"{len(jcs)} JC commits, want {len(sweep)}"
     # The fall-through LDI R6, i commits iff the bit is 1.
     seq = [w & 0xFF for w in (r["cmt"] for r in mon.rows) if w is not None and w >> 8 == 0x06]
@@ -1176,7 +1176,7 @@ async def test_jc_visibility(dut):
         await until_commit(dut, mon, lambda w: w == 0x0601)
         x = e0[-1] + 3
         assert mon.rises("uv") == [x], "fixture: uv edge"
-        ys = mon.commits(lambda w: w >> 8 == 0x6B)        # JC R5, p
+        ys = mon.commits(lambda w: w >> 8 == 0x9A)        # JC R5, p
         y_last = ys[-1]
         assert y_last >= x, f"off={off}: JC at {y_last} fell through but X = {x} > Y"
         assert all(y < x for y in ys[:-1]), f"off={off}: a JC at Y with Y >= X = {x} jumped: {ys}"
@@ -1225,7 +1225,7 @@ async def test_jc_cost(dut):
         rows = [(e, r["addr"], r["cmt"]) for e, r in enumerate(mon.rows) if r["cmt"] is not None]
         mon.stop()
         pads.stop()
-        j = [k for k, (_, _, w) in enumerate(rows) if w >> 12 == 6][0]
+        j = [k for k, (_, _, w) in enumerate(rows) if w >> 12 in (6, 9)][0]
         return rows[j + 1][0] - rows[j][0], rows[j + 2][0] - rows[j + 1][0]
     body = "    LDI  R7, 0x88\n    LDI  R5, 0x1F\n    LDI  R3, 2\n    LDI  R6, 0\n"
     stream = "    IN   R6, R6, R3\n"
@@ -2101,7 +2101,7 @@ async def test_wto_set_and_clear(dut):
     set_uio(pads, CS, 0)
     x = mon.e + 2
     await until_commit(dut, mon, lambda v: v == 0x4000)
-    jc = mon.commits(lambda v: v >> 8 == 0x6F)                # JC R7
+    jc = mon.commits(lambda v: v >> 8 == 0x9E)                # JC R7
     assert len(jc) == 4 and jc[0] == w[0] + 256 + 2 and jc[2] == w[2] + 256 + 2 and jc[3] == x + 2, \
         f"fixture: JC edges {jc}, WAIT {w}, X {x}"
     assert jc[1] - w[1] <= 2, f"fixture: the second WAIT stalled: {w[1]} -> {jc[1]}"
@@ -2340,6 +2340,8 @@ IL_OPS = [
     ("IN D", "IN   R1, R5, {x}", 5, 10, 0),
     ("DJNZ fall", "DJNZ {x}, t", 1, 2, 0), ("DJNZ jump", "DJNZ {x}, t", 0x80, 1, 0),
     ("JL jump", "JL   {x}, t", 0x0C, 0x18, 0), ("JL fall", "JL   {x}, t", 0x0F, 0x1E, 0),
+    ("SNEQ number", "SNEQ {x}, 0x4C", 0x4C, 0x98, 0), ("SEQ Rn", "SEQ  {x}, R5", 6, 12, 0),
+    ("SEQ Rm", "SEQ  R5, {x}", 6, 12, 0),
     ("JC fall", "JC   {x}, t", 0x17, 0x2E, 0), ("LD S", "LD   R5, [{x}]", 2, 4, 0),
     ("ST S", "ST   [{x}], R5", 2, 4, 0), ("ST P", "ST   [R5], {x}", 0x4C, 0x98, 0),
     ("CFGA P", "CFGA {x}, R3, R5", 0x4C, 0x98, 0), ("CFGA S", "CFGA R1, {x}, R5", 0x4C, 0x98, 1),
@@ -2353,11 +2355,12 @@ IL_OPS = [
 ]
 # Register fields that the op does not read (X = R0 in them): never a wait.
 IL_UNUSED = [("PUSH channel 0", "PUSH 0, R5, 0, 1"), ("RCV channel 0", "RCV  R5, 0, 0"), ("JL bits 8:0", "JL   R1, t"),
+             ("SNEQ number bits 7:5", "SNEQ R5, 0x10"),
              ("IN 1x", raw(0x8002)), ("CH 111", raw(0xF007)),
              ("LDI", "LDI  R5, 0"), ("LD Rn", "LD   R5, [R3]"), ("DJNZ", "DJNZ R5, t")]
-# Reserved opcodes 1001..1101 (the removed RX ops) and CH fn 110 (was HLNK): no-ops that read no
+# Reserved opcodes 1011..1101 and CH fn 110 (was HLNK): no-ops that read no
 # register, so even with R0 (the register in flight) in every field they never wait.
-IL_UNUSED += [(f"{op:04b}", raw(op << 12)) for op in range(0x9, 0xE)] + [("CH 110", raw(0xF006))]
+IL_UNUSED += [(f"{op:04b}", raw(op << 12)) for op in range(0xB, 0xE)] + [("CH 110", raw(0xF006))]
 
 
 def il_src(op, path, rd, stream, mid, old, y):
@@ -2434,7 +2437,7 @@ IL_PATHS = ([("in", rd, st, "") for rd in (1, 2, 3, 4, 5, 8) for st in (0, 1)]
 
 # The stream pointer R6: 1 after the LD, 2 after the refill write-back.
 IL_PTR = [("PSET P", "PSET {x}, 0, R3", 0), ("PSET D", "PSET R1, 0, {x}", 0), ("OUT S", "OUT  R1, {x}, R3", 0),
-          ("DJNZ", "DJNZ {x}, t", 0), ("LD S", "LD   R5, [{x}]", 0),
+          ("DJNZ", "DJNZ {x}, t", 0), ("SEQ Rn", "SEQ  {x}, R3", 0), ("SEQ Rm", "SEQ  R3, {x}", 0), ("LD S", "LD   R5, [{x}]", 0),
           ("ST S", "ST   [{x}], R5", 0), ("ST P", "ST   [R5], {x}", 0),
           ("CTL P", "CTL  {x}, {x}", 0), ("CTL S", "CTL  R1, {x}", 0)]
 
@@ -2478,7 +2481,7 @@ async def test_interlock_matrix(dut):
 async def test_interlock_no_false_wait(dut):
     """Interlock control: an op whose registers are not in flight never waits, also when an
     unused field (or the PUSH / RCV channel number) equals the register in flight. A non-timed
-    op commits in the same clock as the reserved opcode 1001 in its place; a timed op after an
+    op commits in the same clock as the reserved opcode 1011 in its place; a timed op after an
     IN of Rd >= 3 starts at S + Rd (gapless)."""
     paths = [("in", rd, st) for rd in (2, 3, 4, 5) for st in (0, 1)] + [("refill", rd, 0) for rd in (1, 2, 3, 4)]
     errs = []
@@ -2488,7 +2491,7 @@ async def test_interlock_no_false_wait(dut):
             st = [k for k, (_, _, w) in enumerate(com) if w >> 12 == (2 if path == "refill" else 8)]
             iw = st[7] if path == "refill" else st[stream]
             return com[iw + 1][0] - com[iw][0], com[iw + 1][2]
-        base, _ = await commit(raw(0x9000))
+        base, _ = await commit(raw(0xB000))
         for name, op, *v in IL_UNUSED + IL_OPS:
             got, w = await commit(op.format(x="R7"), *v[:2])
             timed = w >> 12 in (1, 2, 5) or (w >> 12 == 8 and not w & 2)
@@ -2601,7 +2604,7 @@ def il_random(rng, st=False):
 @cocotb.test(skip=GL, timeout_time=20000, timeout_unit="sec")
 async def test_interlock_random(dut):
     """Random programs: the final registers, pins and channel state are equal to those of the same
-    program with four reserved opcodes (1001, no-ops) after each op, where no write is ever in flight.
+    program with four reserved opcodes (1011, no-ops) after each op, where no write is ever in flight.
     Same ops in the same order: no op lost, doubled, or fetched from a wrong target. The pin that only the core drives (uo[3]) goes
     through the same levels. Seeds from 120 on also have ST: the data memory is the same too."""
     import random
@@ -2611,10 +2614,10 @@ async def test_interlock_random(dut):
     dmem = [(0x3B * a + 0x11) & 0xFF for a in range(24)]
     for seed in range(200):
         ops = il_random(random.Random(seed), st=seed >= 120)
-        tail = [raw(0x9000)] * 6 + ["    HALT"]
-        mix = [w for o in ops for w in ([o] if o.endswith(":") else [o] + [raw(0x9000)] * 4)]
+        tail = [raw(0xB000)] * 6 + ["    HALT"]
+        mix = [w for o in ops for w in ([o] if o.endswith(":") else [o] + [raw(0xB000)] * 4)]
         (a, sa, pa), (b, sb, pb) = [await run_il(dut, head + "\n".join(v + tail) + "\n", 6000, dmem, 60) for v in (ops, mix)]
-        wa, wb = [[v[2] & 0xF000 if v[2] >> 12 in (3, 6) else v[2] for v in c if v[2] != 0x9000] for c in (a, b)]
+        wa, wb = [[v[2] & 0xF000 if v[2] >> 12 in (3, 6, 9) else v[2] for v in c if v[2] != 0xB000] for c in (a, b)]
         assert wa and wa[-1] == wb[-1] == 0x4000, f"seed {seed}: no HALT: last {a[-1]} {b[-1]} (deadlock)"
         assert wa == wb, f"seed {seed}: op order differs at {next(i for i, (p, q) in enumerate(zip(wa, wb)) if p != q)}"
         diff = {q: (sa[q], sb[q]) for q in sb if sa[q] != sb[q]}
@@ -4498,7 +4501,7 @@ async def test_chs_rcv_cost(dut):
         r4 = int(dut.DUT.datapath.regs.mem[4].value)
         mon.stop()
         pads.stop()
-        j = [k for k, (_, w) in enumerate(rows) if w >> 12 == 6 or w >> 12 == 0xF][0]
+        j = [k for k, (_, w) in enumerate(rows) if w >> 12 == 9 or w >> 12 == 0xF][0]
         return rows[j + 1][0] - rows[j][0], r4
     body = "    LDI  R7, 0x88\n    LDI  R5, 0x1F\n    LDI  R3, 2\n    LDI  R6, 0\n    LDI  R4, 0x6B\n"
     for name, pre, want in (("stream", "    IN   R6, R6, R3\n", 2), ("no stream", "", 3)):
@@ -6063,7 +6066,7 @@ async def test_st_all_addresses(dut, strobes):
 @cocotb.test(skip=GL)  # RTL probes
 async def test_st_register_pairs(dut):
     """Every Rs with every Rm: dmem[Rm] <- Rs, Rm + 1, no other register and no other address changes. Rs = Rm: the old value, the
-    address, is stored. The reserved words at the end (1001 to 1101, CH fn 110 and 111) must not write the memory."""
+    address, is stored. The reserved words at the end (1011 to 1101, CH fn 110 and 111) must not write the memory."""
     import random
     g = random.Random(4)
     pairs = [(s, m) for s in range(8) for m in range(8)]
@@ -6075,7 +6078,7 @@ async def test_st_register_pairs(dut):
         v = a if s == m else old[a] ^ g.randrange(1, 256)
         src += (f"    LDI  R{s}, {v}\n" if s != m else "") + f"    LDI  R{m}, {a}\n    ST   [R{m}], R{s}\n"
         want[a] = v
-    pads, mon = await st_boot(dut, src + "    HALT\n", old, extra=[o << 12 | 0x053 for o in range(9, 14)] + [0xF056, 0xF057])
+    pads, mon = await st_boot(dut, src + "    HALT\n", old, extra=[o << 12 | 0x053 for o in range(11, 14)] + [0xF056, 0xF057])
     await until_commit(dut, mon, IS_HALT)
     c = mon.commits(IS_ST)
     assert len(c) == 64

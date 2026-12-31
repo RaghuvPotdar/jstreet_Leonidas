@@ -1,6 +1,6 @@
 # ISA
 
-A program is a list of 16-bit words in a 512-word memory. The address of a word is 9 bits. Words 0 to 255 are the lower half, 256 to 511 the upper half. Execution starts at word 0. After word 255 comes 256, after 511 comes 0. The opcode is bits 15 through 12. The other bits mean whatever that opcode says.
+A program is a list of 16-bit words in a 512-word memory. The address of a word is 9 bits. Execution starts at word 0. After word 511 the core halts, as if a `HALT` stood there (a jump that is taken at 511 still jumps). A skip (`SEQ`, `SNEQ`) at 510 or 511 also halts. The opcode is bits 15 through 12. The other bits mean whatever that opcode says.
 
 The first byte stored for a word is bits 7 through 0. The second byte is bits 15 through 8. How those bytes are strobed in is in [info.md](info.md).
 
@@ -16,19 +16,21 @@ The first byte stored for a word is bits 7 through 0. The second byte is bits 15
 | `0000` | `LDI` | `0` ‖ `Rn`(3) ‖ imm(8) |
 | `0001` | `PSET` | `Rp`(3) ‖ `L1` ‖ `Rd`(3) ‖ `L2` ‖ 0 |
 | `0010` | `OUT` | `Rp`(3) ‖ `Rs`(3) ‖ `Rd`(3) ‖ `M` ‖ 0 |
-| `0011` | `DJNZ` | `0` ‖ `Rn`(3) ‖ target(8) |
+| `0011` | `DJNZ` | target bit 8 ‖ `Rn`(3) ‖ target bits 7:0 |
 | `0100` | `HALT` / `JMP` | bit 11 = 0: `HALT`, the other bits are ignored. Bit 11 = 1: `JMP`, 0(2) ‖ target(9) |
 | `0101` | `REL` | `Rp`(3) ‖ `Rd`(3) ‖ 0 |
-| `0110` | `JL` / `JC` | `Rp`(3) ‖ `C` ‖ target(8). `C` = 1 is `JC` ([channels.md](channels.md) section 4). |
+| `0110` | `JL` | `Rp`(3) ‖ target(9) |
 | `0111` | `LD` | `Rn`(3) ‖ `Rm`(3) ‖ 0 |
 | `1000` | `IN` | `Rp`(3) ‖ `Rs`(3) ‖ `Rd`(3) ‖ 0 ‖ `W` ‖ `M` |
-| `1001`–`1101` | reserved (no-op, were `CAP`, `SMP`, `HCFG`/`HRDY`, `LDH`, `ODO`) | ignored |
+| `1001` | `JC` | `Rp`(3) ‖ target(9). See [channels.md](channels.md) section 4 |
+| `1010` | `SNEQ` / `SEQ` | `0` ‖ `Rn`(3) ‖ number(8): `SNEQ`. `1` ‖ `Rn`(3) ‖ `Rm`(3) ‖ `N` ‖ 0(4): `N` = 0 `SEQ`, 1 `SNEQ` |
+| `1011`–`1101` | reserved (no-op) | ignored |
 | `1110` | `ST` | `Rs`(3) ‖ `Rm`(3) ‖ 0 |
 | `1111` | `CH` | `a`(3) ‖ `b`(3) ‖ `c`(3) ‖ `fn`(3). fn: 000 `CFGA`, 001 `CFGB`, 010 `PUSH`, 011 `CTL Rp,Rs,Rd` (Rs[6] = 1 loads the host link settings from Rd), 100 `WAIT`, 101 `RCV`, 110 reserved (no-op, was `HLNK`), 111 reserved (no-op). See [channels.md](channels.md) section 4. Channel units are 1..16 bits. `CFGB` Rp[4] = 1 turns on the clock hold. `PUSH` and `RCV` byte 2 and 3 carry no data (`RCV` reads 0), `JC` indices 16..22 read 0. Status: built. |
 
 ## Register file
 
-Eight architectural registers, `R0`–`R7`, each 8 bits. The file is **3R1W**: combinational reads on ports **P** (descriptor), **S** (shifter / `DJNZ`), **D** (duration); one clocked write.
+Eight architectural registers, `R0`–`R7`, each 8 bits. The file is **3R1W**: combinational reads on ports **P** (descriptor), **S** (shifter / `DJNZ`), **D** (duration); one clocked write. A reset sets all registers to 0.
 
 A timed op (`PSET` / `OUT` / `REL`) issues in **one cycle** and needs those three values at once. That is why there are three read ports, not one. Serializing the reads would add issue clocks and break 5-clock FS bits.
 
@@ -91,13 +93,13 @@ Driving a `uio` pin turns `uio_oe` on. `REL` turns it off (`uo` is driven 0).
 
 imem is 1-port SRAM. It reads in one clock: the address on `pc` in clock `c` gives the word on `instr` in clock `c+1`. `issue` sends `issue_addr` into that SRAM. `asked` is `issue` delayed two flops and gates execution. The op that executes is the word of the **latest** issued address (`asked_addr`), not the address of the issue that set `asked`. So after a re-issue, a target can execute one clock after its own issue. This is why `Rd=2` costs less than `Rd=1` in the table below. `pc` is **the address being issued**, not the op that is executing. `shown` holds the last `pc` when `issue` is 0.
 
-**Streaming.** Because `asked` comes from the issue two clocks back but the word comes from the latest address, two issues in flight give one op per clock, with no branch penalty. Keep (each issues in its own clock): `JL` taken or not, `LDI`, `DJNZ`, `ST`, `IN` with `Rd=1`, `PSET` / `OUT` / `REL` with `Rd=1`, `IN` mode `1x` (no-op), and a timed op with `Rd=2` followed by a non-timed op. Start: a timed op with `Rd=2` (`IN` or `PSET`) followed by non-timed ops; tested after `LDI`, after `PSET Rd=1`, and deferred after `PSET Rd=3`. A timed op with `Rd=3` that runs **outside** a stream also starts it (tested with no stream before, and after a stream that an `Rd=3` op stopped). `Rd` 1, 4, 5 and 6 outside a stream do not start it. Stop: `INW` (no issue while it waits), `LD`, `HALT`, a timed op with `Rd=2` followed by a timed op (deferred at `hold==1`), any timed op with `Rd≥3` inside the stream (measured `Rd` 3, 4, 6). The stream does not come back after the stop: the ops after one `Rd≥3` hold run at one op per 2 clocks until the next start op. Without the start op, a run of non-timed ops is one op per 2 clocks. This depends on the 1-clock imem read. `test_fetch_stream` checks each case. The cost tables below are **not streaming** (no start op before the timed op). With the stream running into the timed op (`test_issue_timing_streamed`): one non-timed op after `Rd` costs `Rd=1` +1, `Rd=2` 0, `Rd=3` +1, `Rd=4` +2, `Rd≥5` 0; `LD` then the next op costs `Rd`+3 for `Rd=1`, `Rd`+2 for `Rd≥2`. The 0 for `Rd≥5` is not for ops that are not prefetched (`LD`, `ST`, `JC`, `RCV`): they cost more there.
+**Streaming.** Because `asked` comes from the issue two clocks back but the word comes from the latest address, two issues in flight give one op per clock, with no branch penalty. Keep (each issues in its own clock): `JL` taken or not, `LDI`, `DJNZ`, `ST`, `IN` with `Rd=1`, `PSET` / `OUT` / `REL` with `Rd=1`, `IN` mode `1x` (no-op), and a timed op with `Rd=2` followed by a non-timed op. `JC`, `SEQ` and `SNEQ` also keep the stream, but take 2 clocks. Start: a timed op with `Rd=2` (`IN` or `PSET`) followed by non-timed ops; tested after `LDI`, after `PSET Rd=1`, and deferred after `PSET Rd=3`. A timed op with `Rd=3` that runs **outside** a stream also starts it (tested with no stream before, and after a stream that an `Rd=3` op stopped). `Rd` 1, 4, 5 and 6 outside a stream do not start it. Stop: `INW` (no issue while it waits), `LD`, `HALT`, a timed op with `Rd=2` followed by a timed op (deferred at `hold==1`), any timed op with `Rd≥3` inside the stream (measured `Rd` 3, 4, 6). The stream does not come back after the stop: the ops after one `Rd≥3` hold run at one op per 2 clocks until the next start op. Without the start op, a run of non-timed ops is one op per 2 clocks. This depends on the 1-clock imem read. `test_fetch_stream` checks each case. The cost tables below are **not streaming** (no start op before the timed op). With the stream running into the timed op (`test_issue_timing_streamed`): one non-timed op after `Rd` costs `Rd=1` +1, `Rd=2` 0, `Rd=3` +1, `Rd=4` +2, `Rd≥5` 0; `LD` then the next op costs `Rd`+3 for `Rd=1`, `Rd`+2 for `Rd≥2`. The 0 for `Rd≥5` is not for ops that are not prefetched (`LD`, `ST`, `JC`, `SEQ`, `SNEQ`, `RCV`): they cost more there.
 
 A timed op (`PSET` / `OUT` / `REL`) issues the next sequential address on its start clock, then keeps issuing that same address every leftover clock until the word arrives and is buffered (`!buf_v`). Two consecutive `issue`s of the same address → `asked` **high for two clocks** and `instr` repeats. Once `buf_v` is set, leftover clocks do not re-issue.
 
-At `hold==2`, a buffered non-pin op (`DJNZ` / `LDI` / `JL` …) issues its **target** (or `addr+1`) so the next timed op is already in flight. At `hold==1` that op commits (RF write). The prefetch is skipped when `asked` is high at `hold==2`: the word is buffered instead. Cost of one non-timed op between two timed ops, in clocks after `Rd`, not streaming (streamed: see Streaming above; measured, approved by the owner 2026-12-27): `Rd=1` +3, `Rd=2` +1, `Rd=3` 0, `Rd=4` +1, `Rd=5` +2, `Rd≥6` 0. The 0 for `Rd≥6` is not for ops that are not prefetched (`LD`, `ST`, `JC`, `RCV`): they cost more there. Two non-timed ops cannot both hide in one hold. Execute of a timed op is `do_start` (or `do_defer` at `hold==1` if the next op is also timed).
+At `hold==2`, a buffered non-pin op (`DJNZ` / `LDI` / `JL` …) issues its **target** (or `addr+1`) so the next timed op is already in flight. At `hold==1` that op commits (RF write). The prefetch is skipped when `asked` is high at `hold==2`: the word is buffered instead. Cost of one non-timed op between two timed ops, in clocks after `Rd`, not streaming (streamed: see Streaming above; measured, approved by the owner 2026-12-27): `Rd=1` +3, `Rd=2` +1, `Rd=3` 0, `Rd=4` +1, `Rd=5` +2, `Rd≥6` 0. The 0 for `Rd≥6` is not for ops that are not prefetched (`LD`, `ST`, `JC`, `SEQ`, `SNEQ`, `RCV`): they cost more there. Two non-timed ops cannot both hide in one hold. Execute of a timed op is `do_start` (or `do_defer` at `hold==1` if the next op is also timed).
 
-The memory is two 256x16 SRAMs. Both read in every clock; a flop picks the word of the right half in the next clock.
+The memory is two 256x16 SRAMs. Both read in every clock; a flop picks the right word in the next clock. The program does not see the two SRAMs.
 
 `next_addr` is written by execute: `op_addr+1`, or the `DJNZ`/`JL`/`JMP` target. That is what advances `pc`.
 
@@ -156,12 +158,12 @@ NRZI and stuffing are compiler work (bytes in dmem are line levels). Manchester 
 
 ```
 15    12 11 10     8 7          0
-| 0011  | 0 |  Rn  |   target  |
+| 0011  | t8|  Rn  |  t7..t0   |
 ```
 
 `Rn ← Rn - 1`. If not 0, jump to `target`.
 
-**Target of `DJNZ`, `JL` and `JC`.** 8 bits: the place in the half (0 to 255). The jump stays in the half that holds the jump itself. If a label is in the other half, the assembler sends the jump to a `JMP` that it adds at the end of the half, and prints a note. That jump costs one `JMP` more when it is taken, and nothing when it is not taken. If the lower half needed such a `JMP`, code that runs on from the lower to the upper half also costs one `JMP`. A number instead of a label is always the place in the same half. Programs of up to 256 words do not change. The limit of 512 words includes the added `JMP`s: if they do not fit, the assembler gives an error.
+**Targets.** `DJNZ`, `JL`, `JC` and `JMP` have a 9-bit target: any of the 512 words. Where the jump or its target is does not change the clocks. In the assembler a target is a label or a number (0 to 511). The assembler makes one word of each line and adds nothing. It gives an error for more than 512 words, a jump to a label behind the last word, and a name (label or `.equ`) used twice.
 
 ## HALT — `0100`
 
@@ -174,7 +176,7 @@ Stops new issue. An in-progress hold finishes. Pins stay. `running` stays set. B
 | 0100  | 1 |  0  |  target   |
 ```
 
-Jump to `target`, any of the 512 words. Always taken. Changes no register, no pin and no flag. Bits 10:9 are reserved: write 0. It takes the same clocks as a taken `DJNZ` in the same place and hides in a hold like it.
+Jump to `target`, any of the 512 words. Always taken. Changes no register, no pin, no flag and no stream. Bits 10:9 are reserved: write 0. It takes the same clocks as a taken `DJNZ` in the same place and hides in a hold like it.
 
 ## REL — `0101`
 
@@ -188,8 +190,8 @@ Release every distinct pin in `Rp`. Wait `Rd` clocks.
 ## JL — `0110`
 
 ```
-15    12 11  9 8 7          0
-| 0110  |  Rp |0|   target   |
+15    12 11  9 8            0
+| 0110  |  Rp |    target   |
 ```
 
 If `pin1` of `Rp` reads 0 on `uio`, jump; else fall through. `uo_out` reads as 1. Sample is **two flops** behind the pad.
@@ -250,18 +252,34 @@ Listen on `pin1` of `Rp`. Never drives, never sets `oe`. Shift `Rs ← {bit, Rs[
 
 UART RX: `INW` on the start edge with `Rd = bit`, then eight `IN …, bit` (`asm/examples/uart_rx_echo.asm`). Manchester RX: `INW` with `Rd` ≈ ¾ bit, looped. Each mid-bit edge re-locks, so sender clock error does not accumulate (`asm/examples/eth_10t_rx_echo.asm`).
 
-## Reserved opcodes — `1001`–`1101`
+## SEQ, SNEQ — `1010`
 
-No-op: next word. They were the RX Stage 1 ops (`CAP`, `SMP`, `HCFG`/`HRDY`, `LDH`, `ODO`), the receive FIFO and the pin host read. Channels and the push host link replace them ([channels.md](channels.md)). The assembler has no mnemonic for them.
+```
+15    12 11 10     8 7          0
+| 1010  | 0 |  Rn  |   number   |    SNEQ Rn, number
 
-## No unused opcode
+15    12 11 10     8 7    5  4  3      0
+| 1010  | 1 |  Rn  |  Rm  | N |   0    |    N = 0: SEQ Rn, Rm    N = 1: SNEQ Rn, Rm
+```
 
-`1110` was the last one, now `ST`. `CH` fn 110 and 111 are also reserved no-ops. `1111` is `CH` and `JL` bit 8 is `JC` ([channels.md](channels.md)). `1001`–`1101` are reserved no-ops too; the `EXT` draft in [future.md](future.md) is superseded. Do not spend it for foresight. `JL` stays until a listing proves it is not enough.
+`SEQ`: skip the next word if the two are equal, else run it. `SNEQ`: skip it if they are not equal. The number is 0 to 255. Bits 3:0 of the register form are reserved: write 0.
+
+- Changes no register, no pin, no flag and no stream.
+- Waits for a register that is still being written (Interlock).
+- Takes the clocks of `JC`, the same for skip and no skip, and is not prefetched: 1 clock more than `JL` ([channels.md](channels.md) section 4, JC timing).
+- `SEQ` with a number does not exist. The assembler gives an error. Use `SNEQ`, or put the number in a register.
+- One word is skipped. To pass more, put a `JMP` there. "If R4 is 5, go to x": `SNEQ R4, 5`, then `JMP x`.
+
+## Reserved opcodes — `1011`–`1101`
+
+No-op: next word. `1001`–`1101` were the RX Stage 1 ops (`CAP`, `SMP`, `HCFG`/`HRDY`, `LDH`, `ODO`), the receive FIFO and the pin host read. Channels and the push host link replace them ([channels.md](channels.md)). The assembler has no mnemonic for them.
+
+`CH` fn 110 and 111 are also reserved no-ops. The `EXT` draft in [future.md](future.md) is superseded. Do not spend a reserved opcode for foresight.
 
 ## Scope notes
 
 - **FS TX** is in scope (5 clocks/bit). **FS RX is a limitation** (not software-sampled).
-- No PID comparator, no protocol-select pin, no ALU. A PID check is a program of `JL`s.
+- No PID comparator, no protocol-select pin, no ALU. A PID check is a program (`SNEQ` compares a whole byte).
 - No `OUTD`. Two pins live in the descriptor nibbles. `PSET` has `L1`/`L2`.
 - No circular imem. Payload is dmem (`256x8`), 8-bit address in an `Rn`.
 - `OUT[1:0]` stay 0. RX is its own opcode (`IN`), not an `OUT` overload.

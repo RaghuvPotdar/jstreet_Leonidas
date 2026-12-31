@@ -46,7 +46,7 @@ Superseded by RX Stage 1 in [isa.md](isa.md): `CAP`/`SMP` fill one receive byte,
 
 TX already owns dmem (`LD` / `OUTM`). A 1-port cannot store incoming bytes and fetch payload at the same time. **Third SRAM**, same `256x8` IHP macro. After 8 bits, dest is written there (`rptr++` on the fill side).
 
-**`EXT`** is a new opcode (likely `1001`), **same shape as `OUT`**: descriptor in a register (one or two pins the listing is not using), `Rd` is the dump baud, source is RX SRAM not `Rs` / dmem. Width 1 or 2. Hold/leftover is the same machine — hide `LDI`/`DJNZ` **under** `EXT`. One pin → 8 issues/byte. Two pins → 4.
+**`EXT`** is a new opcode, **same shape as `OUT`**: descriptor in a register (one or two pins the listing is not using), `Rd` is the dump baud, source is RX SRAM not `Rs` / dmem. Width 1 or 2. Hold/leftover is the same machine — hide `LDI`/`DJNZ` **under** `EXT`. One pin → 8 issues/byte. Two pins → 4.
 
 The host watches those pins for `Rd` clocks. No extra `uio` frame strobe. `Rd` is the window.
 

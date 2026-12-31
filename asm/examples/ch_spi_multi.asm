@@ -7,14 +7,16 @@
 # ch3: TX MOSI. ch4: TX SCK, one 16-bit unit per byte, B clocks per half period.
 # ch0 to ch3 follow the SCK loopback. No gates: a channel can look at one CS only.
 # The data memory says what to send:
-#   number of frames
-#   each frame: CS pin (0x44, 0x55, 0x66), start mask (0x08 + the MISO channel: 0x09, 0x0A, 0x0C),
-#               number of parts
-#               Broadcast, send only: two CS pins (0x54 = uo4 + uo5), start mask 0x08, no MISO channel;
-#               the devices must not drive MISO.
+#   each frame: two CS bytes: the pins to pull low, one or two in each byte (0x44 = uo4, 0x54 = uo4 + uo5).
+#               One device: the same byte twice (0x44, 0x44, or 0x55, or 0x66).
+#               start mask (0x08 + the MISO channel: 0x09, 0x0A, 0x0C), number of parts (1 or more)
+#               Broadcast, send only: all CS pins (0x54, 0x66 = uo4 to uo6), start mask 0x08, no MISO
+#               channel; the devices must not drive MISO.
 #   each part:  index of "store not empty" of the MISO channel (0x1A, 0x3A, 0x5A); broadcast: 0x10
 #               (always reads 0: no wait for the host),
 #               number of bytes n (1..32), n MOSI bytes
+#   0 at the end of the list. Write it at every load: a reset does not clear the data memory, and without
+#   the 0 the program goes on with the bytes behind the list. 0 parts or 0 bytes mean 256.
 # The bytes are loaded before CS goes low. A frame over 32 bytes is sent in parts: SCK pauses at
 # its idle level and CS stays low while the next part is loaded.
 # Before each part the program waits until the host has taken all bytes of this device, so the
@@ -22,6 +24,8 @@
 # The bytes are queued with ch3 and ch4 stopped: a PUSH next to a running queue can be lost
 # (section 2.1). The start of ch3 puts bit 0 on MOSI. While they are stopped the core holds SCK
 # at its idle level and MOSI low.
+# The two CS bytes act one after the other: LEAD counts from the last CS that goes low, LAG to the first
+# that goes high, GAP from the last that goes high.
 # From the data sheets of the devices, in clocks: LEAD = CS low before the first SCK edge,
 # LAG = CS low after the last SCK edge (never less than half an SCK period), GAP = CS high between
 # frames.
@@ -69,9 +73,11 @@
     LDI  R3, 0x08        # link on, R = 4, W = 256
     CTL  R1, R2, R3      # R2 = 0x40: link load
     LDI  R7, 0
-    LD   R0, [R7]        # number of frames
 frame:
-    LD   R5, [R7]        # CS pin
+    LD   R5, [R7]        # first CS byte
+    SNEQ R5, 0
+    JMP  done            # 0: end of the list
+    LD   R0, [R7]        # second CS byte
     LD   R1, [R7]        # start mask
     LD   R2, [R7]        # number of parts
 part:
@@ -92,7 +98,8 @@ byte:
     LDI  R6, 1
     CTL  R1, R6          # start MOSI (bit 0) and the MISO channel of this device
     LDI  R4, LEAD
-    PSET R5, 0, R4       # CS low (from the second part on it is low already)
+    PSET R5, 0, R6       # CS low (from the second part on it is low already)
+    PSET R0, 0, R4
     LDI  R3, 0x10
     CTL  R3, R6          # start SCK
     LDI  R4, 0x09        # type E on ch4: all SCK units sent
@@ -103,7 +110,9 @@ byte:
     CTL  R3, R6          # stop SCK
     CTL  R1, R6          # stop MOSI and MISO, received bytes stay in the store
     DJNZ R2, part
-    LDI  R6, GAP
     PSET R5, 1, R6       # CS high
-    DJNZ R0, frame
+    LDI  R6, GAP
+    PSET R0, 1, R6
+    JMP  frame
+done:
     HALT

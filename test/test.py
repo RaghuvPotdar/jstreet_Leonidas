@@ -896,9 +896,9 @@ async def test_strobe_skew_goes_to_dmem(dut):
         assert int(mem.sram.mem[0].value) == 0x77
 
 
-# --- 512-word program memory and JMP. From docs/isa.md (first section, DJNZ targets, HALT, JMP) and
-# docs/info.md (loading). Pads only. Two images are compared clock by clock, or the pins say which
-# words ran. Unused words are HALT: a jump to the wrong half stops before the end marker (pin 7 low).
+# --- 512-word program memory, jumps, SEQ / SNEQ and the end of the memory. From docs/isa.md (first section,
+# Targets, HALT, JMP, SEQ) and docs/info.md (loading). Pads only. Two images are compared clock by clock, or
+# the pins say which words ran. Unused words are HALT: a wrong jump stops before the end marker (pin 7 low).
 
 DONE = ["LDI R6, 0x77", "PSET R6, 0, R5", "HALT"]
 
@@ -916,9 +916,16 @@ def asm(*ops):
     return assemble("\n".join(ops))
 
 
-async def run_words(dut, words, clocks=8000, on_low=None):
-    """Load and start; (uo, uio, oe) of every clock until 20 clocks after pin 7 goes low.
-    on_low = (pin, uio_in): drive uio_in once this pin is low."""
+def asm_at(base, *ops):
+    """The words of ops, with its labels for address `base`."""
+    return assemble("\n".join(["HALT"] * base + list(ops)))[base:]
+
+
+START = ["LDI R5, 4", "LDI R6, 0x44", "PSET R6, 0, R5", "PSET R6, 1, R5"]    # pin 4 pulses: a second start shows
+
+
+async def run_words(dut, words, clocks=8000, end=True):
+    """Load and start; (uo, uio, oe) of every clock until 20 clocks after pin 7 goes low (end=False: of all `clocks`)."""
     await reset_dut(dut)
     await load_dmem(dut, [(37 * i + 11) & 0xFF for i in range(32)])
     await load_program(dut, words)
@@ -928,14 +935,14 @@ async def run_words(dut, words, clocks=8000, on_low=None):
         assert dut.uo_out.value.is_resolvable, "X on a pin"
         uo = int(dut.uo_out.value)
         trace.append((uo, str(dut.uio_out.value), str(dut.uio_oe.value)))
-        if on_low and not uo >> on_low[0] & 1:
-            dut.uio_in.value = on_low[1]
-        if left is None and not uo & 0x80:
+        if end and left is None and not uo & 0x80:
             left = 20
         if left is not None:
             if left == 0:
                 return trace
             left -= 1
+    if not end:
+        return trace
     raise AssertionError(f"the end marker did not come in {clocks} clocks")
 
 
@@ -980,14 +987,33 @@ def random_code(rnd, n, jumps=True):
 
 
 @cocotb.test(timeout_time=3000, timeout_unit="sec")
-async def test_upper_half_same_timing(dut):
-    """The same words at 10 and at 266: the same pins in every clock. JL, JC and DJNZ stay in their half."""
-    for seed in range(2 if GL else 40):
+async def test_same_timing_anywhere(dut):
+    """The same code at 10, at 266, across 255/256 and at the end of the memory: the same pins in every clock.
+    DJNZ, JL and JC jump up to the next label and DJNZ loops, so with the code across the border they cross it."""
+    for seed in range(2 if GL else 24):
         rnd = random.Random(seed)
-        code = asm("JMP b", *["HALT"] * 9, "b:", *random_code(rnd, rnd.randint(8, 22)))[10:]
-        low = await run_words(dut, image({0: asm("JMP 10"), 10: code}, 512))
-        high = await run_words(dut, image({0: asm("JMP 266"), 266: code}))
-        same(low, high, f"seed {seed}")
+        code = random_code(rnd, rnd.randint(8, 22))
+        n = len(asm_at(0, *code))
+        low = await run_words(dut, image({0: asm("JMP 10"), 10: asm_at(10, *code)}, 512))
+        for base in (256 - rnd.randint(1, n - 1),) if GL else (266, 512 - n, 256 - n // 2, 256 - rnd.randint(1, n - 1)):
+            got = await run_words(dut, image({0: asm(f"JMP {base}"), base: asm_at(base, *code)}, 512))
+            same(low, got, f"seed {seed}, at {base}")
+
+
+@cocotb.test(timeout_time=3000, timeout_unit="sec")
+async def test_loop_over_the_border(dut):
+    """A timed loop with one hidden op in each bit, at each place across 255/256: no bit gets longer or shorter.
+    Loops with DJNZ, JL and JC (31: always jumps; a DJNZ ends these)."""
+    for back in ("DJNZ R7, loop",), ("DJNZ R7, more", "HALT", "more:", "JL R3, loop"), ("DJNZ R7, more", "HALT", "more:", "JC R4, loop"):
+        code = ["LDI R5, 6", "LDI R6, 0x33", "LDI R7, 9", "LDI R3, 0xBB", "LDI R4, 31", "LDI R0, 0x5A", "loop:",
+                "PSET R6, 0, R5", "LDI R1, 1", "OUT R6, R0, R5", "LDI R1, 2", "PSET R6, 1, R5", *back]
+        n = len(asm_at(0, *code))
+        low = await run_words(dut, image({0: asm("JMP 10"), 10: asm_at(10, *code)}, 512), 600, end=False)
+        assert len(pin_falls(low)) >= 9, "fixture: the loop did not run"
+        for before in (7, n - 1) if GL else range(1, n):
+            base = 256 - before
+            got = await run_words(dut, image({0: asm(f"JMP {base}"), base: asm_at(base, *code)}, 512), 600, end=False)
+            same(low, got, f"{back[-1]}, {before} words before 256")
 
 
 @cocotb.test(timeout_time=3000, timeout_unit="sec")
@@ -1004,7 +1030,7 @@ async def test_run_255_to_256(dut):
 @cocotb.test(timeout_time=3000, timeout_unit="sec")
 async def test_jmp_like_taken_djnz(dut):
     """JMP takes the clocks of a taken DJNZ in the same place: after every hold length, bare, in a
-    stream, after LD, ST, RCV, WAIT. Also when it goes to the other half, in both directions."""
+    stream, after LD, ST, RCV, WAIT. Also when it goes far (256 words), in both directions."""
     segments = [[f"LDI R5, {d}", "PSET R6, 0, R5"] + x for d in range(1, 10) for x in ([], ["LDI R0, 5"])]
     segments += [[f"LDI R5, {d}", "PSET R6, 0, R5", op] for d in (1, 2, 3, 6) for op in
                  ("LD R0, [R1]", "ST [R1], R0", "RCV R0, 0, 0", "WAIT R2, R2, R3")]
@@ -1022,7 +1048,7 @@ async def test_jmp_like_taken_djnz(dut):
             for k in rnd.sample(range(len(half)), len(half)):
                 place[k], at = at, at + len(half[k]) + 2
             place[len(half)] = at
-            assert at + len(DONE) <= 256, "fixture: too long for one half"
+            assert at + len(DONE) <= 256, "fixture: too long for 256 words"
 
             def build(jump, up):
                 """jump: JMP or DJNZ. up(k): part k is in the upper half."""
@@ -1034,7 +1060,7 @@ async def test_jmp_like_taken_djnz(dut):
 
             want = await run_words(dut, build("DJNZ", lambda k: 0))
             for what, up in (("lower half", lambda k: 0), ("upper half", lambda k: 1),
-                             ("other half each time", lambda k: k % 2)):
+                             ("256 words away each time", lambda k: k % 2)):
                 same(want, await run_words(dut, build("JMP", up)), f"seed {seed}, JMP, {what}")
 
 
@@ -1054,41 +1080,171 @@ async def test_jmp_changes_no_register(dut):
     assert {t[0] | 0x88 for t in trace} == {0xFF} and len({t[1:] for t in trace}) == 1, "another pin changed"
 
 
+@cocotb.test(timeout_time=3000, timeout_unit="sec")
+async def test_jmp_in_outm_stream(dut):
+    """JMP changes no stream: in the middle of an OUTM stream with refills it is a taken DJNZ, clock by clock."""
+    for d in (4, 9) if GL else (4, 5, 6, 9):
+        for cut in (7, 8, 17) if GL else range(1, 24):
+            def img(jump, to):
+                head = asm(f"LDI R5, {d}", "LDI R6, 0x33", "LDI R7, 0", "LDI R1, 3", "PSET R6, 1, R5",
+                           "LD R0, [R1]", *["OUTM R6, R0, R5"] * cut, f"{jump} {to}")
+                return image({0: head, to: asm(*["OUTM R6, R0, R5"] * (24 - cut), *["OUT R6, R1, R5"] * 3, *DONE)}, 512)
+            ref = await run_words(dut, img("DJNZ R7,", 100))
+            for to in (100, 356):
+                same(ref, await run_words(dut, img("JMP", to)), f"hold {d}, after {cut} bits, to {to}")
+
+
 @cocotb.test()
-async def test_run_511_to_0(dut):
-    """After word 511 comes word 0. On the second pass pin 12 is high and the start code goes on at 2."""
-    trace = await run_words(dut, image({
-        0: asm("LDI R4, 0xCC", "JL R4, 10", *DONE),
-        10: asm("LDI R5, 40", "LDI R6, 0x11", "LDI R3, 0x22", "JMP 510"),
-        510: asm("PSET R6, 0, R5", "PSET R3, 0, R5")}), on_low=(1, 0x10))
-    assert pin_falls(trace) == [1, 2, 7], pin_falls(trace)
+async def test_halt_other_bits(dut):
+    """HALT ignores its bits 10:0 (bit 11 = 0): the core stops, nothing behind it and no target runs."""
+    pulse = asm("LDI R6, 0x22", "PSET R6, 0, R5", *DONE)
+    for word in (0x4000, 0x4001, 0x4064, 0x4100, 0x4200, 0x4400, 0x4600, 0x47FF):
+        head = asm(*START, "LDI R6, 0x11", "PSET R6, 0, R5", "LDI R6, 0x22") + [word]
+        img = image({0: head + pulse, 100: pulse, 256: pulse, 356: pulse, 511: asm("PSET R6, 0, R5")}, 512)
+        got = pin_falls(await run_words(dut, img, 150, end=False))
+        assert got == [4, 1], f"HALT {word:#06x}: pins {got}"
+
+
+@cocotb.test(timeout_time=3000, timeout_unit="sec")
+async def test_halt_after_511(dut):
+    """After word 511 the core halts, exactly as if a HALT stood there: the same pins as the same code with a HALT behind
+    it at 300. The hold of the last op finishes, the pins stay, a channel goes on sending, word 0 does not run again."""
+    last = ["PSET R6, 0, R5", "OUT R6, R0, R5", "OUTM R6, R0, R5", "REL R6, R5", "IN R6, R0, R5", "LDI R0, 5", "LD R0, [R1]",
+            "ST [R1], R0", "RCV R2, 0, 0", "WAIT R1, R1, R3", "PUSH 4, R0, 0, 1", "DJNZ R4, 5", "JL R1, 5", "JC R7, 5",
+            "SEQ R0, R1", "SEQ R0, R0", "SNEQ R0, 0x5A", "SNEQ R0, 1"]
+    # ch4 sends 3 units of 16 bits on uio3 by itself, 32 clocks per bit: longer than the program.
+    head = ["LDI R1, 0x0B", "LDI R2, 0x80", "LDI R3, 32", "CFGA R1, R2, R3", "LDI R1, 0x0F", "LDI R2, 0x81", "LDI R3, 0",
+            "CFGB R1, R2, R3", "LDI R0, 0x55", *["PUSH 4, R0, 0, 0", "PUSH 4, R0, 1, 1"] * 3, "LDI R1, 0x10", "LDI R2, 1",
+            "CTL R1, R2, R3", "LDI R1, 0", "LDI R3, 0x40", "WAIT R1, R1, R3", "LDI R0, 0x5A", "LDI R4, 1", "LDI R7, 30",
+            "LDI R6, 0x33"]
+    for op in ("PSET R6, 0, R5", "OUTM R6, R0, R5", "RCV R2, 0, 0", "SEQ R0, R0") if GL else last:
+        for d in (1, 6) if GL else (1, 2, 3, 4, 6, 9):
+            for before in ([], ["PSET R6, 1, R5"], ["LDI R2, 1"] * 3):
+                code = [*head, f"LDI R5, {d}", "PSET R6, 1, R5", *before, op]
+                n = len(code)
+                # Word 0 again would give a second fall of pin 1.
+                img = lambda at: image({0: asm("LDI R5, 4", "LDI R6, 0x11", "PSET R6, 0, R5", "PSET R6, 1, R5", f"JMP {at}"),
+                                        at: asm(*code)}, 512)
+                want = await run_words(dut, img(300), 900, end=False)
+                got = await run_words(dut, img(512 - n), 900, end=False)
+                same(want, got, f"{op}, hold {d}, {before[:1]}")
+                assert pin_falls(got).count(1) == 1, f"{op}: word 0 ran again"
+                assert len({t[1] for t in got[800:]}) > 1, "the channel stopped"
 
 
 @cocotb.test(timeout_time=3000, timeout_unit="sec")
 async def test_jumps_at_the_border(dut):
-    """DJNZ, JL and JC in words 255, 256 and 511. Taken: word 100 of the half that holds the jump. Not
-    taken: the next word, over the border too. With no hold before it and after holds."""
-    ops = {("DJNZ", 1): ("LDI R7, 2", "DJNZ R7, 100"), ("DJNZ", 0): ("LDI R7, 1", "DJNZ R7, 100"),
-           ("JL", 1): ("LDI R7, 0xBB", "JL R7, 100"), ("JL", 0): ("LDI R7, 0x00", "JL R7, 100"),
+    """DJNZ, JL and JC in words 255, 256 and 511, to 100 and 356. Taken: the target. Not taken: the next word,
+    and after 511 the core halts. With no hold before it and after holds."""
+    ops = {("DJNZ", 1): ("LDI R7, 2", "DJNZ R7,"), ("DJNZ", 0): ("LDI R7, 1", "DJNZ R7,"),
+           ("JL", 1): ("LDI R7, 0xBB", "JL R7,"), ("JL", 0): ("LDI R7, 0x00", "JL R7,"),
            # 31: always jumps. 30: the WAIT below ended by its timeout, reads 1.
-           ("JC", 1): ("LDI R7, 31", "JC R7, 100"), ("JC", 0): ("LDI R7, 30", "JC R7, 100")}
+           ("JC", 1): ("LDI R7, 31", "JC R7,"), ("JC", 0): ("LDI R7, 30", "JC R7,")}
     land = lambda pin: asm(f"LDI R6, {pin * 0x11}", "PSET R6, 0, R5", *DONE)
     for (name, taken), (load, op) in ops.items():
-        for at in (255, 256, 511):
-            wrap = at == 511 and not taken                     # goes on at word 0: a second pass, pin 12 high
+        for at, to in ((255, 100), (255, 356), (256, 100), (256, 356), (511, 100), (511, 356)):
             for d in (0, 6) if GL else (0, 1, 2, 3, 4, 5, 6, 9):
                 hold = asm("PSET R4, 0, R3") if d else []
-                mark = ["LDI R6, 0x44", "PSET R6, 0, R5"] if wrap else []
-                parts = {10 * wrap: asm("LDI R5, 4", *mark, "LDI R4, 0x00", f"LDI R3, {d}", "LDI R0, 0", "LDI R1, 0x40",
+                parts = {0: asm(*START, "LDI R4, 0x00", f"LDI R3, {d}", "LDI R0, 0", "LDI R1, 0x40",
                                 "WAIT R0, R0, R1", load, f"JMP {at - len(hold)}"),
-                         at - len(hold): hold + asm(op), 100: land(1), 356: land(2)}
+                         at - len(hold): hold + asm(f"{op} {to}"), 100: land(1), 356: land(2)}
                 if at < 511:
                     parts[at + 1] = land(3)
-                if wrap:
-                    parts[0] = asm("LDI R4, 0xCC", "JL R4, 10") + land(3)
-                want = [4] * wrap + [0] * bool(d) + [(1 if at < 256 else 2) if taken else 3, 7]
-                got = pin_falls(await run_words(dut, image(parts), on_low=(4, 0x10) if wrap else None))
-                assert got == want, f"{name} taken={taken} at {at}, hold {d}: pins {got}, want {want}"
+                halts = at == 511 and not taken
+                want = [4] + [0] * bool(d) + ([] if halts else [(1 if to == 100 else 2) if taken else 3, 7])
+                got = pin_falls(await run_words(dut, image(parts, 512), 600 if halts else 8000, end=not halts))
+                assert got == want, f"{name} taken={taken} at {at} to {to}, hold {d}: pins {got}, want {want}"
+
+
+@cocotb.test(timeout_time=3000, timeout_unit="sec")
+async def test_seq_values(dut):
+    """SEQ skips the next word if the two are equal, SNEQ if they are not. Every pair of registers, SNEQ also with the
+    number, equal and one bit different (each of the 8 bits). The reserved bits 3:0 of the register form do nothing."""
+    rnd = random.Random(1)
+    pairs = [(n, m, k) for n in range(8) for m in range(8) for k in (None, (n + m) % 8)]
+    for n, m, k in pairs[::17] if GL else pairs:
+        a = rnd.randrange(256)
+        b = a if k is None or n == m else a ^ 1 << k
+        pin, dur = [r for r in range(8) if r not in (n, m)][:2]
+        load = [f"LDI R{pin}, 0x11", f"LDI R{dur}, 4", f"LDI R{n}, {a}", f"LDI R{m}, {b}"]
+        # Skipped: only pin 2 goes low. Not skipped: pin 1.
+        out = ["JMP no", f"LDI R{pin}, 0x22", "no:", f"PSET R{pin}, 0, R{dur}", f"LDI R{pin}, 0x77", f"PSET R{pin}, 0, R{dur}", "HALT"]
+        for op, skip in ((f"SEQ R{n}, R{m}", a == b), (f"SNEQ R{n}, R{m}", a != b), (f"SNEQ R{n}, {b}", a != b)):
+            words = asm(*load, op, *out)
+            if not op.endswith(f" {b}"):
+                words[4] |= rnd.randrange(16)
+            got = pin_falls(await run_words(dut, words))
+            assert got == [2 if skip else 1, 7], f"{op}, {a:#x} and {b:#x}: pins {got}"
+
+
+@cocotb.test(timeout_time=3000, timeout_unit="sec")
+async def test_seq_like_jc(dut):
+    """SEQ and SNEQ take the clocks of a JC in the same place, skip or no skip: after every timed op and hold length, bare, in a stream,
+    after LD, ST, RCV. They change no register, no pin, not the timeout flag of WAIT and not a running OUTM stream."""
+    segments = [[f"LDI R5, {d}", op] for d in range(1, 10) for op in
+                ("PSET R6, 0, R5", "OUT R6, R0, R5", "OUTM R6, R0, R5", "REL R6, R5", "IN R6, R2, R5")]
+    segments += [["LD R3, [R1]"], ["ST [R1], R0"], ["RCV R2, 0, 0"], [], ["LDI R2, 3"],
+                 ["LDI R5, 6", "LD R0, [R1]", *["OUTM R6, R0, R5"] * 5]]
+    for seed in range(1 if GL else 12):
+        rnd = random.Random(seed)
+        plan = [(s, ["LDI R3, 1"] * rnd.randrange(3), rnd.randrange(2), rnd.randrange(3)) for s in rnd.sample(segments, len(segments) // 2)]
+
+        def build(seq):
+            code = ["LDI R0, 0", "LDI R1, 0x40", "WAIT R0, R0, R1", "LDI R0, 0x5A", "LDI R1, 0", "LDI R4, 3", "LDI R6, 0x33"]
+            for i, (before, gap, skip, form) in enumerate(plan):
+                # R7: 31 = JC always jumps, 30 = JC reads 1 (the WAIT ended by its timeout) and goes on.
+                same_op = [("SEQ R7, R7", "SNEQ R7, 30"), ("SNEQ R7, 200", "SNEQ R7, R7"), ("SNEQ R7, R4", "SEQ R7, R4")][form][not skip]
+                code += [f"LDI R7, {31 if skip else 30}", *before, *gap, same_op if seq else f"JC R7, s{i}", "PSET R6, 1, R4", f"s{i}:"]
+            code += ["LDI R5, 4"] + [f"OUT R6, R{r}, R5" for r in (0, 1, 2, 3, 4, 7) for _ in range(8)]
+            return asm(*code, "LDI R7, 30", "JC R7, bad", *DONE, "bad:", "HALT")
+
+        same(await run_words(dut, build(0)), await run_words(dut, build(1)), f"seed {seed}")
+
+
+@cocotb.test(timeout_time=3000, timeout_unit="sec")
+async def test_seq_in_outm_stream(dut):
+    """SEQ and SNEQ change no stream: at each place in an OUTM stream with refills they are a JC, clock by clock."""
+    for d in (4, 9) if GL else (4, 5, 6, 9):
+        for cut in (7, 8, 17) if GL else range(1, 24):
+            for skip in (0, 1):
+                def img(op):
+                    return asm(f"LDI R5, {d}", "LDI R6, 0x33", "LDI R2, 0", "LDI R1, 0x40", "WAIT R2, R2, R1", "LDI R1, 3",
+                               "LDI R4, 0xF0", f"LDI R7, {31 if skip else 30}", "PSET R6, 1, R5", "LD R0, [R1]",
+                               *["OUTM R6, R0, R5"] * cut, op, "LDI R4, 0x0F", "on:", *["OUTM R6, R0, R5"] * (24 - cut),
+                               *["OUT R6, R4, R5"] * 8, *["OUT R6, R1, R5"] * 3, *DONE)
+                ref = await run_words(dut, img("JC R7, on"))
+                for op in ("SEQ R7, R7", "SNEQ R7, R2", "SNEQ R7, 0") if skip else ("SNEQ R7, R7", "SEQ R7, R2", "SNEQ R7, 30"):
+                    same(ref, await run_words(dut, img(op)), f"{op}, hold {d}, after {cut} bits")
+
+
+@cocotb.test()
+async def test_seq_after_ld_and_rcv(dut):
+    """SEQ and SNEQ directly after an LD or RCV that writes the register they compare use the new value. The old value would
+    skip the other way. dmem[3] = 122; RCV of byte 2 gives 0 (docs/channels.md, RCV)."""
+    for load, new in (("LD R0, [R1]", 122), ("RCV R0, 0, 2", 0)):
+        for op, old, skip in (("SEQ R0, R2", 9, 1), ("SEQ R2, R0", 9, 1), ("SNEQ R0, R2", 9, 0), (f"SNEQ R0, {new}", 9, 0),
+                              ("SEQ R0, R3", 9, 0), ("SNEQ R0, 9", 9, 1)):
+            for stream in (0, 1):                              # PSET with Rd = 2 starts a stream (docs/isa.md, Streaming)
+                words = asm(f"LDI R0, {old}", "LDI R1, 3", f"LDI R2, {new}", "LDI R3, 9", "LDI R5, 4", "LDI R6, 0x44", "LDI R7, 2",
+                            *["PSET R6, 0, R7"] * stream, "LDI R6, 0x11", load, op, "LDI R6, 0x22",
+                            "PSET R6, 0, R5", *DONE)
+                want = [4] * stream + [1 if skip else 2, 7]
+                got = pin_falls(await run_words(dut, words))
+                assert got == want, f"{load}, {op}, stream {stream}: pins {got}, want {want}"
+
+
+@cocotb.test()
+async def test_skip_at_the_border(dut):
+    """SEQ and SNEQ at 253 to 256 and 508 to 511: skip goes on 2 words later, no skip 1 word later. Past word 511: halt."""
+    for at in (253, 254, 255, 256, 508, 509, 510, 511):
+        for op, skip in (("SEQ R0, R0", 1), ("SNEQ R0, R0", 0), ("SNEQ R0, 6", 1), ("SNEQ R0, 5", 0)):
+            words = image({0: asm(*START, "LDI R0, 5", "LDI R1, 0x11", "LDI R2, 0x22", f"JMP {at}"), at: asm(op)}, 512)
+            for k, w in enumerate(asm("PSET R1, 0, R5", "PSET R2, 0, R5", "HALT")):
+                if at + 1 + k < 512:
+                    words[at + 1 + k] = w
+            want = [4] + [p for k, p in enumerate((1, 2)) if k >= skip and at + 1 + k < 512]
+            got = pin_falls(await run_words(dut, words, 120, end=False))
+            assert got == want, f"{op} at {at}: pins {got}, want {want}"
 
 
 @cocotb.test()
@@ -1106,10 +1262,9 @@ async def test_load_sizes(dut):
 
 
 @cocotb.test(timeout_time=3000, timeout_unit="sec")
-async def test_assembler_jumps_across_halves(dut):
-    """Jumps to labels in the other half: JL up, DJNZ and JC down (test_assemble.py: each both ways).
-    Code that runs on from the lower to the upper half. The parts run in the order of the source,
-    wherever the border is."""
+async def test_long_program_from_the_assembler(dut):
+    """A program with labels and any length: JL up, DJNZ and JC down, near and far, and code that runs over 255/256.
+    The parts run in the order of the source."""
     pulse = lambda pin: [f"LDI R6, {pin * 0x11}", "PSET R6, 0, R5", "PSET R6, 1, R5"]
     for pad in (2, 250) if GL else (2, *range(224, 257), 300, 400):
         words = asm("LDI R5, 4", "LDI R1, 0xBB", "LDI R2, 31", "LDI R3, 0x00", *pulse(0), "JL R1, up1", "HALT",
@@ -1120,3 +1275,34 @@ async def test_assembler_jumps_across_halves(dut):
         assert (len(words) > 256) == (pad > 2), "fixture"
         got = pin_falls(await run_words(dut, words))
         assert got == [0, 1, 2, 3, 2, 3, 2, 4, 5, 7], f"pad {pad}: parts {got}"
+
+
+
+@cocotb.test()
+async def test_timed_word_0_after_511(dut):
+    """After word 511 the core halts, exactly like a HALT, also when word 0 is a timed op: it runs once only.
+    A reset sets all registers to 0 (isa.md, Register file), so at the start word 0 pulls pin 0 low; a second time
+    it would be pin 1 (R6 = 0x11). Word 510 is a timed op, so word 511 is reached in its hold; or word 510 is a
+    skip over a word 511 that would pull pin 1 low."""
+    ends = [("PSET R3, 1, R5", last) for last in ("PSET R3, 1, R5", "LDI R2, 1", "LD R2, [R1]", "SEQ R0, R0", "SNEQ R0, R0")]
+    ends += [("SEQ R0, R0", "PSET R6, 0, R5"), ("SNEQ R0, R6", "PSET R6, 0, R5")]
+    cases = [(word0, end, d) for word0 in ("PSET R6, 0, R5", "OUT R6, R0, R5", "REL R6, R5") for end in ends for d in (1, 2, 3, 6)]
+    for word0, end, d in cases[::17] if GL else cases:      # gate level: 5 of 84, run time
+        tail = asm("LDI R3, 0x33", "LDI R6, 0x11", f"LDI R5, {d}", *end)
+        words = image({0: asm(word0, f"JMP {512 - len(tail)}"), 512 - len(tail): tail}, 512)
+        got = pin_falls(await run_words(dut, words, 600, end=False))
+        assert got == [0], f"word 0 {word0}, words 510 and 511 {end}, hold {d}: pins {got}"
+
+
+@cocotb.test()
+async def test_reset_clears_registers(dut):
+    """isa.md, Register file: a reset sets all registers to 0. A program that loads nothing finds 0 in all eight: only then
+    does it pull pin 7 low. The program before it left 0xFF in every register. The check sees each single register
+    that is not 0."""
+    check = [x for n in range(8) for x in (f"SNEQ R{n}, 0", f"JMP ok{n}", "HALT", f"ok{n}:")]
+    check += ["LDI R5, 4", "LDI R6, 0x77", "PSET R6, 0, R5", "HALT"]
+    for n in range(8):
+        trace = await run_words(dut, asm(f"LDI R{n}, 0xA5", *check), 300, end=False)
+        assert all(uo & 0x80 for uo, _, _ in trace), f"fixture: R{n} = 0xA5 is not seen"
+    await run_words(dut, asm(*[f"LDI R{n}, 0xFF" for n in range(8)], "HALT"), 100, end=False)
+    await run_words(dut, asm(*check), 300)                  # raises if pin 7 does not go low

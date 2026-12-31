@@ -8,9 +8,9 @@
 # Ready before START: after a STOP the program starts ch1 and ch3 at once. SCL has no edge until the next transfer, so a START
 # from an idle bus needs no fast answer. A repeated START, and a START when not ready (power-on, after a NACK or another
 # address), must be answered while SCL is still high (docs/channels.md section 1).
-# Data in has room for 32 bytes. R7 = places left + 1. After the 32nd the program holds SCL until the host took all bytes,
+# Data in has room for 32 bytes. R7 = places left. After the 32nd the program holds SCL until the host took all bytes,
 # HOLD x 2,050 clocks at most (1 ms), once. A byte that finds no room is dropped by ch2 (L flag) and NACKed. Once it
-# was full (R7 = 1) our write address gets no ACK until the host took all bytes.
+# was full (R7 = 0) our write address gets no ACK until the host took all bytes.
 # Every WAIT inside a transfer has a timeout of 65,536 clocks (Rd[7:6] = 11): then SDA and SCL are released, no ACK.
 # Read data: R5, counts down (a stand-in for real data).
 # The #@ lines mark the points where test_i2c_cht.py makes the core late.
@@ -44,7 +44,7 @@
     LDI  R3, 0x01
     CFGB R1, R2, R3      # ch1: rise, MSB first, N = 8, core only
     LDI  R0, 0           # WAIT type D; JC index of the watcher bit
-    LDI  R7, 33          # places left in data in + 1
+    LDI  R7, 32          # places left in data in
     LDI  R6, 0x0E        # mask ch1..ch3, and CTL stop + clear + flush. JC R6 always jumps (ch0 bit 14 = 0)
     LDI  R5, 0x42
     LDI  R1, 1
@@ -115,41 +115,22 @@ sent:
     JC   R4, room        # the host took everything
     JC   R6, full
 room:
-    LDI  R7, 33
+    LDI  R7, 32
 full:
     LDI  R1, 0xFF
     PUSH 3, R1, 0, 0     # low byte of the ACK unit, waits in the staging register: saves time at the ACK
-    LDI  R2, 0x27        # mask ch0, ch1 (ch2 and ch5 have no unit), and the index of address bit 7
+    LDI  R2, 0x03        # mask ch0, ch1
     LDI  R1, 0xC0
-    LDI  R4, 0x37        # indexes loaded early: the address check is short of time
-    LDI  R3, 0x26
+    LDI  R4, 0x37
     WAIT R2, R2, R1      # address byte, or START / STOP
-    JC   R4, noaddr      # 1010 000x
+    JC   R4, noaddr
     #@ADDR
-    JC   R2, nack
-    JC   R3, a5
-    JC   R6, nack
-a5:
-    LDI  R4, 0x25
-    JC   R4, nack
-    LDI  R4, 0x24
-    JC   R4, a3
-    JC   R6, nack
-a3:
-    LDI  R4, 0x23
-    JC   R4, a2
-    JC   R6, nack
-a2:
-    LDI  R4, 0x22
-    JC   R4, a1
-    JC   R6, nack
-a1:
-    LDI  R4, 0x21
-    JC   R4, mine
-    JC   R6, nack
-mine:
-    LDI  R4, 0x20
-    JC   R4, write
+    RCV  R4, 1, 0        # 0x50 and the R/W bit
+    SNEQ R4, 0xA0
+    JMP  write
+    SNEQ R4, 0xA1
+    JMP  read
+    JMP  nack            # another address
 read:
     LDI  R3, 1
     LDI  R4, 0xC3
@@ -215,13 +196,8 @@ nack:                    # stop = SDA and SCL released, nothing is sent until th
     CTL  R6, R6
     JC   R6, idle
 write:
-    DJNZ R7, accept      # the 1 comes back after the ACK
-    LDI  R4, 0x5A        # the store was full at the last look
-    JC   R4, empty       # the host took everything since then
-    LDI  R7, 1           # the host is still busy: no ACK
-    JC   R6, nack
-empty:
-    LDI  R7, 32
+    SNEQ R7, 0
+    JMP  busy            # the store was full at the last look
 accept:
     #@SLOT
     LDI  R2, 0x04
@@ -229,7 +205,6 @@ accept:
     CTL  R2, R3          # data in first (the 8th SCL rise is over): ch3 holds SCL until the ACK is pushed,
     #@ACK
     PUSH 3, R0, 1, 1     # ACK: {0, 0xFF}. So data in always sees the 9th rise
-    LD   R4, [R7]        # only for its R7 + 1
     #@PUSHED
     LDI  R2, 0x05
     LDI  R1, 0xFF
@@ -247,15 +222,12 @@ byte:
     RCV  R4, 2, 0
     LDI  R3, 0x5C
     JC   R3, stored      # L = 0: no loss
-    LDI  R7, 1
-    JC   R6, nack        # dropped
+    LDI  R7, 0
+    JMP  nack            # dropped
 stored:
-    DJNZ R7, count
-    LDI  R7, 1           # the store was full before: ACK, no second hold, R7 stays 1 until the host took all bytes
-    JC   R6, ack
-count:
-    DJNZ R7, left
-    LDI  R7, 1
+    SNEQ R7, 0
+    JMP  ack             # the store was full before: ACK, no second hold, R7 stays 0 until the host took all bytes
+    DJNZ R7, ack
     LDI  R4, 0x5A        # the 32nd byte: no ACK yet, so ch3 holds SCL
     LDI  R3, 0x17
     LDI  R2, HOLD
@@ -270,13 +242,17 @@ h3:
     DJNZ R2, h1
     JC   R6, h4          # timeout: this byte is stored, so ACK it. No second hold before the host took all bytes.
 taken:
-    LDI  R7, 33
+    LDI  R7, 32
 h4:
     LDI  R1, 0xFF
     LDI  R2, 0x05
-    JC   R6, ack
-left:
-    LD   R4, [R7]        # only for its R7 + 1
 ack:
     PUSH 3, R1, 0, 1
     JC   R6, wloop
+busy:
+    LDI  R4, 0x5A
+    JC   R4, empty       # the host took everything since the last look
+    JMP  nack            # the host is still busy: no ACK
+empty:
+    LDI  R7, 32
+    JMP  accept

@@ -49,8 +49,8 @@ I2C target at address 0x50 on `uio[2]` (SDA) and `uio[3]` (SCL), external pull-u
 
 ## SPI controller, several devices: `asm/examples/ch_spi_multi.asm`
 
-- SCK `uio3`, MOSI `uio4`, MISO `uio5`, CS `uo4`, `uo5`, `uo6`. Modes 0 to 3. SCK = 60 MHz / (2 × `B` × 2^E), up to 10 MHz, `BE` = E << 5. One mode and speed for all devices. A frame can go to two devices at once (send only).
-- The frames are a list in the data memory (format in the file). The program sends them once and halts.
+- SCK `uio3`, MOSI `uio4`, MISO `uio5`, CS `uo4`, `uo5`, `uo6`. Modes 0 to 3. SCK = 60 MHz / (2 × `B` × 2^E), up to 10 MHz, `BE` = E << 5. One mode and speed for all devices. A frame can go to several devices at once (broadcast, send only).
+- The frames are a list in the data memory (format in the file). The program sends them once and halts. A 0 must end the list: write it at every load, a reset does not clear the data memory. Without it the program goes on with the bytes behind the list.
 - The replies of device 1, 2, 3 go to the host as channel 0, 1, 2.
 - `LEAD`, `LAG`, `GAP`: CS timing in clocks, from the data sheets of the devices. Rules and limits: [channels.md](channels.md) section 1.
 

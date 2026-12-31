@@ -72,8 +72,8 @@ def prog(at=None, nops=0, short=False, data=0x42, places=32):
         assert ".equ HOLD, 29\n" in s
         s = s.replace(".equ HOLD, 29\n", ".equ HOLD, 2\n")
     if places != 32:
-        assert (s.count("LDI  R7, 33"), s.count("LDI  R7, 32")) == (3, 1)
-        s = s.replace("LDI  R7, 33", f"LDI  R7, {places + 1}").replace("LDI  R7, 32", f"LDI  R7, {places}")
+        assert s.count("LDI  R7, 32") == 4
+        s = s.replace("LDI  R7, 32", f"LDI  R7, {places}")
     if at:
         m = f"    #@{at}\n"
         assert s.count(m) == 1, at
@@ -560,7 +560,8 @@ async def test_cht_ready_start(dut, nops):
     end(t, bm)
     cocotb.log.info(f"READY START {nops}: SCL held {c.held} clocks")
     assert host(hl) == [0x11, 0x66, 0x67, 0x68] and not bm.bad, bm.bad[:4]
-    assert nops < 500 or c.held > 0, "fixture: never late at the ACK"
+    # The address ACK comes about 1,090 clocks after the START at 400 kHz. nops = 620 is 1,240 clocks late: SCL must be held.
+    assert nops < 620 or c.held > 0, "fixture: never late at the ACK"
 
 
 @cocotb.test(skip=rx.GL)  # run time
