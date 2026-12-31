@@ -519,7 +519,12 @@ module datapath (
       op_word      = defer_word;
       op_addr      = defer_addr;
       defer_v_n    = 1'b0;
-      if (hz)
+      // Past word 511: as if a HALT stood here. From the stored address, not from the word:
+      // the word to address path is the slowest.
+      // The same test stands in all three places that pick an op: here, the word just read, hold == 1.
+      if (defer_addr[9])
+        halted_n = 1'b1;
+      else if (hz)
         do_wait = 1'b1;
       else if (is_pin(defer_word))
         do_start = 1'b1;
@@ -528,7 +533,9 @@ module datapath (
     end else if (asked && hold == 8'h00 && !buf_v) begin
       op_word = instr;
       op_addr = asked_addr;
-      if (hz)
+      if (asked_addr[9])
+        halted_n = 1'b1;
+      else if (hz)
         do_wait = 1'b1;
       else if (is_pin(instr))
         do_start = 1'b1;
@@ -547,7 +554,9 @@ module datapath (
         hold_n  = 8'h00;
         if (!asked)
           fetched = !refetch;
-        if (is_pin(op_word))
+        if (asked ? asked_addr[9] : buf_addr[9])
+          halted_n = 1'b1;
+        else if (is_pin(op_word))
           do_defer = 1'b1;
         else if (hz)
           do_wait = 1'b1;
@@ -584,15 +593,6 @@ module datapath (
     end else if (!(issue_q && !asked)) begin
       issue      = 1'b1;
       issue_addr = next_addr;
-    end
-
-    if (op_addr[9] && (do_wait || do_defer || do_one || do_start)) begin
-      // Past word 511: as if a HALT stood here.
-      halted_n = 1'b1;
-      do_wait  = 1'b0;
-      do_defer = 1'b0;
-      do_one   = 1'b0;
-      do_start = 1'b0;
     end
 
     if (do_wait) begin
