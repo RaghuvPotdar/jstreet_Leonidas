@@ -30,7 +30,8 @@
   "//": "Setup at the slow corner: the routed wires are longer than the estimates the resizer sees (run 51470566449: +0.03 ns estimated, -3.29 ns routed). Repair with extra margin, limit slew so long nets get buffered, and place for timing.",
   "MAX_TRANSITION_CONSTRAINT": 1.0,
   "PL_RESIZER_SETUP_SLACK_MARGIN": 1.5,
-  "GRT_RESIZER_SETUP_SLACK_MARGIN": 2.5,
+  "//": "Post-route setup margin 2.5 -> 3.5 (run 53050320266): the estimate after global routing was +2.58 ns on the program memory path, the final result -0.18 ns.",
+  "GRT_RESIZER_SETUP_SLACK_MARGIN": 3.5,
   "PL_TIMING_DRIVEN": 1,
 
   "//": "RUN_LINTER, LINTER_INCLUDE_PDK_MODELS - Disabling the linter is not recommended!",
