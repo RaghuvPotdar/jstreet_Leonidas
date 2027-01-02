@@ -204,7 +204,7 @@ When a buffered `JL` prefetches its destination at `hold == 2`, that sample dete
 | 0111  |  Rn |  Rm |    0     |
 ```
 
-`Rn ← dmem[Rm]`, then `Rm ← Rm + 1`. Two clocks because the file is 1W: cycle 0 asserts REN and writes `Rm`; cycle 1 writes `Rn` from `A_DOUT`. `LD` never hides: it is not prefetched at `hold==2`. After a timed op of `Rd`, not streaming, `LD` then the next op costs (measured, for information) `Rd`+2 clocks for `Rd≥3`, `Rd`+3 for `Rd=2`, `Rd`+4 for `Rd=1`. Keep it off an FS bit boundary. The same `LD` arms `OUTM` to consume the rest of dmem during leftover hold (see `OUT`).
+`Rn ← dmem[Rm]`, then `Rm ← Rm + 1`. `Rm` wraps from 255 to 0. Two clocks because the file is 1W: cycle 0 asserts REN and writes `Rm`; cycle 1 writes `Rn` from `A_DOUT`. `LD` never hides: it is not prefetched at `hold==2`. After a timed op of `Rd`, not streaming, `LD` then the next op costs (measured, for information) `Rd`+2 clocks for `Rd≥3`, `Rd`+3 for `Rd=2`, `Rd`+4 for `Rd=1`. Keep it off an FS bit boundary. The same `LD` arms `OUTM` to consume the rest of dmem during leftover hold (see `OUT`).
 
 ## ST — `1110`
 
