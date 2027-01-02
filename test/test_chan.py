@@ -870,12 +870,12 @@ async def test_rx_gate_loss(dut):
 
 @cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
 async def test_fifo_full_flush(dut):
-    """TX queue (2.1, U7; was FIFO 4): 34 entries, 2 in the flops and 32 in txstore at {c, 0..31},
-    in push order. stall_c[c] = 1 while count = 34. The 35th PUSH is dropped and sets L at its
-    commit edge (shortcut until U8 stalls it). CTL flush empties the queue at its commit edge.
-    CTL clear clears L."""
+    """TX queue (2.1 Storage, U7; was FIFO 4): 34 entries, 2 in the flops and 32 in txstore at {c, 0..31},
+    in push order. stall_c[c] = 1 while count = 34. 2.1 No drop: "A PUSH never sets L": L stays 0.
+    2.1 Flush: "count = 0 from C": CTL flush of the full queue (34 pushes) empties it at its channel edge.
+    (A 35th PUSH waits, 2.1 PUSH stall: test_push_full_waits. CTL clear of L: test_ctl_restart_and_clear.)"""
     c = 6
-    vals = [(37 * i + 5) & 0xFF for i in range(35)]
+    vals = [(37 * i + 5) & 0xFF for i in range(34)]
     src = cfg_src(c, 2, mode=0, dir=1, il=1)
     for v in vals:
         src += push_src(c, v, 1)
@@ -885,8 +885,8 @@ async def test_fifo_full_flush(dut):
     await until_commit(dut, mon, is_ch(3), n=2)
     p = mon.chq(is_ch(2))
     ctl = mon.chq(is_ch(3))
-    assert [mon.rows[e]["fc"] for e in p] == list(range(1, 35)) + [34], f"counts at the PUSH edges {[mon.rows[e]['fc'] for e in p]}"
-    assert mon.rises("lflag") == [p[34]], f"L at {mon.rises('lflag')}, want the 35th PUSH edge {p[34]}"
+    assert [mon.rows[e]["fc"] for e in p] == list(range(1, 35)), f"counts at the PUSH edges {[mon.rows[e]['fc'] for e in p]}"
+    assert mon.rises("lflag") == [], f"L at {mon.rises('lflag')}: a PUSH never sets L (2.1 No drop)"
     assert mon.rises("stall") == [p[33]], f"stall_c at {mon.rises('stall')}, want from count 34 at {p[33]}"
     f = int(chan(dut, c).f.value)
     mem = cs.txstore.mem
@@ -894,7 +894,6 @@ async def test_fifo_full_flush(dut):
     assert got == vals[:34], f"queue entries {got}"
     assert mon.rows[ctl[0] - 1]["fc"] == 34 and mon.rows[ctl[0]]["fc"] == 0, "flush not at the CTL edge"
     assert mon.rows[ctl[0]]["stall"] == 0, "stall_c after the flush"
-    assert mon.rows[ctl[1] - 1]["lflag"] == 1 and mon.rows[ctl[1]]["lflag"] == 0, "CTL clear did not clear L"
     mon.stop()
     pads.stop()
 
@@ -1636,23 +1635,29 @@ async def test_cfg_clear_running(dut):
     mon.stop()
     pads.stop()
 
-    # TX: N = 1, 35 pushes (queue 34, L = 1), two rises pop two: count 32, k = 1. Then CFGB.
-    tx = dict(cpin=SCK, gpin=CS, ge=1, gpol=1, nm1=0, mode=1, dir=1, il=1)
-    src = cfg_src(2, MISO, **tx) + "".join(push_src(2, (0x31 + 0x22 * i) & 0xFF, 1) for i in range(35)) + ctl_src(4, START)  # U7: was 5
+    # TX: N = 2, 34 pushes (queue 34). Rise 1 commits unit 0; the gate goes inactive inside it: L = 1 (section 2, Gate goes
+    # inactive: "a sent unit was cut"). Gate active again, rise 2 commits unit 1: count 32, k = 1. Then CFGB.
+    tx = dict(cpin=SCK, gpin=CS, ge=1, gpol=1, nm1=1, mode=1, dir=1, il=1)
+    src = cfg_src(2, MISO, **tx) + "".join(push_src(2, (0x31 + 0x22 * i) & 0xFF, 1) for i in range(34)) + ctl_src(4, START)
     src += "    LDI  R5, 60\nd:\n    DJNZ R5, d\n" + cfgb_only(2, MISO, **tx) + push_src(2, 0xC6, 1) + "    HALT\n"
     h2 = chan(dut, 2)
     probes = {**tx_probes(dut, 2), "k": lambda: sig(h2, "k"), "run": lambda: sig(h2, "run")}
     pads, mon = await boot(dut, src, probes, host_oe=0x0C, host_val=1 << (CS - 8))
     await until_commit(dut, mon, is_ch(3), settle=4)
-    for _ in range(2):
+    for i in range(2):
         set_uio(pads, SCK, 1)
         await tick(dut, 3)
         set_uio(pads, SCK, 0)
         await tick(dut, 3)
+        if i == 0:
+            set_uio(pads, CS, 0)     # gate inactive after 1 of 2 bits: the unit is cut
+            await tick(dut, 3)
+            set_uio(pads, CS, 1)
+            await tick(dut, 3)
     await until_commit(dut, mon, is_ch(1), n=2, settle=3)
     c = mon.chq(is_ch(1))[1]
     b, a = mon.rows[c - 1], mon.rows[c]
-    assert (b["fc"], b["lflag"], b["k"], b["run"]) == (32, 1, 1, 1), f"fixture: before CFGB {b}"  # U7: count was 2
+    assert (b["fc"], b["lflag"], b["run"]) == (32, 1, 1), f"fixture: before CFGB {b}"  # L from the cut unit; TX k is not in the spec
     assert (a["fc"], a["lflag"], a["k"], a["run"], a["ur"]) == (0, 0, 0, 0, 0), f"after CFGB at C = {c}: {a}"
     assert mon.oe(c, MISO) == 1 and mon.oe(c + 1, MISO) == 0, "MISO not released at C + 1"
     await until_commit(dut, mon, is_ch(2), n=6, settle=3)
@@ -1743,7 +1748,9 @@ async def test_tx_modes_widths(dut):
 async def test_ctl_restart_and_clear(dut):
     """CTL start on a running channel (restart) at C drops a partial unit (section 2): TX q =
     IL at C (pad C + 1), then bit 0 of the next entry on the pad at C + 2; RX k = 0 and the
-    partial is not written. CTL clear at C clears uv, L (RX NB = 1) and UR, L (TX)."""
+    partial is not written. CTL clear at C clears uv, L (RX NB = 1) and UR, L (TX) (section 4, CTL: "[2] clear uv, L, UR").
+    RX L: a unit overwritten in slot 0 (section 2, RX unit done, NB = 1). TX L: a queued unit cut by the gate (section 2,
+    Gate goes inactive: "L <- 1 (a sent unit was cut)")."""
     src = (cfg_src(1, MISO, cpin=SCK, nm1=7, msb=1, mode=1, dir=1, il=1) + push_src(1, 0xB4, 1)
            + push_src(1, 0x6D, 1) + cfg_src(2, MOSI, cpin=SCK, nm1=7, msb=1, mode=1)
            + ctl_src(0x06, START) + "    LDI  R5, 40\nd:\n    DJNZ R5, d\n" + ctl_src(0x06, START) + "    HALT\n")
@@ -1768,16 +1775,20 @@ async def test_ctl_restart_and_clear(dut):
     mon.stop()
     pads.stop()
 
-    # CTL clear: ch3 RX NB = 1 (uv = 1, L = 1), ch5 TX period empty (UR = 1), ch6 TX 35 pushes (L = 1).
+    # CTL clear: ch3 RX NB = 1 (uv = 1, L = 1), ch5 TX period empty (UR = 1), ch6 TX clock mode with the gate CS (active
+    # low, active from the start): CS rises after 3 of the 8 bits of its queued unit (L = 1).
     src = (cfg_src(3, MOSI, cpin=SCK, nm1=3, msb=1, mode=1, nb=1) + cfg_src(5, 2, b=2, mode=0, dir=1)
-           + cfg_src(6, 3, mode=0, dir=1) + "".join(push_src(6, 0x10 + i, 1) for i in range(35))  # U7: was 5 (FIFO 4); L by drop until U8
-           + ctl_src(0x28, START) + "    LDI  R5, 60\nd:\n    DJNZ R5, d\n" + ctl_src(0x68, CLR) + "    HALT\n")
+           + cfg_src(6, 3, cpin=SCK, gpin=CS, ge=1, gpol=0, nm1=7, msb=1, mode=1, dir=1, il=1) + push_src(6, 0x5C, 1)
+           + ctl_src(0x68, START) + "    LDI  R5, 120\nd:\n    DJNZ R5, d\n" + ctl_src(0x68, CLR) + "    HALT\n")
     h3, h5, h6 = chan(dut, 3), chan(dut, 5), chan(dut, 6)
     probes = {"uv": lambda: sig(h3, "uv"), "l3": lambda: sig(h3, "lflag"), "ur5": lambda: sig(h5, "ur"),
               "l6": lambda: sig(h6, "lflag")}
-    pads, mon = await boot(dut, src, probes, host_oe=0x18, host_val=0)
-    await until_commit(dut, mon, is_ch(3), settle=2)
-    await clock_bits(dut, pads, mon, pattern(8, 72), 1, 2, 2)
+    pads, mon = await boot(dut, src, probes, host_oe=0x1C, host_val=0)
+    await until_commit(dut, mon, is_ch(3), settle=4)
+    await clock_bits(dut, pads, mon, pattern(8, 72)[:3], 1, 2, 2)
+    set_uio(pads, CS, 1)             # ch6: gate inactive after 3 of 8 bits
+    await tick(dut, 2)
+    await clock_bits(dut, pads, mon, pattern(8, 72)[3:], 1, 2, 2)
     await until_commit(dut, mon, is_ch(3), n=2, settle=2)
     c = mon.chq(is_ch(3))[1]
     keys = ("uv", "l3", "ur5", "l6")
@@ -4377,27 +4388,646 @@ async def test_txq_port_rule(dut):
 
 
 @cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
-async def test_txq_port_drop(dut):
-    """2.1 until U8: a PUSH that must go to txstore in the clock of a refill read is dropped and sets L of
-    its own channel only; count and entries of that channel do not change. Both ways round for ch0 and ch5."""
+async def test_txq_port_wait(dut):
+    """2.1 Port rule: "A PUSH write and a refill read never use the txstore port in the same clock". 2.1 PUSH stall: the
+    PUSH "waits ... while the entry must go to txstore and a refill read takes the port in that clock"; "The op after a
+    PUSH that waited starts at the edge its entry enters ...: a 1-clock op commits at that edge". 2.1 No drop: "A TX queue
+    never drops an entry. A PUSH never
+    sets L". A PUSH that must go to txstore in the clock of a refill read (channel edge P) enters one clock later, at
+    P + 1, and the op after it (LDI R4, 0x9E) commits at P + 1. It and the next PUSH are stored in order, L stays 0 on both
+    channels. Both ways round for ch0 and ch5, outside a stream and inside one (isa.md Streaming, IN with Rd = 2 starts it:
+    one op per clock, so without the wait the next op would commit at P). (Was test_txq_port_drop.)"""
     vals = [0x66, 0x1B, 0xE4, 0x72]
-    for a, b in ((0, 5), (5, 0)):
-        src = (cfg_src(a, MISO, cpin=SCK, nm1=0, mode=1, dir=1, il=1) + cfg_src(b, 2, mode=0, dir=1, il=1)
+    for a, b, stream in ((0, 5, 0), (5, 0, 0), (0, 5, 1), (5, 0, 1)):
+        tag = f"ch{a} reads, ch{b} PUSH, stream {stream}"
+        src = (STREAM_SRC * stream
+               + cfg_src(a, MISO, cpin=SCK, nm1=0, mode=1, dir=1, il=1) + cfg_src(b, 2, mode=0, dir=1, il=1)
                + "".join(push_src(a, v, 1) for v in vals) + push_src(b, 0x81, 1) + push_src(b, 0x42, 1)
                + ctl_src(1 << a, START) + "    LDI  R5, 8\nd:\n    DJNZ R5, d\n" + push_src(b, 0xBD, 1)
                + push_src(b, 0x9E, 1) + "    HALT\n")
         pads, mon = await boot(dut, src, txq_probes(dut, [a, b]), host_oe=0x08, host_val=0)
-        P = (await until_commit(dut, mon, is_ch(2), n=8))[6] + 1  # channel edge Q of the 0xBD PUSH
+        ref = await until_commit(dut, mon, is_ch(2), n=8)           # no SCK rise: no refill read, no wait
+        P = ref[6] + 1                                              # channel edge Q of the 0xBD PUSH
+        assert ref[7] - ref[6] == (2 if stream else 4), f"{tag}: fixture: LDI + PUSH take {ref[7] - ref[6]} clocks"
         mon.stop()
         pads.stop()
         pads, mon = await boot(dut, src, txq_probes(dut, [a, b]), host_oe=0x08, host_val=0)
         await rise_at(dut, pads, mon, P - 4)
-        await until_commit(dut, mon, is_ch(2), n=8, settle=4)
+        got = await until_commit(dut, mon, is_ch(2), n=8, settle=4)
         r = mon.rows
-        assert (r[P - 1]["g"], r[P - 1]["wen"]) == (a, 0), "fixture: no refill read in the PUSH clock"
-        assert (r[P - 1][f"fc{b}"], r[P][f"fc{b}"]) == (2, 2), f"count {r[P][f'fc{b}']}, want 2 (dropped)"
-        assert mon.rises(f"l{b}") == [P] and not mon.rises(f"l{a}"), f"L rises {mon.rises(f'l{b}')}, want [{P}]"
-        assert r[-1][f"fc{b}"] == 3 and int(rtl(dut).chans.txstore.mem[b << 5].value) == 0x9E, "next PUSH not at entry 0"
+        assert got[6] == ref[6], f"{tag}: fixture: the 0xBD PUSH moved"
+        assert (r[P - 1]["g"], r[P - 1]["wen"]) == (a, 0), f"{tag}: fixture: no refill read in the PUSH clock"
+        cnt = [r[e][f"fc{b}"] for e in (P - 1, P, P + 1)]
+        assert cnt == [2, 2, 3], f"{tag}: ch{b} count at P - 1, P, P + 1 {cnt}, want 2, 2, 3 (the PUSH enters one clock later)"
+        assert not mon.rises(f"l{b}") and not mon.rises(f"l{a}"), \
+            f"{tag}: L rises ch{b} {mon.rises(f'l{b}')} ch{a} {mon.rises(f'l{a}')}: a PUSH never sets L"
+        assert not any(x["ren"] and x["wen"] for x in r), f"{tag}: a read and a write of txstore in one clock"
+        mem = rtl(dut).chans.txstore.mem
+        ent = [int(mem[(b << 5) | i].value) for i in range(2)]
+        assert r[-1][f"fc{b}"] == 4 and ent == [0xBD, 0x9E], f"{tag}: count {r[-1][f'fc{b}']}, txstore {ent}, want 4, 0xBD then 0x9E"
+        nxt = mon.commits(lambda w: w == 0x049E)                    # LDI R4, 0x9E: the op after the waiting PUSH
+        assert nxt == [P + 1], f"{tag}: the op after the PUSH commits at {nxt}, want the edge the entry enters, P + 1 = {P + 1}"
+        mon.stop()
+        pads.stop()
+
+
+# ------------------------------------------------------------------ waiting PUSH (docs/channels.md 2.1 PUSH stall, U8)
+
+MARK = 0x075A                         # LDI R7, 0x5A: the op after the PUSH under test
+MARK_SRC = "    LDI  R7, 0x5A\n"
+STREAM_SRC = "    LDI  R7, 2\n    LDI  R0, 0\n    IN   R0, R0, R7\n"   # isa.md Streaming: "Start: a timed op with Rd=2 (IN or PSET) followed by non-timed ops"
+QVALS = [(37 * i + 5) & 0xFF for i in range(35)]
+
+
+def push_l(c):
+    """PUSH to channel c with l = 1 (section 4: [11:9] c, [3] l)."""
+    return lambda w: is_ch(2)(w) and (w >> 9) & 7 == c and (w >> 3) & 1
+
+
+def fill_src(c, vals, others=()):
+    """Clock TX channels (N = 1, SCK rise, DPIN = uo[channel], one unit per rise). Each channel of `others` gets 3 entries
+    (2 flops + 1 in txstore, so its pop asks for a refill read, 2.1 Refill), then c gets vals."""
+    src = "".join(cfg_src(x, x, cpin=SCK, nm1=0, mode=1, dir=1, il=1) for x in (*others, c))
+    src += "".join(push_src(x, 0x40 + 16 * x + i, 1) for x in others for i in range(3))
+    return src + "".join(push_src(c, v, 1) for v in vals)
+
+
+def mask_of(*chs):
+    return sum(1 << x for x in chs)
+
+
+async def drain(dut, pads, mon, n, gap=12):
+    """n SCK rises, gap clocks apart (>= 10 clocks per unit, 2.1 Refill bound). Each rise pops one N = 1 unit."""
+    for _ in range(n):
+        await rise_at(dut, pads, mon, mon.e, high=3)
+        await tick(dut, gap - 3)
+    await tick(dut, 6)
+
+
+def txq_clean(mon, chs, tag):
+    assert not any(x["ren"] and x["wen"] for x in mon.rows), f"{tag}: a read and a write of txstore in one clock (2.1 Port rule)"
+    for c in chs:
+        assert not mon.rises(f"l{c}"), f"{tag}: ch{c} L at {mon.rises(f'l{c}')} (2.1 No drop: a PUSH never sets L)"
+
+
+def uart_frames(mon, pin, bt, n, lo=1):
+    """Units of the UART frames on a pad, from the pad rows only (section 5, Period TX, SE = 1: start, N bits, stop, each B;
+    LSB first; IL = 1). A fall starts a frame; every bit is read in its middle."""
+    out, e = [], lo
+    while e + bt * (n + 2) <= mon.e:
+        if mon.pad(e - 1, pin) == 1 and mon.pad(e, pin) == 0:
+            f = [mon.pad(e + bt // 2 + bt * j, pin) for j in range(n + 2)]
+            assert (f[0], f[-1]) == (0, 1), f"UART frame {len(out)} at row {e}: {f}"
+            out.append(sum(f[1 + j] << j for j in range(n)))
+            e += bt // 2 + bt * (n + 1)
+        e += 1
+    return out
+
+
+@cocotb.test(timeout_time=2000, timeout_unit="sec")
+async def test_txq_push_wait_pins(dut):
+    """Gate-level safe, pads only. 2.1 PUSH stall: a PUSH "waits in hardware while count = 34"; 2.1 No drop: "A TX queue
+    never drops an entry"; section 4 PUSH: "Full TX queue: the PUSH stalls (2.1). It never drops". ch0 UART (B = 5, N = 8,
+    SE = 1: one pop per 50 clocks) is started empty; the program then does 60 PUSHes with no wait of its own, at most 4
+    clocks apart (isa.md: one op per 2 clocks outside a stream, LDI + PUSH). After k PUSHes at most 1 + 4k / 50 units have
+    left, so the count must reach 34 by the 39th PUSH: every later PUSH meets a full queue and waits for a pop.
+    All 60 units come out on uo0, whole and in push order. RTL only (fixture): the count reached 34; L stays 0."""
+    from chtb import Mon
+    from test_rx import Pads, asm, load, reset
+    c, n, bt = 0, 60, 5
+    vals = [(53 * i + 0x2B) & 0xFF for i in range(n)]
+    src = cfg_src(c, 0, b=bt, nm1=7, mode=0, dir=1, se=1, il=1) + ctl_src(1 << c, START)
+    src += "".join(push_src(c, v, 1) for v in vals) + "    HALT\n"
+    await reset(dut)
+    pads = Pads(dut)
+    await load(dut, pads, asm(src))
+    mon = Mon(dut, None if GL else txq_probes(dut, [c]), pads_only=GL)
+    await tick(dut, 10 * bt * (n + 4) + 300)    # 60 units of 50 clocks, plus the program; fixed wait (no internal handle)
+    mon.stop()
+    pads.stop()
+    got = uart_frames(mon, 0, bt, 8)
+    assert got == vals, f"units on uo0 {[hex(x) for x in got]}, want the {n} pushed in order"
+    if not GL:
+        assert any(x[f"fc{c}"] == 34 for x in mon.rows), f"fixture: the queue was never full, max {max(x[f'fc{c}'] for x in mon.rows)}"
+        txq_clean(mon, [c], "pins")
+
+
+@cocotb.test(timeout_time=2000, timeout_unit="sec")
+async def test_txq_port_wait_pins(dut):
+    """Gate-level safe, pads only. 2.1 Port rule and PUSH stall: a PUSH waits "while the entry must go to txstore and a
+    refill read takes the port in that clock"; 2.1 No drop. ch1..ch7 (clock TX, N = 1, 10 entries each) pop together on
+    every SCK rise, 12 clocks apart: 7 refill reads take the port in 7 clocks in a row (2.1 Refill, "Priority: ch0 > ... >
+    ch7 > PUSH write"), 8 times. Right after their CTL start the program does 30 PUSHes to ch0 (a UART, not started: 28 of
+    them go to txstore), at most 4 clocks apart (isa.md: one op per 2 clocks), over at least 60 clocks: a PUSH has its
+    channel edge inside the 7 read clocks of each pop that falls in that time. Then ch0 is started: all 30 units come
+    out on uo0 in order. RTL only (fixture): a PUSH to ch0 had its channel edge in a clock with a read granted; L stays 0."""
+    from chtb import Mon
+    from test_rx import Pads, asm, load, reset
+    n, bt = 30, 2
+    vals = [(29 * i + 0x13) & 0x7F for i in range(n)]
+    src = cfg_src(0, 0, b=bt, nm1=6, mode=0, dir=1, se=1, il=1)
+    src += "".join(cfg_src(x, x, cpin=SCK, nm1=0, mode=1, dir=1, il=1) for x in range(1, 8))
+    src += "    LDI  R6, 10\nfill:\n" + "".join(f"    PUSH {x}, R6, 0, 1\n" for x in range(1, 8)) + "    DJNZ R6, fill\n"
+    src += ctl_src(0xFE, START) + "".join(push_src(0, v, 1) for v in vals) + ctl_src(1, START) + "    HALT\n"
+    await reset(dut)
+    pads = Pads(dut)
+    pads.drive(host_oe=0x08, host_val=0)
+    await load(dut, pads, asm(src))
+    mon = Mon(dut, None if GL else txq_probes(dut, range(8)), pads_only=GL)
+    for _ in range(150):                        # SCK rises from the start; a channel that is not started ignores them
+        await rise_at(dut, pads, mon, mon.e, high=3)
+        await tick(dut, 9)
+    await tick(dut, 9 * bt * (n + 4))
+    mon.stop()
+    pads.stop()
+    got = uart_frames(mon, 0, bt, 7)
+    assert got == vals, f"units on uo0 {[hex(x) for x in got]}, want the {n} pushed in order"
+    if not GL:
+        r = mon.rows
+        assert any(r[q - 1]["g"] is not None for q in mon.chq(push_l(0))), "fixture: no PUSH to ch0 in the clock of a refill read"
+        txq_clean(mon, range(8), "port pins")
+
+
+@cocotb.test(skip=GL)  # RTL probes
+async def test_push_full_waits(dut):
+    """2.1 PUSH stall: "A PUSH with l = 1 to a TX channel waits in hardware while count = 34"; "no op commits in a clock in
+    which the stage holds a stalled PUSH"; "The staging register keeps its bytes while the PUSH waits: it changes only at
+    the edge the entry enters". 2.1 No drop: "A PUSH never sets L". 34 entries, nothing leaves. The 35th PUSH is PUSH b = 0, l = 0 (staging = 0x00C9) then PUSH b = 2, l = 1 (b = 2
+    does not change the staging register, section 4). For 500 clocks after its commit: count stays 34, the op after it and
+    the HALT do not commit, the staging register still holds 0x00C9, L stays 0."""
+    c = 3
+    src = (fill_src(c, QVALS[:34]) + ctl_src(1 << c, START)
+           + f"    LDI  R4, 0xC9\n    PUSH {c}, R4, 0, 0\n    PUSH {c}, R4, 2, 1\n" + MARK_SRC + "    HALT\n")
+    cs = rtl(dut).chans
+    pads, mon = await boot(dut, src, {**txq_probes(dut, [c]), "stg": lambda: int(cs.pstg.value) & 0xFFFF},
+                           host_oe=0x08, host_val=0)
+    p = (await until_commit(dut, mon, push_l(c), n=35, settle=0))[34]
+    await tick(dut, 500)
+    rows = mon.rows[p:p + 500]
+    assert mon.rows[p - 1][f"fc{c}"] == 34, "fixture: the queue is not full at the commit of the 35th PUSH"
+    assert all(x[f"fc{c}"] == 34 for x in rows), f"count after the 35th PUSH {sorted({x[f'fc{c}'] for x in rows})}, want 34 only"
+    late = mon.commits(lambda w: w in (MARK, 0x4000))
+    assert not late, f"the op after the waiting PUSH committed at {late} (PUSH at {p})"
+    assert all(x["stg"] == 0xC9 for x in rows), f"staging register in the wait {sorted({hex(x['stg']) for x in rows})}, want 0xc9"
+    txq_clean(mon, [c], "full")
+    mon.stop()
+    pads.stop()
+
+
+@cocotb.test(skip=GL, timeout_time=1500, timeout_unit="sec")  # RTL probes
+async def test_push_full_pop_commit(dut):
+    """Check 16 and 2.1 PUSH stall: "A pop at edge E on a full queue lets the entry of the stalled PUSH enter at E + 2 +
+    j, j = refill reads of other channels granted ahead of it"; "The op after a PUSH that waited starts at the edge its
+    entry enters ...: a 1-clock op commits at that edge".
+    ch3 (N = 1, one pop per SCK rise) holds 34 entries, the 35th PUSH waits. One SCK rise driven after e0 pops at
+    E = e0 + 3 (section 5: S = e0 + 2, commit at S + 1). With j = 0, 1, 2, 7 other channels (3 entries each) popping at E
+    too: their reads and the read of ch3 are granted in channel order at E + 1 .. E + 1 + j (2.1 Refill: "Priority: ch0 >
+    ... > ch7 > PUSH write"), the entry enters at E + 2 + j (count 33 until then) and the op after the PUSH commits at that
+    same edge. Outside a stream and inside one (isa.md Streaming: IN with Rd = 2 starts it, LDI and CH ops keep it).
+    The waiting entry is the last unit sent; all 35 go out in order; L stays 0."""
+    c = 3
+    for stream in (0, 1):
+        for others in ((), (0,), (0, 5), (0, 1, 2, 4, 5, 6, 7)):
+            j, tag = len(others), f"stream {stream} j={len(others)}"
+            chs = [c, *others]
+            src = (STREAM_SRC * stream + fill_src(c, QVALS[:34], others) + ctl_src(mask_of(*chs), START)
+                   + f"    LDI  R4, {QVALS[34]}\n    PUSH {c}, R4, 0, 1\n" + MARK_SRC + "    HALT\n")
+            pads, mon = await boot(dut, src, txq_probes(dut, chs), host_oe=0x08, host_val=0)
+            pc = await until_commit(dut, mon, push_l(c), n=35, settle=20)
+            assert pc[33] - pc[32] == (2 if stream else 4), f"{tag}: fixture: LDI + PUSH take {pc[33] - pc[32]} clocks"
+            assert not mon.commits(lambda w: w == MARK), f"{tag}: the op after the PUSH committed with the queue full"
+            e0 = mon.e
+            await rise_at(dut, pads, mon, e0, high=3)
+            E, r = e0 + 3, mon.rows
+            m = (await until_commit(dut, mon, lambda w: w == MARK))[0]
+            await drain(dut, pads, mon, 34)
+            assert (r[E - 1][f"fc{c}"], r[E][f"fc{c}"]) == (34, 33), f"{tag}: fixture: no pop at E = {E}"
+            for x in others:
+                assert (r[E - 1][f"fc{x}"], r[E][f"fc{x}"]) == (3, 2), f"{tag}: fixture: ch{x} did not pop at E"
+            n = E + 2 + j
+            cnt = [r[e][f"fc{c}"] for e in range(E, n + 1)]
+            assert cnt == [33] * (n - E) + [34], f"{tag}: count from E to E + 2 + j {cnt}: the PUSH must enter at E + {2 + j}"
+            gr = [r[E + i]["g"] for i in range(j + 2)]
+            assert gr == sorted(chs) + [None], f"{tag}: reads granted from E + 1 {gr}, want {sorted(chs)} then none"
+            assert m == n, f"{tag}: the op after the PUSH commits at E + {m - E}, want the edge the entry enters, E + {2 + j}"
+            sent = [v for _, v in pops(mon, c)]
+            assert sent == QVALS, f"{tag}: units sent {sent}: want the 35 in order, the waiting one last"
+            txq_clean(mon, chs, tag)
+            mon.stop()
+            pads.stop()
+
+
+@cocotb.test(skip=GL)  # RTL probes
+async def test_push_back_to_back_33(dut):
+    """2.1 U8 rule with the CH stage, the example: "count = 33, PUSH A commits at C - 1 ... decode of PUSH B in clock C sees
+    count = 33 and no stall. A lands at C (count = 34), B is in the stage in clock C + 1 and finds the queue full ... the
+    stage holds the PUSH ... the entry enters at a later edge". Two PUSHes on two edges in a row at count 33: A enters at
+    its channel edge, B waits (count 34, the next op does not commit) until a unit leaves at E, and enters at E + 2.
+    Both are sent, A then B, after the 33; L stays 0. The program streams from an IN with Rd = 2 (isa.md Streaming: "Start:
+    a timed op with Rd=2 (IN or PSET) followed by non-timed ops"; LDI and CH ops keep it): one op per clock."""
+    c, va, vb = 3, 0xA7, 0x3E
+    src = (fill_src(c, QVALS[:33]) + ctl_src(1 << c, START) + STREAM_SRC + f"    LDI  R4, {va}\n    LDI  R5, {vb}\n"
+           + f"    PUSH {c}, R4, 0, 1\n    PUSH {c}, R5, 0, 1\n" + MARK_SRC + "    HALT\n")
+    pads, mon = await boot(dut, src, txq_probes(dut, [c]), host_oe=0x08, host_val=0)
+    pa, pb = (await until_commit(dut, mon, push_l(c), n=35, settle=0))[33:]
+    assert pb == pa + 1, f"fixture: the two PUSHes commit at {pa}, {pb}, not on two edges in a row"
+    await tick(dut, 300)
+    r = mon.rows
+    assert (r[pa][f"fc{c}"], r[pa + 1][f"fc{c}"]) == (33, 34), "PUSH A did not enter at its channel edge"
+    assert all(x[f"fc{c}"] == 34 for x in r[pa + 1:]), "count changed with PUSH B waiting and nothing sent"
+    assert not mon.commits(lambda w: w in (MARK, 0x4000)), "the op after PUSH B committed with the queue full"
+    e0 = mon.e
+    await rise_at(dut, pads, mon, e0, high=3)
+    E = e0 + 3
+    await until_commit(dut, mon, lambda w: w == MARK)
+    await drain(dut, pads, mon, 34)
+    cnt = [r[e][f"fc{c}"] for e in (E - 1, E, E + 1, E + 2)]
+    assert cnt == [34, 33, 33, 34], f"count at E - 1 .. E + 2 {cnt}: PUSH B must enter at E + 2"
+    sent = [v for _, v in pops(mon, c)]
+    assert sent == QVALS[:33] + [va, vb], f"units sent {sent}: want the 33, then A, then B"
+    txq_clean(mon, [c], "back to back")
+    mon.stop()
+    pads.stop()
+
+
+@cocotb.test(skip=GL, timeout_time=900, timeout_unit="sec")  # RTL probes
+async def test_push_full_stopped_reset(dut):
+    """Section 1, limits: "PUSH to a TX queue that never drains stalls the core forever ... The stall has no timeout".
+    2.1 PUSH stall: "A chip reset clears a waiting PUSH with everything else: its entry is not stored". A plain PUSH to a
+    full queue of a channel that was never started: for 5,000 clocks the count stays 34 and the op after it does not commit.
+    After a chip reset the queue is empty. A new program then runs (the core is free) and pushes one entry: the queue
+    holds that entry only, the waiting one never shows up."""
+    from chtb import Mon
+    from test_rx import asm, load
+    c, h = 3, chan(dut, 3)
+    src = fill_src(c, QVALS[:34]) + f"    LDI  R4, {QVALS[34]}\n    PUSH {c}, R4, 0, 1\n" + MARK_SRC + "    HALT\n"
+    pads, mon = await boot(dut, src, txq_probes(dut, [c]), host_oe=0x08, host_val=0)
+    p = (await until_commit(dut, mon, push_l(c), n=35, settle=0))[34]
+    await tick(dut, 5000)
+    assert all(x[f"fc{c}"] == 34 for x in mon.rows[p:]), "count changed in the wait"
+    assert not mon.commits(lambda w: w in (MARK, 0x4000)), "the op after the PUSH committed: the PUSH did not wait for good"
+    txq_clean(mon, [c], "stopped")
+    mon.stop()
+    dut.rst_n.value = 0
+    await tick(dut)
+    dut.rst_n.value = 1
+    await tick(dut)
+    assert (sig(h, "fc"), sig(h, "lflag")) == (0, 0), f"after the reset: count {sig(h, 'fc')}, L {sig(h, 'lflag')}, want 0, 0"
+    src = cfg_src(c, c, cpin=SCK, nm1=0, mode=1, dir=1, il=1) + push_src(c, 0x6B, 1) + MARK_SRC + "    HALT\n"
+    await load(dut, pads, asm(src))
+    mon = Mon(dut, txq_probes(dut, [c]))
+    await until_commit(dut, mon, lambda w: w == 0x4000, settle=60)
+    assert mon.commits(lambda w: w == MARK), "the new program did not run after the reset"
+    q = mon.chq(push_l(c))[0]
+    assert all(x[f"fc{c}"] == 1 for x in mon.rows[q:]), f"count after the reset and one PUSH {sorted({x[f'fc{c}'] for x in mon.rows[q:]})}, want 1"
+    assert int(h.f.value) & 0xFFFF == 0x6B, f"queue head {int(h.f.value) & 0xFFFF:#x}, want 0x6b (not the waiting {QVALS[34]:#x})"
+    mon.stop()
+    pads.stop()
+
+
+@cocotb.test(skip=GL)  # RTL probes
+async def test_wait_d_then_push_port(dut):
+    """Section 4, WAIT types, D: "A PUSH after a WAIT D that found room waits only for the port (2.1)". 2.1 PUSH stall:
+    "j <= 7 when every TX unit takes >= 10 clocks". ch3 is full (34), ch0..ch7 without ch3 hold 3 entries each; the program
+    does WAIT D on ch3, then the PUSH. One SCK rise pops all 8 at E: the reads take the port at E + 1 .. E + 8 (2.1 Refill
+    bound: "the reads are granted ch0 .. ch7 at E + 1 .. E + 8"). The PUSH commits after E, waits for the port (2.1 Port
+    rule) and its entry is in the queue at E + 9 (= E + 2 + j with j = 7); never a read and a write in one clock; L stays 0; all 35 units of ch3 go out in order."""
+    c, others = 3, (0, 1, 2, 4, 5, 6, 7)
+    src = (fill_src(c, QVALS[:34], others) + ctl_src(0xFF, START)
+           + f"    LDI  R4, {QVALS[34]}\n    LDI  R1, {1 << c}\n    LDI  R2, 0\n    LDI  R3, 0\n    WAIT R1, R2, R3\n"
+           + f"    PUSH {c}, R4, 0, 1\n" + MARK_SRC + "    HALT\n")
+    pads, mon = await boot(dut, src, txq_probes(dut, range(8)), host_oe=0x08, host_val=0)
+    await until_commit(dut, mon, is_ch(4), settle=20)
+    assert not mon.commits(push_l(c), after=mon.commits(is_ch(4))[0]), "fixture: the PUSH committed before there was room"
+    e0 = mon.e
+    await rise_at(dut, pads, mon, e0, high=3)
+    E, r = e0 + 3, mon.rows
+    await until_commit(dut, mon, lambda w: w == MARK)
+    await drain(dut, pads, mon, 34)
+    p = mon.commits(push_l(c))[34]
+    assert all((r[E - 1][f"fc{x}"], r[E][f"fc{x}"]) == ((34, 33) if x == c else (3, 2)) for x in range(8)), "fixture: not all 8 popped at E"
+    assert E < p + 1 <= E + 8, f"fixture: PUSH channel edge {p + 1} is not in the clocks of the reads, E + 1 .. E + 8 (E = {E})"
+    n = next(e for e in range(E + 1, len(r)) if r[e][f"fc{c}"] == 34)
+    assert n == E + 9, f"the entry is in the queue at E + {n - E} (PUSH commit at E + {p - E}), want E + 9: the first clock with no read"
+    sent = [v for _, v in pops(mon, c)]
+    assert sent == QVALS, f"units sent {sent}, want the 35 in order"
+    txq_clean(mon, range(8), "wait D")
+    mon.stop()
+    pads.stop()
+
+
+@cocotb.test(skip=GL)  # RTL probes
+async def test_push_no_stall_cases(dut):
+    """2.1 No stall: "PUSH with l = 0, or PUSH to an RX channel, never stalls. A push to an RX channel is ignored".
+    ch6 TX (never started) holds 34 entries. Then PUSH ch6 with l = 0, and PUSH with l = 1 to ch2 (RX). Each op after
+    them commits exactly as many clocks after the first of them as in the same program with 33 entries (queue not full).
+    The count of ch6 stays 34, L = 0; on ch2 slot 0, uv and L do not change."""
+    tx, rx = 6, 2
+    gaps = []
+    for n in (33, 34):
+        src = (cfg_src(rx, MOSI, cpin=SCK, nm1=7, msb=1, mode=1, nb=1) + cfg_src(tx, 2, mode=0, dir=1, il=1)
+               + "".join(push_src(tx, v, 1) for v in QVALS[:n])
+               + f"    LDI  R4, 0xE7\n    PUSH {tx}, R4, 1, 0\n" + MARK_SRC + f"    PUSH {rx}, R4, 0, 1\n    LDI  R7, 0x5B\n    HALT\n")
+        probes = {**tx_probes(dut, tx), **{"rx_" + k: f for k, f in rx_probes(dut, rx).items()}}
+        pads, mon = await boot(dut, src, probes, host_oe=0x18, host_val=0)
+        p0 = (await until_commit(dut, mon, lambda w: is_ch(2)(w) and (w >> 9) & 7 == tx and not (w >> 3) & 1, settle=0))[0]
+        await tick(dut, 300)
+        ops = [mon.commits(f) for f in (lambda w: w == MARK, push_l(rx), lambda w: w == 0x075B, lambda w: w == 0x4000)]
+        assert all(len(x) == 1 for x in ops), f"{n} entries: commits after the l = 0 PUSH {ops}: an op did not commit (stall)"
+        gaps.append([x[0] - p0 for x in ops])
+        r = mon.rows
+        assert all(x["fc"] == n and x["lflag"] == 0 for x in r[p0:]), f"{n} entries: ch{tx} count or L changed"
+        q = ops[1][0] + 1                                       # channel edge of the PUSH to the RX channel
+        rxs = {(x["rx_slot0"], x["rx_uv"], x["rx_lflag"]) for x in r[q - 2:]}
+        assert rxs == {(r[q - 2]["rx_slot0"], 0, 0)}, f"{n} entries: PUSH to the RX channel changed (slot 0, uv, L): {rxs}"
+        mon.stop()
+        pads.stop()
+    assert gaps[1] == gaps[0], f"full queue: ops at {gaps[1]} after the l = 0 PUSH, not full: {gaps[0]} (no stall: the same)"
+
+
+@cocotb.test(skip=GL, timeout_time=900, timeout_unit="sec")  # RTL probes
+async def test_push_entry_is_rs_at_commit(dut):
+    """2.1 PUSH stall: "The entry is the value Rs has, with forwarding, at the commit of the PUSH in the core; it is held
+    in the stage"; section 4, Rs forwarding: "The forwarded value is taken at the commit and held in the CH stage".
+    ch1 UART (B = 16) is sending, its queue is full: the count is 34 in the clock after the commit of the PUSH, so it
+    waits. IN R2, R0, Rd (uio7 high: R0 0x00 -> 0x80, isa.md IN) and then PUSH R0: R0 at the commit of the PUSH is the
+    forwarded 0x80. The entry sent last on uo2 is 0x80 (the register held 0x00 before the IN). All 36 units in order."""
+    c, bt = 1, 16
+    vals = [0x5D] + QVALS[:34]       # the first is popped at once, 34 fill the queue
+    seen = set()
+    for rd in (2, 3):
+        for mid in ("", "    LDI  R5, 0x11\n"):
+            tag = f"Rd={rd} mid={bool(mid)}"
+            src = (cfg_src(c, 2, b=bt, nm1=7, mode=0, dir=1, se=1, il=1) + ctl_src(1 << c, START)
+                   + "".join(push_src(c, v, 1) for v in vals)
+                   + f"    LDI  R0, 0\n    LDI  R2, 0xFF\n    LDI  R3, {rd}\n    IN   R2, R0, R3\n{mid}"
+                   + f"    PUSH {c}, R0, 0, 1\n" + MARK_SRC + "    HALT\n")
+            pads, mon = await boot(dut, src, {**tx_probes(dut, c), **fwd_probes(dut, c)}, host_oe=0x80, host_val=0x80)
+            p = (await until_commit(dut, mon, push_l(c), n=36, settle=0))[35]
+            await until_commit(dut, mon, lambda w: w == MARK, timeout=600)
+            await tick(dut, 37 * 10 * bt)
+            assert mon.rows[p]["fc"] == 34, f"{tag}: fixture: count {mon.rows[p]['fc']} in the clock after the PUSH commit, the PUSH did not wait"
+            seen.add(mon.rows[p - 1]["br"])
+            got = uart_frames(mon, 2, bt, 8)
+            assert got == vals + [0x80], f"{tag}: units on uo2 {[hex(x) for x in got]}, want the 35, then 0x80"
+            assert not mon.rises("lflag"), f"{tag}: L set"
+            mon.stop()
+            pads.stop()
+    assert {"fire", "wr"} <= seen, f"fixture: Rs paths of the PUSH {seen}, want the IN sample and the deferred IN write"
+
+
+@cocotb.test(timeout_time=2000, timeout_unit="sec")
+async def test_push_l0_full_staging_pins(dut):
+    """Gate-level safe, pads only. 2.1 No stall: "PUSH with l = 0 ... never stalls"; "A PUSH with l = 0 to a full queue
+    writes its byte to the staging register as always". ch0 UART, 16-bit units (B = 16: one pop per 288 clocks), started
+    empty: 35 PUSHes of one byte (first popped at once, then count 34, done within 35 x 4 clocks, isa.md one op per 2
+    clocks). Then PUSH b = 1, l = 0 of 0xC9 with the queue full, then PUSH b = 0, l = 1 of 0x35 (waits for a pop).
+    The last unit on uo0 is 0xC935. RTL only: the op after the l = 0 PUSH commits with the count still 34 since that PUSH
+    (no pop in between, so it did not wait: "Only a pop or a chip reset ends the wait", section 1)."""
+    from chtb import Mon
+    from test_rx import Pads, asm, load, reset
+    c, bt = 0, 16
+    vals = [0x5D] + QVALS[:34]
+    src = (cfg_src(c, 0, b=bt, nm1=15, mode=0, dir=1, se=1, il=1) + ctl_src(1 << c, START)
+           + "".join(push_src(c, v, 1) for v in vals)
+           + f"    LDI  R4, 0xC9\n    PUSH {c}, R4, 1, 0\n" + MARK_SRC + f"    LDI  R4, 0x35\n    PUSH {c}, R4, 0, 1\n    HALT\n")
+    await reset(dut)
+    pads = Pads(dut)
+    await load(dut, pads, asm(src))
+    mon = Mon(dut, None if GL else txq_probes(dut, [c]), pads_only=GL)
+    await tick(dut, 18 * bt * 38 + 300)
+    mon.stop()
+    pads.stop()
+    got = uart_frames(mon, 0, bt, 16)
+    assert got == vals + [0xC935], f"units on uo0 {[hex(x) for x in got]}, want the 35 bytes, then 0xc935"
+    if not GL:
+        p0 = mon.commits(lambda w: is_ch(2)(w) and (w >> 9) & 7 == c and not (w >> 3) & 1)[0]
+        m = mon.commits(lambda w: w == MARK)[0]
+        cnt = {x[f"fc{c}"] for x in mon.rows[p0 - 1:m + 1]}
+        assert cnt == {34}, f"count from the l = 0 PUSH (commit {p0}) to the next op (commit {m}) {sorted(cnt)}, want 34 only"
+        txq_clean(mon, [c], "l = 0")
+
+
+@cocotb.test(skip=GL)  # RTL probes
+async def test_push_at_pop_edges(dut):
+    """2.1 PUSH stall, PUSH and Port rule: a PUSH with its channel edge Q at E - 1, E and E + 1 of the pop at E of a full
+    queue. Q = E - 1 and Q = E: count = 34 in the clock before Q, so it waits, and "A pop at edge E on a full queue lets
+    the entry of the stalled PUSH enter at E + 2 + j" (j = 0). Q = E + 1: count is 33, the entry must go to txstore, and the refill read
+    of the pop is granted at E + 1 (2.1 Refill) and takes the port in that clock: E + 2. In all three the entry enters at
+    E + 2, the op after the PUSH commits at that edge ("starts at the edge its entry enters ...: a 1-clock op commits at that edge"), nothing is lost, the
+    order is kept, L stays 0."""
+    c = 3
+    src = (fill_src(c, QVALS[:34]) + ctl_src(1 << c, START) + "    LDI  R5, 30\nd:\n    DJNZ R5, d\n"
+           + f"    LDI  R4, {QVALS[34]}\n    PUSH {c}, R4, 0, 1\n" + MARK_SRC + "    HALT\n")
+    pads, mon = await boot(dut, src, txq_probes(dut, [c]), host_oe=0x08, host_val=0)
+    q = (await until_commit(dut, mon, push_l(c), n=35, settle=0))[34] + 1
+    mon.stop()
+    pads.stop()
+    for d in (-1, 0, 1):
+        tag = f"Q = E {d:+d}"
+        E = q - d
+        pads, mon = await boot(dut, src, txq_probes(dut, [c]), host_oe=0x08, host_val=0)
+        await rise_at(dut, pads, mon, E - 3, high=3)
+        m = (await until_commit(dut, mon, lambda w: w == MARK))[0]
+        await drain(dut, pads, mon, 34)
+        r = mon.rows
+        assert mon.chq(push_l(c))[34] == q, f"{tag}: fixture: the PUSH moved"
+        cnt = [r[e][f"fc{c}"] for e in (E - 1, E, E + 1, E + 2)]
+        assert cnt == [34, 33, 33, 34], f"{tag}: count at E - 1 .. E + 2 {cnt}, want 34, 33, 33, 34 (entry at E + 2)"
+        assert m == E + 2, f"{tag}: the op after the PUSH commits at E + {m - E}, want E + 2"
+        sent = [v for _, v in pops(mon, c)]
+        assert sent == QVALS, f"{tag}: units sent {sent}, want the 35 in order"
+        txq_clean(mon, [c], tag)
+        mon.stop()
+        pads.stop()
+
+
+@cocotb.test(skip=GL)  # RTL probes
+async def test_push_wait_in_timed_hold(dut):
+    """2.1 PUSH stall: "A PUSH that waits inside a timed hold: the next timed op starts at the edge the entry enters, or at
+    its normal time if that is later"; "A pop at edge E on a full queue lets the entry of the stalled PUSH enter at
+    E + 2 + j" (j = 0 here: one channel). PSET uo7 low with a hold of Rd, the PUSH hidden in the hold, PSET uo7 high.
+    With 33 entries (no wait) uo7 rises at its normal time: Rd clocks plus the cost of one hidden non-timed op after the
+    fall (isa.md Fetch: "Rd=4 +1 ... Rd>=6 0", not streaming). With 34 entries the PUSH waits; the pop at E comes later
+    than that normal time (fixture) and lets the entry in at E + 2: uo7 rises at E + 2. The start of a timed op is the
+    edge its pin changes (isa.md Duration: "The start clock is one of the duration clocks"). Rd = 4 and 20.
+    A normal time later than the edge the entry enters: test_push_port_wait_in_timed_hold_normal_time."""
+    c = 3
+    for rd, cost in ((4, 1), (20, 0)):
+        for n in (33, 34):
+            tag = f"Rd={rd} {n} entries"
+            src = (fill_src(c, QVALS[:n]) + ctl_src(1 << c, START)
+                   + f"    LDI  R5, 0x77\n    LDI  R6, {rd}\n    LDI  R4, {QVALS[34]}\n"
+                   + f"    PSET R5, 0, R6\n    PUSH {c}, R4, 0, 1\n    PSET R5, 1, R6\n    HALT\n")
+            pads, mon = await boot(dut, src, txq_probes(dut, [c]), host_oe=0x08, host_val=0)
+            await until_commit(dut, mon, push_l(c), n=n + 1, settle=30)
+            E = None
+            if n == 34:
+                assert mon.pad(mon.e, 7) == 0, f"{tag}: uo7 rose with the PUSH waiting"
+                e0 = mon.e
+                await rise_at(dut, pads, mon, e0, high=3)
+                await tick(dut, 40)
+                E = e0 + 3
+                cnt = [mon.rows[e][f"fc{c}"] for e in (E - 1, E, E + 1, E + 2)]
+                assert cnt == [34, 33, 33, 34], f"{tag}: fixture: count at E - 1 .. E + 2 {cnt}"
+            fall = next(e for e in range(1, mon.e) if mon.pad(e, 7) == 0)
+            rise = next((e for e in range(fall, mon.e + 1) if mon.pad(e, 7) == 1), None)
+            assert rise is not None, f"{tag}: uo7 did not rise"
+            if n == 33:
+                assert rise - fall == rd + cost, f"Rd={rd}: no wait: uo7 low for {rise - fall} clocks, want Rd + {cost} (isa.md)"
+            else:
+                assert fall + rd + cost < E + 2, f"{tag}: fixture: the entry enters at {E + 2}, not after the normal time {fall + rd + cost}"
+                assert rise == E + 2, f"{tag}: uo7 rises at E + {rise - E}, want E + 2, the edge the entry enters (E = {E})"
+            txq_clean(mon, [c], tag)
+            mon.stop()
+            pads.stop()
+
+
+@cocotb.test(skip=GL)  # RTL probes
+async def test_push_port_wait_in_timed_hold_normal_time(dut):
+    """2.1 PUSH stall: "A PUSH that waits inside a timed hold: the next timed op starts at the edge the entry enters, or at
+    its normal time if that is later". The set-up of test_txq_port_wait: ch0 (clock TX, N = 1) pops at a SCK rise and
+    its refill read takes the txstore port in the clock of a PUSH to ch5 that must go to txstore, so that entry enters
+    one clock late, at P + 1 (P = the channel edge of the PUSH). Here the PUSH stands between PSET uo7 low, Rd and PSET
+    uo7 high. Normal time of the second PSET (isa.md Fetch, not streaming, "Cost of one non-timed op between two timed
+    ops, in clocks after Rd: ... Rd=5 +2"): Rd + cost = 7 clocks after the fall. Fixture: P + 1 is earlier than that
+    (P is measured; isa.md does not give the commit edge of the hidden PUSH). So uo7 rises at the normal time, with the
+    port wait and without it (no SCK rise).
+    Rd = 5 only: with a hold of 1 the entry cannot enter before the normal time in this program (owner 2027-01-01)."""
+    a, b = 0, 5
+    for rd, cost in ((5, 2),):
+        src = (cfg_src(a, MISO, cpin=SCK, nm1=0, mode=1, dir=1, il=1) + cfg_src(b, 2, mode=0, dir=1, il=1)
+               + "".join(push_src(a, v, 1) for v in (0x66, 0x1B, 0xE4, 0x72)) + push_src(b, 0x81, 1) + push_src(b, 0x42, 1)
+               + ctl_src(1 << a, START) + "    LDI  R5, 8\nd:\n    DJNZ R5, d\n"
+               + f"    LDI  R5, 0x77\n    LDI  R6, {rd}\n    LDI  R4, 0xBD\n"
+               + f"    PSET R5, 0, R6\n    PUSH {b}, R4, 0, 1\n    PSET R5, 1, R6\n    HALT\n")
+        P = None
+        for wait in (0, 1):
+            tag = f"Rd={rd} port wait {wait}"
+            pads, mon = await boot(dut, src, txq_probes(dut, [a, b]), host_oe=0x08, host_val=0)
+            if wait:
+                await rise_at(dut, pads, mon, P - 4)               # pop at P - 1, refill read in the clock before P
+            await until_commit(dut, mon, lambda w: w == 0x4000, settle=12)
+            r, q = mon.rows, mon.chq(is_ch(2))[6]
+            P = q if P is None else P
+            assert q == P, f"{tag}: fixture: the PUSH moved (channel edge {q}, was {P})"
+            cnt = [r[e][f"fc{b}"] for e in (P - 1, P, P + 1)]
+            assert cnt == ([2, 2, 3] if wait else [2, 3, 3]), f"{tag}: fixture: ch{b} count at P - 1, P, P + 1 {cnt}"
+            assert not wait or (r[P - 1]["g"], r[P - 1]["wen"]) == (a, 0), f"{tag}: fixture: no refill read in the PUSH clock"
+            fall = next(e for e in range(1, mon.e) if mon.pad(e, 7) == 0)
+            rise = next((e for e in range(fall, mon.e + 1) if mon.pad(e, 7) == 1), None)
+            assert rise is not None, f"{tag}: uo7 did not rise"
+            assert P + 1 < fall + rd + cost, f"{tag}: fixture: the entry edge {P + 1} is not earlier than the normal time {fall + rd + cost}"
+            assert rise - fall == rd + cost, f"{tag}: uo7 low for {rise - fall} clocks, want the normal time Rd + {cost} (isa.md)"
+            txq_clean(mon, [a, b], tag)
+            mon.stop()
+            pads.stop()
+
+
+B8_OPS = {"JC": "    JC   R5, t\nt:\n", "RCV": "    RCV  R2, 5, 0\n", "WAIT": "    WAIT R1, R2, R3\n"}
+
+
+@cocotb.test(skip=GL, timeout_time=1500, timeout_unit="sec")  # RTL probes
+async def test_push_wait_then_2clock_op(dut):
+    """2.1 PUSH stall: "The op after a PUSH that waited starts at the edge its entry enters ...: a 1-clock op commits at
+    that edge, and a 2-clock op (JC, RCV) or a WAIT takes that edge as the commit edge of its own timing"; "A pop at edge
+    E on a full queue lets the entry of the stalled PUSH enter at E + 2 + j" (j = 0). ch3 (N = 1, one pop per SCK rise)
+    holds 34 entries, the 35th PUSH waits, one SCK rise pops at E = e0 + 3 (section 5), the entry enters at Y = E + 2.
+    The op after the PUSH, then LDI R7 and LDI R6:
+    JC (index 31, "constant 0 (always jumps)", to the next word), section 4 JC visibility rule: "in a stream the next op
+    commits at Y + 2 ... not streaming, at Y + 3".
+    RCV (ch5, never used), section 4 Fetch: "in a stream the next op commits at C + 2, else at C + 3".
+    WAIT (ch3, type F "TX: count > 0", true at the first check), section 4 WAIT types: "With no hold before the WAIT: the
+    next op commits at C + 2, the op after it at C + 4".
+    Not streaming, and in a stream (isa.md Streaming: IN with Rd = 2 starts it; LDI and CH ops keep it; 2.1: "A
+    waiting PUSH does not stop a stream")."""
+    c = 3
+    for stream in (0, 1):
+        for name, code in B8_OPS.items():
+            tag = f"{name} stream {stream}"
+            src = (STREAM_SRC * stream + fill_src(c, QVALS[:34]) + ctl_src(1 << c, START)
+                   + f"    LDI  R5, 31\n    LDI  R1, {1 << c}\n    LDI  R2, 0\n    LDI  R3, 4\n"
+                   + f"    LDI  R4, {QVALS[34]}\n    PUSH {c}, R4, 0, 1\n" + code + MARK_SRC + "    LDI  R6, 0xA5\n    HALT\n")
+            pads, mon = await boot(dut, src, txq_probes(dut, [c]), host_oe=0x08, host_val=0)
+            pc = await until_commit(dut, mon, push_l(c), n=35, settle=20)
+            assert pc[33] - pc[32] == (2 if stream else 4), f"{tag}: fixture: LDI + PUSH take {pc[33] - pc[32]} clocks"
+            assert not mon.commits(lambda w: w in (MARK, L2)), f"{tag}: an op after the PUSH committed with the queue full"
+            e0 = mon.e
+            await rise_at(dut, pads, mon, e0, high=3)
+            E, r = e0 + 3, mon.rows
+            await until_commit(dut, mon, lambda w: w == 0x4000, settle=6)
+            cnt = [r[e][f"fc{c}"] for e in (E - 1, E, E + 1, E + 2)]
+            assert cnt == [34, 33, 33, 34], f"{tag}: fixture: count at E - 1 .. E + 2 {cnt}: the entry must enter at E + 2"
+            y = E + 2
+            m, l2 = mon.commits(lambda w: w == MARK), mon.commits(lambda w: w == L2)
+            if name == "WAIT":
+                assert (m, l2) == ([y + 2], [y + 4]), f"{tag}: ops after the WAIT commit at {m}, {l2}, want Y + 2, Y + 4 (Y = {y}, the edge the entry enters)"
+            else:
+                k = 2 if stream else 3
+                assert m == [y + k], f"{tag}: the op after the {name} commits at {m}, want Y + {k} (Y = {y}, the edge the entry enters)"
+            txq_clean(mon, [c], tag)
+            mon.stop()
+            pads.stop()
+
+
+@cocotb.test(skip=GL)  # RTL probes
+async def test_rx_data_steady_time(dut):
+    """Section 5, Data-in steady time (clock modes): "The bit taken is the level of DPIN at the first system clock edge
+    after the sampling CPIN edge at the pin ... A change at the edge or before it is taken as the new level"; "DPIN must
+    be steady from the sampling edge until 1 clock after it". ch2 RX, SCK rise, 8 bits. In each bit MOSI changes from
+    `old` to ~old at `off` clocks from the SCK rise (both driven at e0 + 1 ns). off = -2, -1, 0: the new level is taken;
+    off = 1, 2, 3: the old level. The old levels are a mixed pattern, so rises and falls are both in each unit.
+    Nothing is driven inside the 0 to 1 clock window."""
+    c = 2
+    src = cfg_src(c, MOSI, cpin=SCK, nm1=7, msb=1, mode=1, nb=1) + ctl_src(1 << c, START) + "    HALT\n"
+    pads, mon = await boot(dut, src, rx_probes(dut, c), host_oe=0x18, host_val=0)
+    await until_commit(dut, mon, is_ch(3), settle=6)
+    for off in (-2, -1, 0, 1, 2, 3):
+        pat = pattern(8, 91 + off)
+        for old in pat:
+            set_uio(pads, MOSI, old)
+            for i in range(8):
+                if i == 4:
+                    set_uio(pads, SCK, 1)
+                if i == 4 + off:
+                    set_uio(pads, MOSI, 1 - old)
+                await tick(dut)
+            set_uio(pads, SCK, 0)
+            await tick(dut, 3)
+        await tick(dut, 6)
+        want = unit_value([1 - b if off <= 0 else b for b in pat], 1)
+        got = mon.rows[mon.e]["slot0"]
+        assert got == want, f"MOSI change {off:+d} clocks from the SCK rise: unit {got:#04x}, want {want:#04x} (old levels {pat})"
+    mon.stop()
+    pads.stop()
+
+
+@cocotb.test(skip=GL)  # RTL probes
+async def test_cfg_clears_l(dut):
+    """Section 4, CFGA: "Channel c stops. TX queue (2.1), pv, uv, k, L, UR clear"; CFGB: "Same clear as CFGA". L of an RX
+    NB = 1 channel (ch3: a unit overwritten in slot 0, section 2 RX unit done) and L of a TX channel (ch6: a queued unit
+    cut by the gate after 3 of 8 bits, section 2 Gate goes inactive) are 1 before the channel edge of the CFGA / CFGB of
+    that channel and 0 from it. The CFG of ch3 does not clear L of ch6."""
+    rx = dict(cpin=SCK, nm1=3, msb=1, mode=1, nb=1)
+    tx = dict(cpin=SCK, gpin=CS, ge=1, gpol=0, nm1=7, msb=1, mode=1, dir=1, il=1)
+    h3, h6 = chan(dut, 3), chan(dut, 6)
+    for fn, only in ((0, cfga_only), (1, cfgb_only)):
+        src = (cfg_src(3, MOSI, **rx) + cfg_src(6, 3, **tx) + push_src(6, 0x5C, 1) + ctl_src(0x48, START)
+               + "    LDI  R5, 120\nd:\n    DJNZ R5, d\n" + only(3, MOSI, **rx) + only(6, 3, **tx) + "    HALT\n")
+        pads, mon = await boot(dut, src, {"l3": lambda: sig(h3, "lflag"), "l6": lambda: sig(h6, "lflag")},
+                               host_oe=0x1C, host_val=0)
+        await until_commit(dut, mon, is_ch(3), settle=4)
+        await clock_bits(dut, pads, mon, pattern(8, 73)[:3], 1, 2, 2)
+        set_uio(pads, CS, 1)             # ch6: gate inactive after 3 of 8 bits
+        await tick(dut, 2)
+        await clock_bits(dut, pads, mon, pattern(8, 73)[3:], 1, 2, 2)
+        await until_commit(dut, mon, is_ch(fn), n=4, settle=3)
+        q3, q6 = mon.chq(is_ch(fn))[2:4]
+        r, tag = mon.rows, "CFGB" if fn else "CFGA"
+        assert (r[q3 - 1]["l3"], r[q3 - 1]["l6"]) == (1, 1), f"{tag}: fixture: L before the CFG: ch3 {r[q3 - 1]['l3']}, ch6 {r[q3 - 1]['l6']}"
+        assert (r[q3]["l3"], r[q3]["l6"]) == (0, 1), f"{tag} of ch3 at {q3}: L ch3 {r[q3]['l3']}, ch6 {r[q3]['l6']}, want 0, 1"
+        assert (r[q6 - 1]["l6"], r[q6]["l6"]) == (1, 0), f"{tag} of ch6 at {q6}: L {r[q6 - 1]['l6']} -> {r[q6]['l6']}, want 1 -> 0"
+        assert not any(x["l3"] or x["l6"] for x in r[q6:]), f"{tag}: L set again"
         mon.stop()
         pads.stop()
 
@@ -4870,6 +5500,44 @@ async def test_wl_low_again(dut):
         assert fa[0] == want, f"low again at release + {x - r}: fall {fa[0]}, want {want}"
     fa, _ = await wl_run(dut, [(4, 6), (8, 20), (21, 22)], 200, [0x0A], n=4, b=b)
     assert fa[0] == r + b + 3 + 2 + 12 + 1, f"three pulls in one bit: fall {fa[0]}"
+
+
+@cocotb.test(skip=GL)  # RTL probes
+async def test_wl_cut_in_stretched_bit(dut):
+    """Section 2, Gate goes inactive, Borders: "A cut while the last bit is stretched by WL: L <- 1"; Wait for line: "While
+    the channel has released the line (q = 1) and s1(DPIN) = 0, the bit timer does not count and the bit does not end".
+    ch2 period TX (B = 12, N = 4, LSB first, SE = 0, IL = 1, OD on uio2, WL = 1), gate on uio3 (active low), one unit 0x8:
+    three low bits, then the released last bit, on the pad from A + 2 + 3 B (section 5, Period TX; "A low bit is B clocks
+    on the pad"). The gate is seen inactive at S = A + 6 B + 5: 2 B after the last bit ends with the line free (section 5:
+    it "ends B + 3 clocks after the line goes high at the pin").
+    a) the bench holds the line low from the gate fall on: the last bit has not ended: L = 1, set at S + 1.
+    b) the line is free: the unit has ended and the cut is in the idle unit after it (UR = 1): L = 0 ("An idle unit sets
+    nothing"). So the L of a) comes from the stretch."""
+    c, b, gate = 2, 12, 11
+    for hold, want in ((1, 1), (0, 0)):
+        tag = "line held low" if hold else "line free"
+        src = (cfg_src(c, WL_P, gpin=gate, ge=1, gpol=0, b=b, nm1=3, mode=0, dir=1, il=1, od=1, wl=1)
+               + push_src(c, 0x8, 1) + ctl_src(1 << c, START) + "    HALT\n")
+        pads, mon = await boot(dut, src, tx_probes(dut, c), host_oe=1 << (gate - 8), host_val=1 << (gate - 8),
+                               od=1 << (WL_P - 8))
+        await until_commit(dut, mon, is_ch(3), settle=6)
+        a = mon.e + 2
+        set_uio(pads, gate, 0)
+        if hold:
+            pads.drive(target=0xFF & ~(1 << (WL_P - 8)))
+        await tick(dut, 6 * b + 5)
+        set_uio(pads, gate, 1)
+        up = mon.e                           # gate seen inactive at S = up + 2 = A + 6 B + 5
+        await tick(dut, 20)
+        mon.stop()
+        pads.stop()
+        r, x = mon.rows, a + 2 + 3 * b
+        assert (mon.oe(x - 1, WL_P), mon.oe(x, WL_P)) == (1, 0), f"{tag}: fixture: the last bit is not released at A + 2 + 3 B"
+        assert not any(mon.oe(e, WL_P) for e in range(x, up + 1)), f"{tag}: fixture: the chip pulled the line low before the cut"
+        assert all((r[e]["uin"] >> (WL_P - 8)) & 1 == 1 - hold for e in range(x, up + 1)), f"{tag}: fixture: line level in the last bit"
+        assert hold or r[up]["ur"] == 1, f"{tag}: fixture: no idle unit after the unit (UR = 0)"
+        assert r[-1]["lflag"] == want, f"{tag}: L = {r[-1]['lflag']}, want {want}"
+        assert mon.rises("lflag") == ([up + 3] if want else []), f"{tag}: L rises at {mon.rises('lflag')}, want {[up + 3] if want else []} (S + 1)"
 
 
 @cocotb.test(skip=GL)  # RTL probes / cycle-exact RTL edges
@@ -6388,3 +7056,193 @@ async def test_st_after_inw(dut):
                     assert all(r[q] == x for q, x in want.items()), f"{tag}: registers {r}, want {want}"
                     mon.stop()
                     pads.stop()
+
+
+# ------------------------------------------------------------------ PUSH stall: WAIT timeout, word 511, OUTM stream (owner 2027-01-01)
+
+async def pins_boot(dut, words, chs, dmem=()):
+    """Reset, load dmem and the program words, SCK driven low. Monitor: pads only at gate level, else the TX queue
+    probes of chs."""
+    from chtb import Mon
+    from test_rx import Pads, load, load_dmem_pads, reset
+    await reset(dut)
+    pads = Pads(dut)
+    pads.drive(host_oe=0x08, host_val=0)
+    if dmem:
+        await load_dmem_pads(dut, pads, list(dmem))
+        pads.drive(host_oe=0x08, host_val=0)    # load_dmem_pads releases uio[1:0]
+    await load(dut, pads, words)
+    return pads, Mon(dut, None if GL else txq_probes(dut, chs), pads_only=GL)
+
+
+@cocotb.test(timeout_time=1500, timeout_unit="sec")
+async def test_push_wait_then_wait_timeout(dut):
+    """2.1 PUSH stall: "The op after a PUSH that waited starts at the edge its entry enters ...: ... a 2-clock op (JC, RCV)
+    or a WAIT takes that edge as the commit edge of its own timing"; "A pop at edge E on a full queue lets the entry of
+    the stalled PUSH enter at E + 2 + j" (j = 0). Section 5, WAIT: "a timeout T ends the wait as a condition true at
+    X = C + T (C = the WAIT commit edge)"; "a buffered timed op moves its pad at X + 3". Section 4: WAIT "Rd[7:6] timeout:
+    ... 01 256"; types "110, 111: never true".
+    ch3 (N = 1, one pop per SCK rise) holds 34 entries, the 35th PUSH waits; directly after it WAIT (both types 110,
+    timeout 256), then PSET uo7 low. The program is at the PUSH within 400 clocks (isa.md: one op per 2 clocks, about 90
+    ops). One SCK rise driven after e0 pops at E = e0 + 3 (section 5: S = e0 + 2, commit at S + 1), the entry enters at
+    Y = E + 2 = C, so uo7 falls at Y + 256 + 3 and not before. Not streaming, and in a stream (isa.md Streaming: IN with
+    Rd = 2 starts it). Gate-level safe (pads only). RTL also (fixture): the count is 34, 33, 33, 34 at E - 1 .. E + 2;
+    the LDI before the PUSH and the PUSH commit 1 clock apart in the stream and 2 clocks apart without it (isa.md
+    Streaming: "one op per clock"; "Without the start op, a run of non-timed ops is one op per 2 clocks")."""
+    from test_rx import asm
+    c, t = 3, 256
+    for stream in (0, 1):
+        tag = f"stream {stream}"
+        src = (STREAM_SRC * stream + fill_src(c, QVALS[:34]) + ctl_src(1 << c, START)
+               + f"    LDI  R1, {1 << c}\n    LDI  R2, 0\n    LDI  R3, {(1 << 6) | 0o66}\n    LDI  R5, 0x77\n    LDI  R6, 2\n"
+               + f"    LDI  R4, {QVALS[34]}\n    PUSH {c}, R4, 0, 1\n    WAIT R1, R2, R3\n    PSET R5, 0, R6\n    HALT\n")
+        pads, mon = await pins_boot(dut, asm(src), [c])
+        await tick(dut, 400)
+        e0 = mon.e
+        await rise_at(dut, pads, mon, e0, high=3)
+        await tick(dut, t + 40)
+        E = e0 + 3
+        y = E + 2
+        if not GL:
+            cnt = [mon.rows[e][f"fc{c}"] for e in (E - 1, E, E + 1, E + 2)]
+            assert cnt == [34, 33, 33, 34], f"{tag}: fixture: count at E - 1 .. E + 2 {cnt}: the PUSH did not wait for the pop at E"
+            gap = mon.commits(push_l(c))[34] - mon.commits(lambda w: w == 0x0400 | QVALS[34])[0]
+            assert gap == (1 if stream else 2), f"{tag}: fixture: the LDI before the PUSH and the PUSH commit {gap} clocks apart, want {1 if stream else 2}"
+        falls = [e for e in range(1, mon.e + 1) if mon.pad(e, 7) == 0 and mon.pad(e - 1, 7) == 1]
+        assert falls == [y + t + 3], f"{tag}: uo7 falls at {falls}, want Y + 256 + 3 = {y + t + 3} (Y = {y}, the edge the entry enters)"
+        if not GL:
+            txq_clean(mon, [c], tag)
+        mon.stop()
+        pads.stop()
+
+
+@cocotb.test(timeout_time=2000, timeout_unit="sec")
+async def test_push_wait_word_511(dut):
+    """2.1 PUSH stall: "A PUSH that waits at word 511: the core halts (halt after word 511), the PUSH stays in the stage
+    and its entry enters as usual"; "A pop at edge E on a full queue lets the entry of the stalled PUSH enter at
+    E + 2 + j" (j = 0: one channel). isa.md: "After word 511 the core halts, as if a HALT stood there".
+    ch0 UART (B = 32, N = 8, SE = 1: one pop per 320 clocks, section 5 Period TX) is started empty. 35 PUSHes: the first
+    is popped at once (section 2, TX details: "a push starts a frame at once"), 34 fill the queue, all within 35 x 4
+    clocks (isa.md: one op per 2 clocks). Then JMP 511, and word 511 is the 36th PUSH: the queue is full, it waits.
+    All 36 units come out on uo0, whole and in push order. Gate-level safe (pads only).
+    RTL also: the count is 34 in the clock after the commit of the PUSH at word 511 (fixture); at the next pop E the
+    count is 34, 33, 33, 34 at E - 1 .. E + 2; word 0 does not run again (one CFGA, 36 PUSHes); no op at all commits
+    after the PUSH at word 511; L stays 0."""
+    from test_rx import asm
+    c, bt = 0, 32
+    vals = [0x5D] + QVALS
+    head = asm(cfg_src(c, 0, b=bt, nm1=7, mode=0, dir=1, se=1, il=1) + ctl_src(1 << c, START)
+               + "".join(push_src(c, v, 1) for v in vals[:35]) + f"    LDI  R4, {vals[35]}\n    JMP  511\n")
+    words = head + [0x4000] * (511 - len(head)) + asm(f"    PUSH {c}, R4, 0, 1\n")
+    assert len(words) == 512 and push_l(c)(words[511]), "fixture: word 511 is not the PUSH"
+    pads, mon = await pins_boot(dut, words, [c])
+    await tick(dut, 10 * bt * 38 + 300)         # 36 units of 320 clocks, plus the program; fixed wait (no internal handle)
+    mon.stop()
+    pads.stop()
+    got = uart_frames(mon, 0, bt, 8)
+    assert got == vals, f"units on uo0 {[hex(x) for x in got]}, want the 36 pushed in order, the one of word 511 last"
+    if not GL:
+        r, pc = mon.rows, mon.commits(push_l(c))
+        assert (len(pc), len(mon.commits(is_ch(0)))) == (36, 1), \
+            f"{len(pc)} PUSH commits, {len(mon.commits(is_ch(0)))} CFGA commits, want 36 and 1: the core did not halt after word 511"
+        p = pc[35]
+        late = mon.commits(lambda w: True, after=p)
+        assert not late, f"ops commit at {late[:8]} after the PUSH at word 511 (commit {p}): the core did not halt"
+        assert r[p][f"fc{c}"] == 34, f"fixture: count {r[p][f'fc{c}']} in the clock after the commit of the PUSH at word 511: it did not wait"
+        E = next(e for e in range(p + 1, len(r)) if r[e][f"fc{c}"] != 34)
+        cnt = [r[e][f"fc{c}"] for e in (E - 1, E, E + 1, E + 2)]
+        assert cnt == [34, 33, 33, 34], f"count at E - 1 .. E + 2 {cnt} (E = {E}, the first pop after the PUSH): the entry must enter at E + 2"
+        txq_clean(mon, [c], "word 511")
+
+
+@cocotb.test(timeout_time=2000, timeout_unit="sec")
+async def test_push_wait_outm_stream(dut):
+    """2.1 PUSH stall: "A waiting PUSH does not stop a stream"; "A PUSH that waits inside a timed hold: the next timed op
+    starts at the edge the entry enters, or at its normal time if that is later"; "A pop at edge E on a full queue lets
+    the entry of the stalled PUSH enter at E + 2 + j" (j = 0).
+    isa.md OUT: "M ... Issue drives ~Rs[0] ...; after Rd >> 1 clocks those pins XOR"; "then Rs <- {0, Rs[7:1]}. Wait Rd
+    clocks"; "LD into Rs also arms an OUTM stream. After 8 OUTMs of that Rs, leftover hold loads dmem[dptr] into Rs";
+    Duration: "After hold hits 0 the pin keeps its level".
+    LD R0, then 24 OUTMs on uo7 (3 bytes of dmem, LSB first). ch3 (N = 1, one pop per SCK rise) holds 34 entries. One
+    PUSH to ch3 stands after OUTM number `at`: after the 8th (the refill is in that hold) or after the 11th. It waits.
+    T1 = the first fall of uo7 (byte 1 has bit 0 = 1, uo7 is high from reset). OUTM k starts at T1 + (k - 1) x Rd for
+    k <= at. uo7 keeps the level of OUTM `at` until the SCK rise driven after e0 (500 clocks after the start: isa.md,
+    one op per 2 clocks, about 85 ops, then at most 11 x 10 clocks) pops at E = e0 + 3 (section 5). OUTM at + 1 starts
+    at E + 2, each later one Rd after the one before. Every row of uo7 from T1 to the end of the 24th OUTM is checked.
+    Rd = 4 and 10 (even: "after Rd >> 1 clocks" has one reading). Fixture: E + 2 is later than the normal time of OUTM
+    at + 1: Rd plus the cost of one hidden non-timed op (isa.md Fetch; the larger of the streamed and the not streamed
+    value: Rd = 4: 2, Rd = 10: 0). Gate-level safe (pads only). RTL also (fixture): count 34, 33, 33, 34 at E - 1 .. E + 2."""
+    from test_rx import asm
+    c, n = 3, 24
+    data = [0xD3, 0x4A, 0x96, 0x33]
+    bits = [data[k // 8] >> (k % 8) & 1 for k in range(n)]
+    for rd, cost in ((4, 2), (10, 0)):
+        for at in (8, 11):
+            tag = f"Rd={rd} PUSH after OUTM {at}"
+            src = (fill_src(c, QVALS[:34]) + ctl_src(1 << c, START)
+                   + f"    LDI  R2, 0x77\n    LDI  R5, {rd}\n    LDI  R6, 0\n    LDI  R4, {QVALS[34]}\n    LD   R0, [R6]\n"
+                   + "".join("    OUTM R2, R0, R5\n" + (f"    PUSH {c}, R4, 0, 1\n" if k == at else "") for k in range(1, n + 1))
+                   + "    HALT\n")
+            pads, mon = await pins_boot(dut, asm(src), [c], dmem=data)
+            await tick(dut, 500)
+            e0 = mon.e
+            await rise_at(dut, pads, mon, e0, high=3)
+            await tick(dut, (n - at) * rd + 40)
+            E = e0 + 3
+            t1 = next((e for e in range(1, mon.e + 1) if mon.pad(e, 7) == 0), None)
+            assert t1 is not None, f"{tag}: fixture: uo7 never fell (no OUTM)"
+            starts = [t1 + k * rd for k in range(at)] + [E + 2 + k * rd for k in range(n - at)]
+            assert starts[at - 1] + rd + cost < E + 2, \
+                f"{tag}: fixture: the entry enters at {E + 2}, not after the normal time {starts[at - 1] + rd + cost} of OUTM {at + 1}"
+            if not GL:
+                cnt = [mon.rows[e][f"fc{c}"] for e in (E - 1, E, E + 1, E + 2)]
+                assert cnt == [34, 33, 33, 34], f"{tag}: fixture: count at E - 1 .. E + 2 {cnt}: the PUSH did not wait for the pop at E"
+            want = expect_wave([x for s, b in zip(starts, bits) for x in ((s, 1 - b), (s + rd // 2, b))])
+            check_wave(mon, 7, want, t1, starts[-1] + rd, tag)
+            if not GL:
+                txq_clean(mon, [c], tag)
+            mon.stop()
+            pads.stop()
+
+
+FS_OPS = (MARK, 0x013C, 0x02C3)             # LDI R7, 0x5A; LDI R1, 0x3C; LDI R2, 0xC3
+
+
+@cocotb.test(timeout_time=1500, timeout_unit="sec")
+async def test_push_wait_fetch_stream(dut):
+    """2.1 PUSH stall: "The op after a PUSH that waited starts at the edge its entry enters ...: a 1-clock op commits at
+    that edge"; "A waiting PUSH does not stop a stream: not the fetch stream (isa.md, Streaming; after the wait the ops
+    commit one per clock again)"; "A pop at edge E on a full queue lets the entry of the stalled PUSH enter at E + 2 + j"
+    (j = 0: one channel). isa.md Streaming: "Start: a timed op with Rd=2 (IN or PSET) followed by non-timed ops"; LDI and
+    CH ops keep it; "A timed op in a stream starts in its own slot: its pad changes at the edge at which a non-timed op
+    in that place would commit".
+    The program streams from an IN with Rd = 2. ch3 (N = 1, one pop per SCK rise) holds 34 entries, the 35th PUSH waits,
+    then three LDIs and PSET uo7 low with Rd = 1. The program is at the PUSH within 400 clocks (about 90 ops). One SCK
+    rise driven after e0 pops at E = e0 + 3 (section 5: S = e0 + 2, commit at S + 1); the entry enters at Y = E + 2.
+    Pins (gate-level safe): uo7 falls at Y + 3, the slot after the three LDIs, and only there.
+    RTL also: the three LDIs commit at Y, Y + 1, Y + 2. Fixtures: LDI + PUSH of the fill take 2 clocks (the stream runs);
+    the count is 34, 33, 33, 34 at E - 1 .. E + 2."""
+    from test_rx import asm
+    c = 3
+    src = (STREAM_SRC + fill_src(c, QVALS[:34]) + ctl_src(1 << c, START)
+           + f"    LDI  R5, 0x77\n    LDI  R6, 1\n    LDI  R4, {QVALS[34]}\n    PUSH {c}, R4, 0, 1\n"
+           + MARK_SRC + "    LDI  R1, 0x3C\n    LDI  R2, 0xC3\n    PSET R5, 0, R6\n    HALT\n")
+    pads, mon = await pins_boot(dut, asm(src), [c])
+    await tick(dut, 400)
+    e0 = mon.e
+    await rise_at(dut, pads, mon, e0, high=3)
+    await tick(dut, 30)
+    E, r = e0 + 3, mon.rows
+    y = E + 2
+    if not GL:
+        pc = mon.commits(push_l(c))
+        assert len(pc) == 35 and pc[33] - pc[32] == 2, f"fixture: {len(pc)} PUSHes; LDI + PUSH not 2 clocks apart (not in a stream)"
+        cnt = [r[e][f"fc{c}"] for e in (E - 1, E, E + 1, E + 2)]
+        assert cnt == [34, 33, 33, 34], f"fixture: count at E - 1 .. E + 2 {cnt}: the entry must enter at E + 2"
+        got = [mon.commits(lambda w, x=x: w == x) for x in FS_OPS]
+        assert got == [[y], [y + 1], [y + 2]], f"the three LDIs after the PUSH commit at {got}, want Y, Y + 1, Y + 2 (Y = {y}, the edge the entry enters)"
+        txq_clean(mon, [c], "fetch stream")
+    falls = [e for e in range(1, mon.e + 1) if mon.pad(e, 7) == 0 and mon.pad(e - 1, 7) == 1]
+    assert falls == [y + 3], f"uo7 falls at {falls}, want Y + 3 = {y + 3} (Y = {y}, the edge the entry enters)"
+    mon.stop()
+    pads.stop()

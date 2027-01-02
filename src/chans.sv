@@ -28,6 +28,7 @@ module chans #(
     input  wire [7:0]  vs,
     input  wire [7:0]  vd,
     input  wire [7:0]  jc_sel,    // JC: Rp = {c, index}
+    output wire        ch_stall,  // the PUSH in the CH stage waits (2.1, U8)
     output logic       jc_bit,    // indices 0..29; 30 and 31 are in datapath
     output logic [7:0] rcv_byte,  // RCV: byte ch_byte of slot 0 of channel ch_b
     output logic [47:0] ty,       // WAIT types: [8*t + c]
@@ -77,8 +78,10 @@ module chans #(
   logic        tg_v, tw_v;
   logic [2:0]  tg, tw;
   wire  [15:0] tx_dout;
-  // stall_c (2.1): one bit per channel, from flops only. Unused until U8 (datapath do_wait).
+  // stall_c (2.1): one bit per channel, from flops only.
   wire  [NCH-1:0] stall_c = c_stl;
+  // PUSH stall (2.1, U8): the PUSH in the CH stage waits. Flops only: an 8:1 mux by the c field.
+  assign ch_stall = ch_cmt && ch_fn == F_PUSH && ch_l && c_dir[ch_a] && stall_c[ch_a];
   logic [6*NCH-1:0] c_ty;
   logic [30*NCH-1:0] c_jst;
   logic [4*NCH-1:0] c_dpin, c_cpin;
@@ -111,7 +114,7 @@ module chans #(
 
   // ---------------------------------------------------------------- channels
   for (genvar i = 0; i < NCH; i++) begin : g_ch
-    assign c_push[i]  = ch_cmt && ch_fn == F_PUSH && ch_a == i && ch_l;
+    assign c_push[i]  = ch_cmt && ch_fn == F_PUSH && ch_a == i && ch_l && !ch_stall;
     assign c_qne[i]   = qc[(QW+1)*(i) +: (QW+1)] != '0;
     assign c_qfull[i] = qc[(QW+1)*i + QW];        // count == QD
     assign c_qwr[i]   = gnt_v && gnt == i;
@@ -175,7 +178,7 @@ module chans #(
   always_comb begin
     pstg_n = pstg;
     push_d = pstg;
-    if (ch_cmt && ch_fn == F_PUSH) begin
+    if (ch_cmt && ch_fn == F_PUSH && !ch_stall) begin  // staging changes only when the PUSH enters
       if (!ch_byte[1])                  // b 2, 3: no data
         pstg_n[8 * ch_byte[0] +: 8] = vs;
       push_d = pstg_n;
@@ -186,7 +189,7 @@ module chans #(
 
   // ------------------------------------------------------- txstore (2.1)
   // Refill reads: ch0 > ... > ch7 > PUSH write. A write never shares the port with a read:
-  // chan drops a core PUSH then (U8: stall): it sees pbusy, so WEN and REN never meet.
+  // a core PUSH stalls then (stall_c has pbusy), so WEN and REN never meet.
   always_comb begin
     tg_v = 1'b0; tg = 3'd0; tw_v = 1'b0; tw = 3'd0;
     for (int i = NCH - 1; i >= 0; i--) begin
@@ -357,7 +360,5 @@ module chans #(
     else
       pstg <= pstg_n;
   end
-
-  wire _unused = &{1'b0, stall_c, 1'b0};
 
 endmodule

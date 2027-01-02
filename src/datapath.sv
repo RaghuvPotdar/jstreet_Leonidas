@@ -132,6 +132,7 @@ module datapath (
   logic [7:0]  ch_vs;
   // CH stage (docs/channels.md section 4): the CH op of commit edge C, seen by chans in clock Q = C + 1.
   logic        stg_cmt, stg_l;
+  wire         ch_stall;     // chans: the PUSH in the stage cannot enter its queue in this clock
   logic [2:0]  stg_fn, stg_a, stg_b;
   logic [1:0]  stg_byte;
   logic [7:0]  stg_vp, stg_vs, stg_vd;
@@ -328,7 +329,8 @@ module datapath (
   wire in_fl = in_samp_v || in_wr_v;
   wire rs_fl = refill_ren || refill_pend;
   wire pt_fl = rs_fl || refill_wb;
-  wire hz = (rd_use[2] && ((in_fl && rf_raddr_p == in_rs) || (rs_fl && rf_raddr_p == stream_rs) || (pt_fl && rf_raddr_p == ptr_r)))
+  // ch_stall: the CH stage holds a stalled PUSH, no op commits (docs/channels.md 2.1).
+  wire hz = ch_stall || (rd_use[2] && ((in_fl && rf_raddr_p == in_rs) || (rs_fl && rf_raddr_p == stream_rs) || (pt_fl && rf_raddr_p == ptr_r)))
          || (rd_use[0] && ((in_fl && rf_raddr_d == in_rs) || (rs_fl && rf_raddr_d == stream_rs) || (pt_fl && rf_raddr_d == ptr_r)))
          || (rd_use[1] && ((in_fl && !rd_use[3] && rf_raddr_s == in_rs)
                            || ((rd_use[3] ? refill_ren : rs_fl) && rf_raddr_s == stream_rs)
@@ -907,6 +909,7 @@ module datapath (
       .ch_b    (stg_b),
       .ch_byte (stg_byte),
       .ch_l    (stg_l),
+      .ch_stall(ch_stall),
       .vp      (stg_vp),
       .vs      (stg_vs),
       .vd      (stg_vd),
@@ -943,7 +946,7 @@ module datapath (
     wt_cmt = ch_cmt && op_word[2:0] == 3'b100;
   end
 
-  // CH stage: data loads every clock; only stg_cmt makes chans act. do_one is 0 when !running.
+  // CH stage: data loads every clock, but holds while a PUSH waits (ch_stall); only stg_cmt makes chans act. do_one is 0 when !running.
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       stg_cmt  <= 1'b0;
@@ -955,7 +958,7 @@ module datapath (
       stg_vp   <= 8'h00;
       stg_vs   <= 8'h00;
       stg_vd   <= 8'h00;
-    end else begin
+    end else if (!ch_stall || !running) begin  // a stalled PUSH stays in the stage
       stg_cmt  <= ch_cmt;
       stg_fn   <= op_word[2:0];
       stg_a    <= op_word[11:9];

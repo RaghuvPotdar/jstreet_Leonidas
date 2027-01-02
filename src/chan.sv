@@ -154,8 +154,8 @@ module chan (
   assign fl    = (ctl && ctl_v[3]) || cfga || cfgb;
   assign tsw   = !fl && (sc != 6'd0 || rif || ff == 2'd2);
   assign stl   = fc == 6'd34 || ((sc != 6'd0 || rif || ff == 2'd2) && pbusy);
-  // shortcut: a PUSH in a stall_c case is dropped and sets L (old behavior), U8 makes it stall.
-  assign twr   = push && dir && tsw && !stl;
+  // A PUSH in a stall_c case never comes here: chans holds it (U8).
+  assign twr   = push && dir && tsw;
   assign ctl_ss = ctl && (ctl_v[0] || ctl_v[1]);
   assign lpa    = lp && !lp_clr;  // the ACK applies first (3.5 Same edge)
   // Restart point (3.4). lp = 1 implies ls = 1, so !lp && !ls listening is !ls || rsp.
@@ -287,6 +287,10 @@ module chan (
     end else begin
       // ------------------------------------------------------------ TX
       if (!act) begin
+        // Gate inactive inside a data unit: the rest is dropped, L tells the program (section 2).
+        // FB with k = N + 1: the last bit is already sampled. CTL start/stop wins.
+        if (run && txd && !(mode != 2'b00 && fb && k == n + 5'd1) && !ctl_ss)
+          lflag_n = 1'b1;
         st_n  = 1'b0;
         t_n   = 15'd0;                   // a delayed edge is dropped
         txd_n = 1'b0;
@@ -439,9 +443,7 @@ module chan (
         end
       end
       if (push) begin
-        if (!fl && stl)
-          lflag_n = 1'b1;                // full or port taken: dropped (U8: stall)
-        else if (tsw)
+        if (tsw)
           sc_n = sc_n + 6'd1;            // written to txstore at this edge
         else begin
           wi = fr_n ^ ff_n[0];
